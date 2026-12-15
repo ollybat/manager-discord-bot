@@ -157,3 +157,17 @@ class AiUnavailableTests(unittest.TestCase):
             self.assertTrue(handed[0].needs_staff)
             self.assertIn("no credits", handed[0].staff_summary)
             self.assertFalse(assistant.can_reply(row))  # it does not keep retrying in this ticket
+
+
+class CloseFollowupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_reply_into_the_deleted_ticket_channel_is_skipped(self):
+        import discord
+
+        from spinback.tickets import _followup
+
+        class Gone:
+            async def send(self, *args, **kwargs):
+                raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "Unknown Channel")
+
+        result = await _followup(SimpleNamespace(followup=Gone()), "✅ Transcript archived", ephemeral=True)
+        self.assertIsNone(result)
