@@ -171,3 +171,52 @@ class CloseFollowupTests(unittest.IsolatedAsyncioTestCase):
 
         result = await _followup(SimpleNamespace(followup=Gone()), "✅ Transcript archived", ephemeral=True)
         self.assertIsNone(result)
+
+
+class SupportPanelPublishTests(unittest.TestCase):
+    def test_old_embed_panel_is_edited_or_replaced(self):
+        import asyncio
+
+        import discord
+
+        from spinback.views import publish_support_panel
+
+        class Old:
+            def __init__(self, refuse):
+                self.refuse, self.deleted, self.edits = refuse, False, []
+
+            async def edit(self, **kwargs):
+                if self.refuse:
+                    raise discord.HTTPException(SimpleNamespace(status=400, reason="Bad"), "no")
+                self.edits.append(kwargs)
+                return self
+
+            async def delete(self):
+                self.deleted = True
+
+        class Channel:
+            def __init__(self, old):
+                self.old, self.sent = old, []
+
+            async def fetch_message(self, _id):
+                if self.old is None:
+                    raise discord.NotFound(SimpleNamespace(status=404, reason="x"), "gone")
+                return self.old
+
+            async def send(self, **kwargs):
+                self.sent.append(kwargs)
+                return "new"
+
+        panel = object()
+        editable = Channel(Old(refuse=False))
+        self.assertIs(asyncio.run(publish_support_panel(editable, panel, 5)), editable.old)
+        self.assertEqual(
+            editable.old.edits, [{"content": None, "embed": None, "attachments": [], "view": panel}]
+        )
+
+        refused = Channel(Old(refuse=True))
+        self.assertEqual(asyncio.run(publish_support_panel(refused, panel, 5)), "new")
+        self.assertTrue(refused.old.deleted)
+
+        gone = Channel(None)
+        self.assertEqual(asyncio.run(publish_support_panel(gone, panel, 5)), "new")

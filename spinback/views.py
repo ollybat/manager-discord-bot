@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import time
 from datetime import UTC
+from typing import Any
 
 import discord
 
 from .brand import BRAND_SHORT
-from .embeds import PANEL_COLOUR, TICKET_PANEL_CATEGORIES, TICKET_TYPE_KEYS, embed
+from .embeds import PANEL_COLOUR, TICKET_PANEL_CATEGORIES, TICKET_TYPE_KEYS, embed, support_panel_text
 from .theme import BLUE
 from .tickets import REIMBURSE_ISSUE, ReimburseModal, TicketService, claim
 from .utils import (
@@ -477,12 +480,65 @@ class TicketTypeSelect(discord.ui.Select):
         )
 
 
-class TicketPanel(discord.ui.View):
-    """Public panel showing only the category selector; detailed instructions stay in the flow."""
+class TicketPanel(discord.ui.LayoutView):
+    """The public support panel: one box holding the intro, every ticket type, the picker and the footer."""
 
-    def __init__(self, service: TicketService):
+    def __init__(self, service: TicketService, guild: discord.Guild | None = None, invite: str = ""):
         super().__init__(timeout=None)
-        self.add_item(TicketTypeSelect(service))
+        heading, body, footer = support_panel_text(guild, invite)
+        self.add_item(
+            discord.ui.Container(
+                discord.ui.TextDisplay(heading),
+                discord.ui.Separator(),
+                discord.ui.TextDisplay(body),
+                discord.ui.Separator(),
+                discord.ui.ActionRow(TicketTypeSelect(service)),
+                discord.ui.TextDisplay(footer),
+                accent_colour=PANEL_COLOUR,
+            )
+        )
+
+    def fingerprint(self) -> str:
+        """Changes whenever anything a member would see on the panel changes."""
+        return hashlib.sha256(json.dumps(self.to_components(), sort_keys=True).encode()).hexdigest()
+
+
+def support_panel(service: TicketService, guild: discord.Guild | None, database: Any) -> TicketPanel:
+    """The panel for one server; the footer shows its Discord invite when /panel links has one."""
+    from .community import get_panel
+
+    invite = ""
+    if guild is not None and database is not None:
+        try:
+            invite = str(get_panel(database, guild.id, "links").settings.get("discord") or "")
+        except Exception:  # the links table may not exist yet in an old database
+            invite = ""
+    return TicketPanel(service, guild, invite)
+
+
+async def publish_support_panel(
+    channel: discord.abc.Messageable, panel: TicketPanel, message_id: int | None = None
+) -> discord.Message:
+    """Edit the existing panel message in place (turning an old embed panel into the new box), or post it."""
+    if message_id:
+        try:
+            message = await channel.fetch_message(message_id)
+        except discord.NotFound:
+            return await channel.send(view=panel)
+        try:
+            return await message.edit(content=None, embed=None, attachments=[], view=panel)
+        except discord.HTTPException as error:
+            if error.status != 400:
+                raise
+            # Discord would not turn the old embed panel into the new box: post a fresh one instead.
+            log.info("Replacing the old support panel %s with a new message", message_id)
+            fresh = await channel.send(view=panel)
+            try:
+                await message.delete()
+            except discord.HTTPException:
+                pass
+            return fresh
+    return await channel.send(view=panel)
 
 
 class VerifyPanel(discord.ui.View):

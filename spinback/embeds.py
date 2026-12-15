@@ -12,7 +12,7 @@ from .theme import AZURE, BLUE, CYAN, ICE, MUTED, NAVY, SKY, STEEL
 from .utils import PRIORITY_LABELS, issue_name, region_display, server_emoji
 
 PANEL_COLOUR = SKY
-TICKET_PANEL_FALLBACK_EMOJI = "🎫"
+TICKET_PANEL_FALLBACK_EMOJI = "🎟️"
 COLOURS = {
     "reimburse": CYAN,
     "general": BLUE,
@@ -41,9 +41,9 @@ TICKET_PANEL_FOOTER = (
 )
 TICKET_PANEL_CATEGORIES: tuple[tuple[str, str, str], ...] = (
     ("🎮", "In-game inquiries", "Raids, reports, getting raided, bugs, teleports"),
-    ("💳", "Billing", "Store, VIP, queue skips, ranks, packs, gems"),
-    ("🎯", "Bounty claims", "Claim from a bounty raid, with clips"),
-    ("💬", "General", "Clans, pubs, linking, appeals, anything else"),
+    ("🛒", "Billing", "Store, VIP, queue skips, ranks, packs, gems"),
+    ("🗂️", "Bounty claims", "Claim from a bounty raid, with clips"),
+    ("🎟️", "General", "Clans, pubs, linking, appeals, anything else"),
 )
 TICKET_TYPE_KEYS = ("ingame", "billing", "bounty", "general")
 """The ticket type stored for each panel line above, in the same order."""
@@ -56,21 +56,15 @@ def ticket_panel_emblem(guild: discord.Guild | None) -> str:
     return found or TICKET_PANEL_FALLBACK_EMOJI
 
 
-def support_panel(guild: discord.Guild, database: Database) -> discord.Embed:
-    """The public ticket panel: a short intro, then each ticket type with what it covers."""
+def support_panel_text(guild: discord.Guild | None, invite: str = "") -> tuple[str, str, str]:
+    """The panel's heading, its body (intro and every ticket type) and the small footer line."""
+    heading = f"## {ticket_panel_emblem(guild)} {BRAND_SHORT} {TICKET_PANEL_TITLE}"
     lines = [TICKET_PANEL_INTRO]
-    for emoji, heading, details in TICKET_PANEL_CATEGORIES:
-        lines.append("")
-        lines.append(f"{emoji} **{heading}**")
-        lines.append(f"• {details}")
-    result = embed(
-        f"{ticket_panel_emblem(guild)} {BRAND_SHORT} {TICKET_PANEL_TITLE}", "\n".join(lines), PANEL_COLOUR
-    )
-    # The server logo sits small in the footer, next to the reply-time note.
-    result.set_footer(
-        text=TICKET_PANEL_FOOTER, icon_url=logo.guild_logo_url(getattr(guild, "id", 0), database)
-    )
-    return result
+    for emoji, name, details in TICKET_PANEL_CATEGORIES:
+        lines += ["", f"{emoji} **{name}**", f"▸ {details}"]
+    invite = invite.removeprefix("https://").removeprefix("http://").removeprefix("www.").rstrip("/")
+    footer = f"-# {TICKET_PANEL_FOOTER}" + (f" • {invite}" if invite else "")
+    return heading, "\n".join(lines), footer
 
 
 def inactivity_indicator(

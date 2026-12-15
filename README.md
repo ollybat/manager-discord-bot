@@ -16,7 +16,7 @@ Server managers can use `/giveaway config` to choose an announcement channel, op
 
 ### Support panel
 
-The support panel (posted by `/setup tickets`, and updated in place automatically) shows a short intro and four ticket types (🎮 In-game inquiries, 💳 Billing, 🎯 Bounty claims, 💬 General), with a "What's your ticket about?" picker. Each type asks its own two questions. Tickets opened before the change keep their old type names.
+The support panel (posted by `/setup tickets`, and updated in place automatically) is one box: the heading **🎟️ SpinBack Support**, a short intro, the four ticket types (🎮 In-game inquiries, 🛒 Billing, 🗂️ Bounty claims, 🎟️ General), the "What's your ticket about?" picker and a small reply-time note, all inside the box. When `/panel links` has your Discord invite, the note ends with it. Each type asks its own two questions. Tickets opened before the change keep their old type names. Name a server emoji `spinback`, `support` or `ticket` to use it in the heading.
 
 ### Bounty board, clan offers and community panels
 
