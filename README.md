@@ -42,7 +42,7 @@ What makes it easy for players:
 - `/ticket summary` gives staff a private AI summary of the current ticket: problem, details given, what is missing, next step.
 - `/ticket assistant enabled:` pauses or resumes it inside one ticket.
 
-Setup on Railway: add the variable `ANTHROPIC_API_KEY` (from console.anthropic.com). Optional: `AI_MODEL` (default `claude-opus-5-5`), `AI_MAX_REPLIES` (default 8), `AI_REPLY_DELAY` (seconds, default 4), `AI_SERVER_INFO`, and `AI_DISABLED=1`. Without a key the bot runs exactly as before.
+Setup on Railway: add **one** AI key. Free: `GROQ_API_KEY` (console.groq.com, no card) or `GEMINI_API_KEY` (aistudio.google.com, also reads screenshots). Paid: `ANTHROPIC_API_KEY` (console.anthropic.com). Free keys win when several are set; `AI_PROVIDER` forces one, and `custom` uses any OpenAI-compatible `AI_BASE_URL` + `AI_API_KEY`. Optional: `AI_MODEL` (default depends on the service), `AI_MAX_REPLIES` (default 8), `AI_REPLY_DELAY` (seconds, default 4), `AI_SERVER_INFO`, and `AI_DISABLED=1`. Without a key the bot runs exactly as before.
 
 ### Link with the SpinBack RCE bot
 
