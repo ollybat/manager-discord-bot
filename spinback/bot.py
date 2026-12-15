@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import logging
@@ -24,7 +23,7 @@ from .commands import (
 from .community import register_community_commands, start_community
 from .config import Settings, configure_logging, validate_runtime
 from .database import SCHEMA_VERSION, Database
-from .embeds import embed, inactivity_indicator, priority_embed, support_panel, ticket_stats_embed
+from .embeds import embed, inactivity_indicator, priority_embed, ticket_stats_embed
 from .giveaways import (
     GiveawayEntryView,
     GiveawayService,
@@ -72,6 +71,8 @@ from .views import (
     TicketFeedbackView,
     TicketPanel,
     VerifyPanel,
+    publish_support_panel,
+    support_panel,
 )
 from .welcomer import missing, send_welcome, welcome_embed
 from .wipes import (
@@ -308,24 +309,18 @@ class SpinBackBot(commands.Bot):
         if not isinstance(channel, discord.TextChannel):
             return
         try:
-            message = await channel.fetch_message(config["panel_message"])
-            panel = support_panel(guild, self.database)
-            fingerprint = hashlib.sha256(json.dumps(panel.to_dict(), sort_keys=True).encode()).hexdigest()
+            panel = support_panel(self.tickets, guild, self.database)
+            fingerprint = panel.fingerprint()
             if config["panel_fingerprint"] != fingerprint:
-                await message.edit(
-                    embed=panel,
-                    view=TicketPanel(self.tickets),
-                    attachments=[logo.logo_file(guild.id, self.database)],
-                )
-                self.database.upsert_config(guild.id, panel_fingerprint=fingerprint)
+                message = await publish_support_panel(channel, panel, config["panel_message"])
+                self.database.upsert_config(guild.id, panel_message=message.id, panel_fingerprint=fingerprint)
         except discord.NotFound:
             try:
-                panel = support_panel(guild, self.database)
-                message = await channel.send(
-                    embed=panel, view=TicketPanel(self.tickets), file=logo.logo_file(guild.id, self.database)
+                panel = support_panel(self.tickets, guild, self.database)
+                message = await channel.send(view=panel)
+                self.database.upsert_config(
+                    guild.id, panel_message=message.id, panel_fingerprint=panel.fingerprint()
                 )
-                fingerprint = hashlib.sha256(json.dumps(panel.to_dict(), sort_keys=True).encode()).hexdigest()
-                self.database.upsert_config(guild.id, panel_message=message.id, panel_fingerprint=fingerprint)
             except discord.DiscordException:
                 log.exception("Panel recovery failed for guild %s", guild.id)
         except discord.DiscordServerError as error:
@@ -2142,16 +2137,10 @@ async def setup_tickets(
         inactivity_hours=inactivity_hours,
     )
     message = None
+    panel = support_panel(bot.tickets, g, bot.database)
     if previous and previous["panel_channel"] == panel_channel.id and previous["panel_message"]:
         try:
-            message = await panel_channel.fetch_message(previous["panel_message"])
-            await message.edit(
-                embed=support_panel(g, bot.database),
-                view=TicketPanel(bot.tickets),
-                attachments=[logo.logo_file(g.id, bot.database)],
-            )
-        except discord.NotFound:
-            message = None
+            message = await publish_support_panel(panel_channel, panel, previous["panel_message"])
         except discord.DiscordException:
             return await i.followup.send(
                 "❌ I could not update the existing panel. Check Manage Messages and Embed Links permissions.",
@@ -2159,11 +2148,7 @@ async def setup_tickets(
             )
     if message is None:
         try:
-            message = await panel_channel.send(
-                embed=support_panel(g, bot.database),
-                view=TicketPanel(bot.tickets),
-                file=logo.logo_file(g.id, bot.database),
-            )
+            message = await panel_channel.send(view=panel)
         except discord.Forbidden:
             return await i.followup.send(
                 "⚠️ Settings were saved, but I could not post the support panel. Grant the bot View Channel, Send Messages, and Embed Links in the panel channel, then retry `/setup tickets`.",
@@ -2175,7 +2160,7 @@ async def setup_tickets(
                 "⚠️ Settings were saved, but Discord could not post the panel. Please retry in a moment or ask an admin to check bot permissions.",
                 ephemeral=True,
             )
-    bot.database.upsert_config(g.id, panel_message=message.id)
+    bot.database.upsert_config(g.id, panel_message=message.id, panel_fingerprint=panel.fingerprint())
     await i.followup.send(
         f"✅ {BRAND_SHORT} support panel updated in {panel_channel.mention}; logs go to {logs_channel.mention}.",
         ephemeral=True,

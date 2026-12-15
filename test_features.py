@@ -676,13 +676,9 @@ class SpinBackFeatureTests(unittest.TestCase):
             self.assertEqual(database.rules_emojis(3), {})
 
     def test_ticket_panel_follows_the_support_design(self):
-        from spinback.embeds import (
-            TICKET_PANEL_CATEGORIES,
-            TICKET_PANEL_FOOTER,
-            TICKET_TYPE_KEYS,
-            support_panel,
-        )
-        from spinback.views import QUESTION_SETS, TicketTypeSelect
+        from spinback import community
+        from spinback.embeds import TICKET_PANEL_CATEGORIES, TICKET_PANEL_FOOTER, TICKET_TYPE_KEYS
+        from spinback.views import QUESTION_SETS, TicketTypeSelect, support_panel
 
         class FakeEmoji:
             name = "spinback"
@@ -690,23 +686,37 @@ class SpinBackFeatureTests(unittest.TestCase):
             def __str__(self):
                 return "<:spinback:9>"
 
+        def texts(view):
+            return [item.content for item in view.walk_children() if isinstance(item, discord.ui.TextDisplay)]
+
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
+            community.ensure_tables(database)
 
             guild = SimpleNamespace(id=3, name="SpinBack 5X [EU]", emojis=[FakeEmoji()])
-            panel = support_panel(guild, database)
-            self.assertEqual(panel.title, "<:spinback:9> SpinBack Support")
-            self.assertEqual(panel.footer.text, TICKET_PANEL_FOOTER)
-            self.assertEqual(panel.footer.icon_url, "attachment://spinback-logo.jpg")
-            self.assertIsNone(panel.image.url)
+            panel = support_panel(SimpleNamespace(), guild, database)
+            self.assertTrue(panel.is_persistent())
+            # One box: heading, body, picker and footer all sit inside the container.
+            (box,) = panel.children
+            self.assertIsInstance(box, discord.ui.Container)
+            heading, body, footer = texts(panel)
+            self.assertEqual(heading, "## <:spinback:9> SpinBack Support")
+            self.assertTrue(body.startswith("Need a hand?"))
             self.assertEqual(len(TICKET_PANEL_CATEGORIES), 4)
-            for emoji, heading, details in TICKET_PANEL_CATEGORIES:
-                self.assertIn(f"{emoji} **{heading}**\n• {details}", panel.description)
-            self.assertTrue(panel.description.startswith("Need a hand?"))
+            for emoji, name, details in TICKET_PANEL_CATEGORIES:
+                self.assertIn(f"{emoji} **{name}**\n▸ {details}", body)
+            self.assertEqual(footer, f"-# {TICKET_PANEL_FOOTER}")
+            select = next(i for i in box.walk_children() if isinstance(i, TicketTypeSelect))
+            self.assertEqual(select.custom_id, "spinback:ticket:type")
 
-            plain = support_panel(SimpleNamespace(id=4, name="Other Server", emojis=[]), database)
-            self.assertEqual(plain.title, "🎫 SpinBack Support")
+            community.save_panel(database, 3, "links", settings={"discord": "https://discord.gg/spinback"})
+            with_invite = support_panel(SimpleNamespace(), guild, database)
+            self.assertEqual(texts(with_invite)[2], f"-# {TICKET_PANEL_FOOTER} • discord.gg/spinback")
+            self.assertNotEqual(with_invite.fingerprint(), panel.fingerprint())
+
+            plain = support_panel(SimpleNamespace(), SimpleNamespace(id=4, name="Other", emojis=[]), database)
+            self.assertEqual(texts(plain)[0], "## 🎟️ SpinBack Support")
 
         select = TicketTypeSelect(SimpleNamespace())
         self.assertEqual([option.value for option in select.options], list(TICKET_TYPE_KEYS))
@@ -716,14 +726,13 @@ class SpinBackFeatureTests(unittest.TestCase):
 
     def test_panels_and_messages_carry_the_server_logo(self):
         from spinback import logo
-        from spinback.embeds import support_panel, ticket_embed
+        from spinback.embeds import ticket_embed
         from spinback.welcomer import welcome_embed
 
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
             guild = SimpleNamespace(id=8, name="SpinBack 5X [EU]", emojis=[], member_count=3)
-            self.assertEqual(support_panel(guild, database).footer.icon_url, "attachment://spinback-logo.jpg")
             ticket = ticket_embed("general", "NA", "Gamertag: Oll", guild_id=8, database=database)
             self.assertEqual(ticket.thumbnail.url, "attachment://spinback-logo.jpg")
             member = SimpleNamespace(mention="<@1>", display_name="Oll")
@@ -739,8 +748,6 @@ class SpinBackFeatureTests(unittest.TestCase):
             database.set_guild_logo(
                 8, b"\x89PNG\r\n\x1a\n" + b"mine-picture", "spinback-logo.png", "image/png"
             )
-            uploaded = support_panel(guild, database)
-            self.assertEqual(uploaded.footer.icon_url, "attachment://spinback-logo.png")
             self.assertEqual(logo.logo_file(8, database).filename, "spinback-logo.png")
             uploaded_ticket = ticket_embed("general", "EU", "Detail: x", guild_id=8, database=database)
             self.assertEqual(uploaded_ticket.thumbnail.url, "attachment://spinback-logo.png")
