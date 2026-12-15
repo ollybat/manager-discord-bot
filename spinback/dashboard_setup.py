@@ -11,6 +11,7 @@ import discord
 from . import logo
 from .brand import BRAND_SHORT
 from .embeds import embed, support_panel
+from .theme import BLUE
 from .views import DashboardView, TicketPanel, VerifyPanel
 
 log = logging.getLogger(__name__)
@@ -89,7 +90,7 @@ class _DashboardWizard(discord.ui.View):
     def progress_embed(self, title, instructions, rows):
         if instructions and ord(instructions[0]) < 128:
             instructions = f"💡 {instructions}"
-        e = embed(f"🧭 Quick setup • {title}", instructions, discord.Colour.from_rgb(177, 77, 255))
+        e = embed(f"🧭 Quick setup • {title}", instructions, BLUE)
         e.add_field(
             name="📋 Current choices",
             value="\n".join(f"**{label}:** {self.display(self.values.get(key))}" for key, label in rows),
@@ -672,9 +673,9 @@ class VerificationWizardView(_DashboardWizard):
             previous = self.database.config(interaction.guild.id)
             self.save_settings(interaction.guild)
             panel = embed(
-                f"💜 {BRAND_SHORT} • Secure Verification",
+                f"💙 {BRAND_SHORT} • Secure Verification",
                 "✨ Complete the short verification check to unlock the server.\n\n📜 Rules confirmation\n✅ Verified role for eligible members\n\nDiscord-wide moderation history is private and unavailable to bots.",
-                discord.Colour.from_rgb(177, 77, 255),
+                BLUE,
             )
             panel.add_field(
                 name="🔐 Verification steps",

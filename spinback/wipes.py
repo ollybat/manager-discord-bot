@@ -13,6 +13,7 @@ import discord
 from .brand import BRAND_SHORT
 from .embeds import embed
 from .stats import parse_time, timestamp_marker
+from .theme import BLUE
 from .utils import utcnow
 
 log = logging.getLogger(__name__)
@@ -128,7 +129,7 @@ def wipe_announcement(row: Any, *, ping_role_id: int | None = None) -> tuple[str
     announcement = embed(
         f"{wipe_region_emoji(row['region'])} {str(row['region']).upper()} WIPE ANNOUNCEMENT",
         f"**{discord.utils.escape_markdown(str(row['title']))}**\n\n🕒 {marker}\n📅 {long_form}",
-        discord.Colour.from_rgb(177, 77, 255),
+        BLUE,
     )
     announcement.add_field(
         name="Region", value=discord.utils.escape_markdown(str(row["region"])), inline=True
@@ -161,7 +162,7 @@ def wipe_panel_embed(guild: Any, config: Any, rows: list[Any], message: str | No
         f"🌍 Wipe schedule — {guild.name}",
         message
         or "Schedule wipes once and let the bot post them, or announce one by hand. Everyone can read the schedule with /wipe list or !wipe.",
-        discord.Colour.from_rgb(177, 77, 255),
+        BLUE,
     )
     panel.add_field(
         name="Announcement channel", value=f"<#{int(channel_id)}>" if channel_id else "not set", inline=True

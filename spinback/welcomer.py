@@ -52,7 +52,7 @@ def welcome_embed(
         value=f"Open a ticket from the **{BRAND_SHORT} Support Center** panel. EU and NA support are available.",
         inline=False,
     )
-    result.set_footer(text=f"💜 {BRAND_SHORT} • Manager • Welcome to the community")
+    result.set_footer(text=f"💙 {BRAND_SHORT} • Manager • Welcome to the community")
     logo.attach_logo(result, guild.id, getattr(bot, "database", None), thumbnail=True)
     return result
 

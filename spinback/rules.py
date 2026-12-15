@@ -24,11 +24,12 @@ from .brand import (
 )
 from .embeds import embed
 from .stats import timestamp_marker
+from .theme import SKY
 from .utils import rules_custom_id, server_emoji, utcnow
 
 log = logging.getLogger(__name__)
 
-RULES_COLOUR = discord.Colour.from_rgb(94, 186, 255)
+RULES_COLOUR = SKY
 MAX_RULE_CHARS = 4000
 MIN_RULE_CHARS = 20
 

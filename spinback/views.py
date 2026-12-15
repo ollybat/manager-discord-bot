@@ -8,6 +8,7 @@ import discord
 
 from .brand import BRAND_SHORT
 from .embeds import PANEL_COLOUR, embed
+from .theme import BLUE
 from .tickets import REIMBURSE_ISSUE, ReimburseModal, TicketService, claim
 from .utils import (
     TICKET_REGIONS,
@@ -81,7 +82,7 @@ class DashboardSelect(discord.ui.Select):
             "Choose the channel and enable or disable announcements",
             "📣",
         ),
-        ("status", "Bot health", "See latency, uptime, and connected servers", "💜"),
+        ("status", "Bot health", "See latency, uptime, and connected servers", "💙"),
         ("reports", "Member reports", "Choose a private staff report destination", "🚩"),
     ]
 
@@ -197,7 +198,7 @@ class DashboardView(discord.ui.View):
         intro = "🧭 Choose an area from the dropdown. Review the next step, then press **Set up section**. Changes apply only when you press Save or Publish."
         if not roles_ready:
             intro += "\n\n✨ First time here? Select **Staff roles** first. The server owner can always open this dashboard to finish setup."
-        e = embed(f"🎛️ Easy Setup — {guild.name}", intro, discord.Colour.from_rgb(177, 77, 255))
+        e = embed(f"🎛️ Easy Setup — {guild.name}", intro, BLUE)
         access = (
             "Server owner can always enter; configured Owner/Co-owner roles can also enter."
             if roles_ready
@@ -350,9 +351,9 @@ class DashboardView(discord.ui.View):
             value = "\n".join(lines)
         value = f"**Status:** {status}\n{self.NEXT_ACTIONS.get(module, 'Next action: return to the overview and refresh configuration.')}\n\n{value}"
         e = embed(
-            f"💜 Dashboard • {labels.get(module, module.title())}",
+            f"💙 Dashboard • {labels.get(module, module.title())}",
             value,
-            discord.Colour.from_rgb(177, 77, 255),
+            BLUE,
         )
         e.set_footer(text="Changes are private and saved to SQLite; use Back to return to the overview.")
         if interaction.response.is_done():
@@ -414,7 +415,7 @@ class DashboardView(discord.ui.View):
         custom_id="spinback:dashboard:close",
     )
     async def close(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.edit_message(content="💜 Dashboard closed.", embed=None, view=None)
+        await interaction.response.edit_message(content="💙 Dashboard closed.", embed=None, view=None)
 
 
 class RegionSelect(discord.ui.Select):
@@ -499,7 +500,7 @@ class VerifyPanel(discord.ui.View):
     @discord.ui.button(
         label="Start verification",
         style=discord.ButtonStyle.primary,
-        emoji="💜",
+        emoji="💙",
         custom_id="spinback:verify:start",
     )
     async def verify(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -527,7 +528,7 @@ class VerifyPanel(discord.ui.View):
             )
         text = f"Your Discord account is **{age_days} days old**.\n\n✅ Confirm you have read and will follow the server rules.\n✅ Confirm this account belongs to you.\n\nClick **Confirm rules** to receive {role.mention}."
         await interaction.followup.send(
-            embed=embed("💜 Verification review", text),
+            embed=embed("💙 Verification review", text),
             view=VerificationConfirm(self.database, role.id),
             ephemeral=True,
         )
@@ -557,7 +558,7 @@ class VerificationConfirm(discord.ui.View):
             )
         await interaction.edit_original_response(
             embed=embed(
-                "💜 Verification complete",
+                "💙 Verification complete",
                 f"🎉 Welcome, {interaction.user.mention}! You now have {role.mention}.",
             ),
             view=None,

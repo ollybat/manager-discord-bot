@@ -23,6 +23,7 @@ from .guides import (
     viewer_access,
 )
 from .stats import moderation_history_lines, row_value
+from .theme import BLUE
 from .utils import staff_member, utcnow
 
 IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".gif", ".webp"})
@@ -77,9 +78,9 @@ def register_commands(bot: discord.Client) -> None:
                 )
                 return
             detail = embed(
-                f"💜 /{entry.path}",
+                f"💙 /{entry.path}",
                 command_detail(entry),
-                discord.Colour.from_rgb(177, 77, 255),
+                BLUE,
             )
             detail.set_footer(text="Every command keeps its own permission checks.")
             await interaction.response.send_message(embed=detail, ephemeral=True)
@@ -88,12 +89,12 @@ def register_commands(bot: discord.Client) -> None:
         member = interaction.user if interaction.guild else None
         fields = render_guide(entries, viewer_access(bot, member, interaction.guild))
         guide = embed(
-            f"💜 {BRAND_SHORT} • Command Guide",
+            f"💙 {BRAND_SHORT} • Command Guide",
             "✨ Built from the live command tree, so it always matches this bot. Discord shows "
             "each command's options as you type, and protected commands only answer members "
             "holding one of the staff roles saved by `/setup roles`.\n\n🔎 For one command in full, "
             "run `/help command:` and pick it.",
-            discord.Colour.from_rgb(177, 77, 255),
+            BLUE,
         )
         for name, value in fields:
             guide.add_field(name=name, value=value, inline=False)
@@ -154,9 +155,9 @@ def register_commands(bot: discord.Client) -> None:
         gateway_ms = round(bot.latency * 1_000) if bot.latency >= 0 else None
 
         report = embed(
-            f"💜 {BRAND_SHORT} • Owner Diagnostics",
+            f"💙 {BRAND_SHORT} • Owner Diagnostics",
             "🔍 Private health report.",
-            discord.Colour.from_rgb(177, 77, 255),
+            BLUE,
         )
         report.add_field(
             name="🟢 Status",
@@ -254,7 +255,7 @@ def register_commands(bot: discord.Client) -> None:
             return
 
         result = embed(
-            "💜 Commands synchronized",
+            "💙 Commands synchronized",
             "✅ " + "\n".join(sync_summary),
         )
         await interaction.followup.send(embed=result, ephemeral=True)

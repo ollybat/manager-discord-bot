@@ -5,26 +5,26 @@ from datetime import UTC
 import discord
 
 from . import logo
-from .brand import BRAND_ACCENT, BRAND_NAME, BRAND_PRIMARY, BRAND_SHORT, RULES_EMBLEM_NAMES
+from .brand import BRAND_NAME, BRAND_SHORT, RULES_EMBLEM_NAMES
 from .database import Database
 from .stats import MONTH_WINDOW_DAYS, RECENT_WINDOW_DAYS, TicketStats, format_duration
+from .theme import AZURE, BLUE, CYAN, ICE, MUTED, NAVY, SKY, STEEL
 from .utils import PRIORITY_LABELS, region_display, server_emoji, utcnow
 
-NEON_PURPLE = discord.Colour.from_rgb(*BRAND_ACCENT)
-PANEL_COLOUR = discord.Colour.from_rgb(*BRAND_PRIMARY)
+PANEL_COLOUR = SKY
 TICKET_PANEL_FALLBACK_EMOJI = "🏓"
 COLOURS = {
-    "reimburse": discord.Colour.teal(),
-    "general": NEON_PURPLE,
-    "base": discord.Colour.green(),
-    "clan": discord.Colour.purple(),
-    "shop": discord.Colour.gold(),
-    "raid": discord.Colour.red(),
-    "bug": discord.Colour.orange(),
+    "reimburse": CYAN,
+    "general": BLUE,
+    "base": AZURE,
+    "clan": STEEL,
+    "shop": ICE,
+    "raid": NAVY,
+    "bug": SKY,
 }
 
 
-def embed(title: str, description: str, colour: discord.Colour = NEON_PURPLE) -> discord.Embed:
+def embed(title: str, description: str, colour: discord.Colour = BLUE) -> discord.Embed:
     return discord.Embed(title=title, description=description, colour=colour)
 
 
@@ -138,7 +138,7 @@ def ticket_embed(
     result = embed(
         f"{status} 🎫 {issue.title()} • Support ticket",
         "Your request is in the staff queue. Everything you write here stays private to you and staff.",
-        COLOURS.get(issue, discord.Colour.blurple()),
+        COLOURS.get(issue, BLUE),
     )
     if requester:
         result.add_field(name="👤 Requested by", value=requester[:1024], inline=True)
@@ -180,7 +180,7 @@ def priority_embed(priority: str, actor: discord.abc.User) -> discord.Embed:
     result = embed(
         f"🚦 Priority set to {label}",
         "Staff triage this queue in priority order, and the change is recorded in the audit log.",
-        NEON_PURPLE,
+        BLUE,
     )
     result.set_footer(text=f"Set by {actor.display_name}")
     return result
@@ -191,7 +191,7 @@ def feedback_embed() -> discord.Embed:
     result = embed(
         "⭐ How did we do?",
         "Thanks for using support. Tap a star to rate the help you received — it takes a second, and staff only ever see the average.",
-        NEON_PURPLE,
+        BLUE,
     )
     result.set_footer(text="1 star = poor • 5 stars = excellent • You can change your rating any time")
     return result
@@ -203,7 +203,7 @@ def ticket_stats_embed(guild: discord.Guild, stats: TicketStats) -> discord.Embe
     result = embed(
         f"📊 {server} • Support statistics",
         "Ticket workload and response times read straight from the ticket database. All times are UTC.",
-        NEON_PURPLE,
+        BLUE,
     )
     result.add_field(
         name="🎫 Open tickets",
@@ -281,7 +281,7 @@ def ticket_archive_embed(
     result = embed(
         f"📁 {BRAND_SHORT} • Ticket archived",
         "The ticket transcript is attached for staff records. The ticket channel has been closed.",
-        discord.Colour.dark_grey(),
+        MUTED,
     )
     result.add_field(name="Ticket ID", value=f"`{ticket_id}`", inline=True)
     result.add_field(name="Issue", value=issue.title()[:1024], inline=True)

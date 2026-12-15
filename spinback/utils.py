@@ -128,7 +128,7 @@ def ticket_channel_name(
 def ticket_status_title(title: str | None, indicator: str) -> str:
     """Replace any existing status prefix without accumulating decorations."""
     base_title = re.sub(
-        r"^(?:(?:🟢|🟡|🔴|🟣|💜|🎫)\s*)+",
+        r"^(?:(?:🟢|🟡|🔴|🟣|💜|💙|🎫)\s*)+",
         "",
         title or "",
     ).strip()

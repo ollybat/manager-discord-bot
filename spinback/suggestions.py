@@ -10,6 +10,7 @@ import discord
 
 from .embeds import embed
 from .stats import timestamp_marker
+from .theme import BLUE
 from .utils import suggestion_custom_id, utcnow
 
 log = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ def suggestion_embed(
     result = embed(
         f"💡 Suggestion {row['suggestion_id']}",
         message or discord.utils.escape_markdown(str(row["body"]))[:3900],
-        discord.Colour.from_rgb(177, 77, 255),
+        BLUE,
     )
     result.add_field(name="Submitted by", value=f"<@{int(row['author_id'])}>", inline=True)
     result.add_field(name="Submitted", value=timestamp_marker(row["created_at"]), inline=True)

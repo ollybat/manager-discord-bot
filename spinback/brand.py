@@ -7,9 +7,9 @@ BRAND_SHORT = "SpinBack"
 BRAND_FOOTER = "Powered by SpinBack"
 BRAND_TAGLINE = "the best competitive server"
 
-BRAND_PRIMARY = (94, 186, 255)
-BRAND_ACCENT = (177, 77, 255)
-"""The two brand colours; every panel picks its accent from here so the palette cannot drift."""
+BRAND_PRIMARY = (90, 169, 255)  # light blue #5aa9ff
+BRAND_ACCENT = (47, 124, 246)  # SpinBack blue #2f7cf6, same as the RCE bot
+"""The two brand blues; spinback/theme.py builds the full palette, matching the RCE bot's ui/kit.js."""
 
 RULES_INTRO = (
     "Thank you all for reading and respecting these rules.\n\n"

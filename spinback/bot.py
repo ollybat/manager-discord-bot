@@ -13,7 +13,7 @@ from discord.ext import commands, tasks
 
 from . import logo
 from .ai import AssistantReplyView, TicketAssistant
-from .brand import BRAND_ACCENT, BRAND_NAME, BRAND_SHORT, RULES_SECTIONS
+from .brand import BRAND_NAME, BRAND_SHORT, RULES_SECTIONS
 from .commands import (
     OwnerConfigurationError,
     OwnerOnlyError,
@@ -47,6 +47,7 @@ from .stats import (
     timestamp_marker,
 )
 from .suggestions import SuggestionModal, SuggestionService, SuggestionVoteView, suggestion_line
+from .theme import BLUE, DANGER
 from .tickets import ReimburseModal, TicketService, claim
 from .utils import (
     PRIORITIES,
@@ -773,9 +774,7 @@ async def report_member(
     if proof_file and proof_file.size > 8_000_000:
         return await i.response.send_message("❌ Evidence files must be 8 MB or smaller.", ephemeral=True)
     await i.response.defer(ephemeral=True)
-    e = embed(
-        "🚩 Member report", "A server member submitted a report for staff review.", discord.Colour.red()
-    )
+    e = embed("🚩 Member report", "A server member submitted a report for staff review.", DANGER)
     e.add_field(name="Reported member", value=f"{member.mention} (`{member.id}`)", inline=True)
     e.add_field(name="Submitted by", value=f"{i.user.mention} (`{i.user.id}`)", inline=True)
     clean_reason = (reason or "").strip() or "No reason provided"
@@ -885,7 +884,7 @@ async def moderation_kick(i: discord.Interaction, member: discord.Member, reason
     )
     await i.followup.send(
         embed=embed(
-            "💜 Member kicked",
+            "💙 Member kicked",
             f"✅ {member.mention} was removed from the server.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}",
         ),
         ephemeral=True,
@@ -923,7 +922,7 @@ async def moderation_ban(i: discord.Interaction, member: discord.Member, reason:
     )
     await i.followup.send(
         embed=embed(
-            "💜 Member banned",
+            "💙 Member banned",
             f"🔨 {member.mention} was banned from the server.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}",
         ),
         ephemeral=True,
@@ -950,7 +949,7 @@ async def moderation_warn(i: discord.Interaction, member: discord.Member, reason
     )
     await i.response.send_message(
         embed=embed(
-            "💜 Warning recorded",
+            "💙 Warning recorded",
             f"⚠️ A warning was recorded for {member.mention}.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}",
         ),
         ephemeral=True,
@@ -1001,7 +1000,7 @@ async def moderation_timeout(
     )
     await i.followup.send(
         embed=embed(
-            "💜 Member timed out",
+            "💙 Member timed out",
             f"⏳ {member.mention} was timed out for **{minutes} minute(s)**.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}",
         ),
         ephemeral=True,
@@ -1049,7 +1048,7 @@ async def moderation_unban(i: discord.Interaction, user_id: str, reason: str = "
     )
     await i.followup.send(
         embed=embed(
-            "💜 Ban lifted",
+            "💙 Ban lifted",
             f"♻️ {entry.user} can join the server again.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}",
         ),
         ephemeral=True,
@@ -1113,7 +1112,7 @@ async def moderation_untimeout(
     )
     await i.followup.send(
         embed=embed(
-            "💜 Timeout lifted",
+            "💙 Timeout lifted",
             f"🔓 {member.mention} can talk again.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}",
         ),
         ephemeral=True,
@@ -1226,10 +1225,10 @@ def _hierarchy_error(guild, author, member, me) -> str | None:
 @bot.command(name="help", help="Show the prefix commands and point at the slash guide.")
 async def prefix_help(ctx):
     guide = embed(
-        f"💜 {BRAND_SHORT} • Prefix commands",
+        f"💙 {BRAND_SHORT} • Prefix commands",
         f"Everything else lives in slash commands — run `/help` for the full guide, or "
         f"`/help command:` for one command in full. This server's prefix is `{settings.prefix}`.",
-        discord.Colour.from_rgb(177, 77, 255),
+        BLUE,
     )
     guide.add_field(name="⌨️ Prefix commands", value="\n".join(prefix_guide_lines())[:1024], inline=False)
     guide.set_footer(text="Staff commands need one of the roles saved by /setup roles.")
@@ -1246,7 +1245,7 @@ async def prefix_whois(ctx, member: discord.Member):
     if not ctx.guild:
         return await ctx.send("❌ Member details are only available inside a server.")
     records = bot.database.member_history(ctx.guild.id, member.id)
-    detail = embed(f"🔎 {member}", f"{member.mention} • `{member.id}`", discord.Colour.from_rgb(177, 77, 255))
+    detail = embed(f"🔎 {member}", f"{member.mention} • `{member.id}`", BLUE)
     detail.add_field(
         name="Account created", value=discord.utils.format_dt(member.created_at, "R"), inline=True
     )
@@ -1279,7 +1278,7 @@ async def prefix_serverinfo(ctx):
     detail = embed(
         f"🌐 {guild.name}",
         (guild.description or "No description set.")[:300],
-        discord.Colour.from_rgb(177, 77, 255),
+        BLUE,
     )
     detail.add_field(name="Members", value=str(guild.member_count), inline=True)
     detail.add_field(name="Owner", value=f"<@{guild.owner_id}>", inline=True)
@@ -1308,7 +1307,7 @@ async def prefix_warn(ctx, member: discord.Member, *, reason: str):
     bot.database.audit(ctx.guild.id, ctx.channel.id, ctx.author.id, "warn", f"member={member.id}; {body}")
     await ctx.send(
         embed=embed(
-            "💜 Warning recorded", f"⚠️ A warning was recorded for {member.mention}.\n\n**Reason:** {body}"
+            "💙 Warning recorded", f"⚠️ A warning was recorded for {member.mention}.\n\n**Reason:** {body}"
         )
     )
 
@@ -1338,7 +1337,7 @@ async def prefix_timeout(ctx, member: discord.Member, minutes: int, *, reason: s
     )
     await ctx.send(
         embed=embed(
-            "💜 Member timed out",
+            "💙 Member timed out",
             f"⏳ {member.mention} was timed out for **{minutes} minute(s)**.\n\n**Reason:** {body}",
         )
     )
@@ -1361,7 +1360,7 @@ async def prefix_untimeout(ctx, member: discord.Member, *, reason: str = "No rea
         ctx.guild.id, ctx.channel.id, ctx.author.id, "untimeout", f"member={member.id}; {body}"
     )
     await ctx.send(
-        embed=embed("💜 Timeout lifted", f"🔓 {member.mention} can talk again.\n\n**Reason:** {body}")
+        embed=embed("💙 Timeout lifted", f"🔓 {member.mention} can talk again.\n\n**Reason:** {body}")
     )
 
 
@@ -1380,7 +1379,7 @@ async def prefix_kick(ctx, member: discord.Member, *, reason: str = "No reason p
     bot.database.audit(ctx.guild.id, ctx.channel.id, ctx.author.id, "kick", f"member={member.id}; {body}")
     await ctx.send(
         embed=embed(
-            "💜 Member kicked", f"✅ {member.mention} was removed from the server.\n\n**Reason:** {body}"
+            "💙 Member kicked", f"✅ {member.mention} was removed from the server.\n\n**Reason:** {body}"
         )
     )
 
@@ -1400,7 +1399,7 @@ async def prefix_ban(ctx, member: discord.Member, *, reason: str = "No reason pr
     bot.database.audit(ctx.guild.id, ctx.channel.id, ctx.author.id, "ban", f"member={member.id}; {body}")
     await ctx.send(
         embed=embed(
-            "💜 Member banned", f"🔨 {member.mention} was banned from the server.\n\n**Reason:** {body}"
+            "💙 Member banned", f"🔨 {member.mention} was banned from the server.\n\n**Reason:** {body}"
         )
     )
 
@@ -1424,7 +1423,7 @@ async def prefix_unban(ctx, user_id: int, *, reason: str = "No reason provided")
         ctx.guild.id, ctx.channel.id, ctx.author.id, "unban", f"member={entry.user.id}; {body}"
     )
     await ctx.send(
-        embed=embed("💜 Ban lifted", f"♻️ {entry.user} can join the server again.\n\n**Reason:** {body}")
+        embed=embed("💙 Ban lifted", f"♻️ {entry.user} can join the server again.\n\n**Reason:** {body}")
     )
 
 
@@ -1581,19 +1580,19 @@ async def setup_roles(
     ]
     if invalid:
         return await i.followup.send(
-            embed=embed("💜 Role setup not saved", "❌ These roles cannot be used: " + ", ".join(invalid)),
+            embed=embed("💙 Role setup not saved", "❌ These roles cannot be used: " + ", ".join(invalid)),
             ephemeral=True,
         )
     if len({role.id for role in roles.values()}) != len(roles):
         return await i.followup.send(
-            embed=embed("💜 Role setup not saved", "❌ Each permission level must use a different role."),
+            embed=embed("💙 Role setup not saved", "❌ Each permission level must use a different role."),
             ephemeral=True,
         )
     bot.database.upsert_config(i.guild.id, **{name: role.id for name, role in roles.items()})
     e = embed(
-        f"💜 {BRAND_SHORT} • Permission roles saved",
+        f"💙 {BRAND_SHORT} • Permission roles saved",
         "✅ Staff access roles are now configured for this server.",
-        discord.Colour.from_rgb(177, 77, 255),
+        BLUE,
     )
     e.add_field(name="👑 Owner", value=owner_role.mention, inline=True)
     e.add_field(name="🤝 Co-owner", value=co_owner_role.mention, inline=True)
@@ -1654,7 +1653,7 @@ async def setup_logo(i: discord.Interaction, image: discord.Attachment | None = 
     preview = embed(
         f"🎨 {BRAND_SHORT} • Server logo saved",
         f"Every panel and message on **{g.name}** now carries this picture. Servers that never upload one keep the bundled SpinBack mark.",
-        discord.Colour.from_rgb(*BRAND_ACCENT),
+        BLUE,
     )
     preview.add_field(
         name="📷 Picture", value=f"{image.filename} • {len(data) // 1024} KB • {content_type}", inline=False
@@ -1735,9 +1734,9 @@ async def verifypanel(i: discord.Interaction, channel: discord.TextChannel, role
             f"❌ Move {BRAND_SHORT}'s bot role above the verification role first.", ephemeral=True
         )
     panel = embed(
-        f"💜 {BRAND_SHORT} • Secure Verification",
+        f"💙 {BRAND_SHORT} • Secure Verification",
         "✨ Complete the short verification check to unlock the server.\n\n📜 Rules confirmation\n✅ Verified role for eligible members\n\nDiscord-wide moderation history is private and unavailable to bots.",
-        discord.Colour.from_rgb(177, 77, 255),
+        BLUE,
     )
     panel.add_field(
         name="🔐 Verification steps",
@@ -1755,7 +1754,7 @@ async def verifypanel(i: discord.Interaction, channel: discord.TextChannel, role
     )
     await i.followup.send(
         embed=embed(
-            "💜 Verification panel created", f"✅ Panel posted in {channel.mention}.\n🎭 Role: {role.mention}"
+            "💙 Verification panel created", f"✅ Panel posted in {channel.mention}.\n🎭 Role: {role.mention}"
         ),
         ephemeral=True,
     )
@@ -2041,9 +2040,9 @@ async def info_server(i: discord.Interaction):
     role_count = max(0, len(g.roles) - 1)
     icon = g.icon.url if g.icon else None
     e = embed(
-        f"💜 {g.name} • Server information",
+        f"💙 {g.name} • Server information",
         "✨ A detailed overview of this Discord server.",
-        discord.Colour.from_rgb(177, 77, 255),
+        BLUE,
     )
     if icon:
         e.set_thumbnail(url=icon)
@@ -2092,9 +2091,9 @@ async def roles_setchannel(i: discord.Interaction, channel: discord.TextChannel)
     lines = [f"{role.mention} — {len(role.members)} members" for role in roles]
     description = "\n".join(lines)[:4000] if lines else "No custom roles found."
     e = embed(
-        f"💜 {BRAND_SHORT} • Server role directory",
+        f"💙 {BRAND_SHORT} • Server role directory",
         "✨ All custom server roles, arranged from highest to lowest.\n\n" + description,
-        discord.Colour.from_rgb(177, 77, 255),
+        BLUE,
     )
     e.set_footer(text=f"{len(roles)} custom roles • {BRAND_NAME}")
     await i.response.defer(ephemeral=True)
@@ -2209,9 +2208,7 @@ async def welcomer_preview(i):
     problems = missing(guild(i), config)
     if problems:
         return await i.response.send_message(
-            embed=embed(
-                "⚠️ Welcomer is not set up", "\n".join(f"• {p}" for p in problems), discord.Colour.red()
-            ),
+            embed=embed("⚠️ Welcomer is not set up", "\n".join(f"• {p}" for p in problems), DANGER),
             ephemeral=True,
         )
     await i.response.send_message(
@@ -2533,7 +2530,7 @@ class AiInfoModal(discord.ui.Modal, title="AI helper: server information"):
         self.info = discord.ui.TextInput(
             label="What should the helper know?",
             style=discord.TextStyle.paragraph,
-            placeholder="Servers and regions, wipe days, group limits, store link, how to link with the RCE bot, common fixes...",
+            placeholder="Servers, wipe days, group limits, store link, how to link with the RCE bot",
             default=current[:4000] or None,
             max_length=4000,
             required=False,
@@ -2592,6 +2589,11 @@ async def ai_status(i: discord.Interaction):
         f"**Replies per ticket:** up to {bot.assistant.settings.max_replies} before staff take over",
         f"**Server info:** {len(str(current['knowledge']))} characters saved (edit with `/ai info`)",
     ]
+    if bot.assistant.problem:
+        when = f" (<t:{int(bot.assistant.problem_at)}:R>)" if bot.assistant.problem_at else ""
+        lines.append(f"\n⚠️ **Last problem{when}:** {bot.assistant.problem}")
+    elif bot.assistant.available:
+        lines.append("\n✅ **Working:** no problems since the bot started.")
     await i.response.send_message(embed=embed("🤖 AI helper", "\n".join(lines)), ephemeral=True)
 
 

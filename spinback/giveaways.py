@@ -14,6 +14,7 @@ from .database import Database
 from .embeds import embed
 from .guides import build_choices
 from .stats import timestamp_marker
+from .theme import BLUE, DANGER, ICE, MUTED, SUCCESS, WARNING
 from .utils import utcnow
 from .views import ConfirmView
 
@@ -41,7 +42,7 @@ def giveaway_embed(giveaway, entrant_count: int) -> discord.Embed:
             if ended
             else "🎉 Click **Enter Giveaway** below for one entry. Winners are selected randomly when the giveaway ends."
         ),
-        colour=discord.Colour.gold() if not ended else discord.Colour.dark_grey(),
+        colour=ICE if not ended else MUTED,
     )
     result.add_field(name="🏆 Winners", value=str(giveaway["winner_count"]), inline=True)
     result.add_field(name="🎟️ Entries", value=str(entrant_count), inline=True)
@@ -309,7 +310,7 @@ class GiveawayDashboardView(discord.ui.View):
             embed=discord.Embed(
                 title="Step 1: Channel",
                 description="Where should we post this giveaway?",
-                colour=discord.Colour.blurple(),
+                colour=BLUE,
             ),
             view=GiveawayChannelStep(self.service, self.guild_id, self.user_id),
         )
@@ -321,13 +322,13 @@ class GiveawayDashboardView(discord.ui.View):
             result = discord.Embed(
                 title="❌ No Active Giveaways",
                 description="There are no active giveaways. Use Configure Giveaway to create one.",
-                colour=discord.Colour.red(),
+                colour=DANGER,
             )
             return await interaction.response.edit_message(embed=result, view=self)
         result = discord.Embed(
             title="🎁 Active Giveaways",
             description=f"There are **{len(rows)}** active giveaway(s). Use `/giveaway end` to close one early.",
-            colour=discord.Colour.gold(),
+            colour=ICE,
         )
         for row in rows[:25]:
             entries = self.service.database.giveaway_entry_count(row["giveaway_id"])
@@ -390,7 +391,7 @@ class _GiveawayChannelSelect(discord.ui.ChannelSelect):
                 embed=discord.Embed(
                     title="⚠️ Channel unavailable",
                     description="Choose a text channel the bot can access.",
-                    colour=discord.Colour.orange(),
+                    colour=WARNING,
                 ),
                 view=self.wizard,
             )
@@ -398,7 +399,7 @@ class _GiveawayChannelSelect(discord.ui.ChannelSelect):
             embed=discord.Embed(
                 title="Step 2: Ping Role",
                 description=f"Selected channel: {channel.mention}\nWhat role should we ping when the giveaway starts? You can skip this.",
-                colour=discord.Colour.blurple(),
+                colour=BLUE,
             ),
             view=GiveawayPingRoleStep(
                 self.wizard.service, self.wizard.guild_id, self.wizard.user_id, channel
@@ -531,7 +532,7 @@ class GiveawayRewardModal(discord.ui.Modal):
             embed=discord.Embed(
                 title="Step 5: Number of Winners",
                 description=f"Reward: **{discord.utils.escape_markdown(reward)}**\nDuration: **{duration} hours**\nChannel: {self.channel.mention}\nPing role: {self.ping_role.mention if self.ping_role else 'No ping'}",
-                colour=discord.Colour.blurple(),
+                colour=BLUE,
             ),
             view=GiveawayWinnerCountStep(
                 self.service,
@@ -660,7 +661,7 @@ class GiveawayWinnerCountModal(discord.ui.Modal):
             embed=discord.Embed(
                 title="✅ Giveaway started",
                 description=f"🎁 **Reward:** {discord.utils.escape_markdown(self.reward)}\n🏆 **Winners:** {winner_count}\n📣 **Channel:** {self.channel.mention}\n⏰ **Ends:** <t:{int(ends_at.timestamp())}:R>\n[Jump to giveaway]({message.jump_url})\nID: `{giveaway_id}`",
-                colour=discord.Colour.green(),
+                colour=SUCCESS,
             ),
             ephemeral=True,
         )
@@ -739,7 +740,7 @@ def register_giveaway_commands(bot, giveaway_group, *, admin) -> None:
         dashboard = discord.Embed(
             title=f"🎁 Giveaway Dashboard — {guild.name}",
             description="Create a giveaway, optionally ping a role, set the free-text reward and winner count, and draw winners automatically after its timer expires.",
-            colour=discord.Colour.gold(),
+            colour=ICE,
         )
         dashboard.add_field(name="Active giveaways", value=str(len(active)), inline=True)
         dashboard.add_field(name="Default duration", value="24 hours", inline=True)

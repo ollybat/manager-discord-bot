@@ -116,3 +116,44 @@ class AiStaffHandOverTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AiUnavailableTests(unittest.TestCase):
+    def test_api_errors_are_explained_in_plain_words(self):
+        from spinback.ai import explain_api_error
+
+        self.assertIn(
+            "no credits",
+            explain_api_error(400, "Your credit balance is too low to access the Anthropic API."),
+        )
+        self.assertIn("ANTHROPIC_API_KEY", explain_api_error(401, "invalid x-api-key"))
+        self.assertIn("AI_MODEL", explain_api_error(404, "model not found"))
+        self.assertIn("resume", explain_api_error(529, "overloaded"))
+
+    def test_an_unavailable_helper_hands_the_ticket_to_staff(self):
+        import asyncio
+
+        from spinback.ai import UNAVAILABLE_REPLY, AssistantUnavailable
+        from test_ai import FakeChannel, msg
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = make_db(tmp)
+            database.set_ai_settings(1, enabled=True, actor_id=1)
+            row = open_ticket(database)
+            assistant = TicketAssistant(database, settings=settings())
+
+            async def no_credits(guild, ticket_row, history):
+                raise AssistantUnavailable("The Anthropic account has no credits.")
+
+            assistant.reply_for = no_credits
+            handed = []
+
+            async def notify(channel, ticket_row, answer):
+                handed.append(answer)
+
+            channel = FakeChannel([msg(7, "my kit never arrived")], row["channel_id"])
+            self.assertTrue(asyncio.run(assistant.respond(channel, row, on_answer=notify)))
+            self.assertEqual(channel.sent[0][1]["embed"].description, UNAVAILABLE_REPLY)
+            self.assertTrue(handed[0].needs_staff)
+            self.assertIn("no credits", handed[0].staff_summary)
+            self.assertFalse(assistant.can_reply(row))  # it does not keep retrying in this ticket

@@ -21,12 +21,14 @@ import asyncio
 import json
 import logging
 import os
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
 import discord
 
 from .brand import BRAND_NAME, RULES_SECTIONS
+from .theme import CYAN
 
 log = logging.getLogger("spinback-ai")
 
@@ -182,6 +184,34 @@ class AssistantSettings:
         )
 
 
+class AssistantUnavailable(RuntimeError):
+    """The Anthropic API refused or could not be reached; the message says why in plain words."""
+
+
+UNAVAILABLE_REPLY = (
+    "Thanks for the details! Our AI helper is offline right now, so I've passed your ticket straight to "
+    "staff. They'll reply here as soon as they can. Please add any screenshots or clips in the meantime."
+)
+
+
+def explain_api_error(status: int, message: str) -> str:
+    """Turn an Anthropic API error into what the server owner should do about it."""
+    text = message.lower()
+    if "credit balance" in text or "billing" in text:
+        return "The Anthropic account has no credits. Add credits at console.anthropic.com → Plans & Billing."
+    if status == 401:
+        return "Anthropic rejected the API key. Check ANTHROPIC_API_KEY in Railway Variables."
+    if status == 403:
+        return "This API key is not allowed to use the model. Check AI_MODEL and the key's workspace."
+    if status == 404:
+        return "The AI model was not found. Check AI_MODEL in Railway Variables, or remove it to use the default."
+    if status == 429:
+        return "Anthropic rate limit reached. Replies resume shortly."
+    if status >= 500:
+        return "Anthropic is having problems right now. Replies resume when it recovers."
+    return f"Anthropic API error {status}: {message[:200]}"
+
+
 @dataclass
 class AssistantReply:
     reply: str
@@ -313,7 +343,7 @@ def user_content(prompt: str, images: list[str]) -> list[dict[str, Any]]:
 
 
 def assistant_embed(text: str, *, handed_off: bool = False) -> discord.Embed:
-    box = discord.Embed(description=text[:REPLY_LIMIT_CHARS], colour=discord.Colour.teal())
+    box = discord.Embed(description=text[:REPLY_LIMIT_CHARS], colour=CYAN)
     box.set_author(name=ASSISTANT_NAME)
     footer = "🤖 AI helper • a real staff member still reviews every ticket"
     if handed_off:
@@ -396,9 +426,7 @@ class AssistantReplyView(discord.ui.View):
         if summary:
             try:
                 await interaction.channel.send(
-                    embed=discord.Embed(
-                        title="📝 For staff", description=summary[:4000], colour=discord.Colour.teal()
-                    ),
+                    embed=discord.Embed(title="📝 For staff", description=summary[:4000], colour=CYAN),
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
             except discord.DiscordException:
@@ -424,6 +452,8 @@ class TicketAssistant:
         self._waiting: dict[int, asyncio.Task] = {}
         self._again: set[int] = set()
         self.view_factory = None
+        self.problem: str | None = None  # why the last request failed, in plain words for /ai status
+        self.problem_at: float | None = None
 
     @property
     def available(self) -> bool:
@@ -471,18 +501,23 @@ class TicketAssistant:
                 log.info("Retrying the ticket assistant without screenshots")
                 params["messages"] = [{"role": "user", "content": user_content(prompt, [])}]
                 response = await self._create(params)
-        except anthropic.RateLimitError:
-            log.warning("Ticket assistant was rate limited")
-            raise
         except anthropic.APIStatusError as error:
-            log.warning("Ticket assistant API error %s: %s", error.status_code, error.message)
-            raise
-        except anthropic.APIConnectionError:
-            log.warning("Ticket assistant could not reach the API")
-            raise
+            self._note_problem(explain_api_error(error.status_code, str(error.message)))
+            raise AssistantUnavailable(self.problem) from error
+        except anthropic.APIConnectionError as error:
+            self._note_problem("The bot could not reach Anthropic. It retries on the next message.")
+            raise AssistantUnavailable(self.problem) from error
+        self.problem = None
+        self.problem_at = None
         if response.stop_reason == "refusal":
             return ""
         return next((block.text for block in response.content if block.type == "text"), "")
+
+    def _note_problem(self, problem: str) -> None:
+        if problem != self.problem:
+            log.warning("Ticket AI helper unavailable: %s", problem)
+        self.problem = problem
+        self.problem_at = time.time()
 
     def can_reply(self, row: Any) -> bool:
         """Only unclaimed, open tickets with replies left get automatic answers."""
@@ -594,6 +629,13 @@ class TicketAssistant:
             async with channel.typing():
                 history = await self._history(channel, row)
                 answer = await self.reply_for(channel.guild, row, history)
+        except AssistantUnavailable as error:
+            # The player should never be left waiting on a helper that cannot answer: hand over to staff once.
+            answer = AssistantReply(
+                reply=UNAVAILABLE_REPLY,
+                needs_staff=True,
+                staff_summary=f"The AI helper could not answer ({error}). Please take this ticket.",
+            )
         except Exception:
             log.exception("Ticket assistant failed in channel %s", channel.id)
             return False

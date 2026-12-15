@@ -13,8 +13,9 @@ import discord
 from discord import app_commands
 
 from .database import Database
-from .embeds import NEON_PURPLE, embed
+from .embeds import embed
 from .guides import build_choices
+from .theme import BLUE, DANGER, SUCCESS
 from .utils import safe_json_list, utcnow
 from .views import ConfirmView
 
@@ -64,7 +65,7 @@ def poll_embed(
     result = discord.Embed(
         title=f"📊 {poll['question']}"[:256],
         description=description,
-        colour=NEON_PURPLE,
+        colour=BLUE,
     )
 
     for index, option in enumerate(options):
@@ -550,7 +551,7 @@ class PollMetadataModal(discord.ui.Modal):
         result = discord.Embed(
             title="✅ Poll created",
             description=f"**{question}**\n📣 {channel.mention}\n⏳ {duration_hours} hours\n[Jump to poll]({message.jump_url})\nID: `{poll_id}`",
-            colour=discord.Colour.green(),
+            colour=SUCCESS,
         )
         await interaction.followup.send(embed=result, ephemeral=True)
 
@@ -571,7 +572,7 @@ def poll_dashboard_embed(database: Database, guild: discord.Guild) -> discord.Em
             "Create polls, review active polls, or configure defaults. Polls support 2–10 choices, "
             "live totals, one changeable vote per member, and automatic expiration."
         ),
-        colour=NEON_PURPLE,
+        colour=BLUE,
     )
     result.add_field(name="Active polls", value=str(len(database.active_polls(guild.id))), inline=True)
     result.add_field(name="Default channel", value=channel_text, inline=True)
@@ -588,7 +589,7 @@ def poll_settings_embed(database: Database, guild: discord.Guild) -> discord.Emb
     result = discord.Embed(
         title="⚙️ Poll Defaults",
         description="These defaults apply to new polls created from the dashboard. A poll's modal can override its duration.",
-        colour=NEON_PURPLE,
+        colour=BLUE,
     )
     result.add_field(name="📣 Default channel", value=channel_text, inline=False)
     result.add_field(name="⏳ Default duration", value=f"{duration} hours", inline=False)
@@ -796,14 +797,14 @@ class PollDashboardView(discord.ui.View):
             result = discord.Embed(
                 title="❌ No Active Polls",
                 description="There are no active polls. Create one from this dashboard.",
-                colour=discord.Colour.red(),
+                colour=DANGER,
             )
             return await interaction.response.edit_message(embed=result, view=self)
 
         result = discord.Embed(
             title="📊 Active Polls",
             description=f"There are **{len(rows)}** active poll(s). Use `/poll end` or `/poll remove` to manage one.",
-            colour=NEON_PURPLE,
+            colour=BLUE,
         )
         for poll in rows[:25]:
             try:
@@ -1023,7 +1024,7 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
                 f"🔗 [Jump to poll]({message.jump_url})\n"
                 f"⏳ **Duration:** {poll_duration} hours\n\n"
                 "Members can change their vote until the poll closes.",
-                discord.Colour.green(),
+                SUCCESS,
             ),
             ephemeral=True,
         )
