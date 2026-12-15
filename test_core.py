@@ -2459,32 +2459,25 @@ class CoreTests(unittest.TestCase):
         views = (ROOT / "spinback" / "views.py").read_text(encoding="utf-8")
         panel = embeds.split("def support_panel", 1)[1].split("def inactivity_indicator", 1)[0]
         for marker in (
-            "Ticket General",
-            "Ticket Base",
-            "Ticket Clan",
-            "Ticket Shop",
-            "Ticket Raid",
-            "Ticket Bug",
-            "plz select one of the following choices",
-            "make response time quicker",
-            "Support - ",
+            "In-game inquiries",
+            "Billing",
+            "Bounty claims",
+            "General",
+            "Need a hand? Pick what it's about below and fill in the short form.",
+            "Please be patient.",
         ):
             self.assertIn(marker, embeds)
         for detail in (
-            "not specified in the following categories",
-            "can be discussed in this ticket",
-            "possible specific problems",
-            "Information about our online store",
-            "bounty raid or raid related problems",
-            "found in-game or with ours bots",
+            "Raids, reports, getting raided, bugs, teleports",
+            "Store, VIP, queue skips, ranks, packs, gems",
+            "Claim from a bounty raid, with clips",
+            "Clans, pubs, linking, appeals, anything else",
         ):
             self.assertIn(detail, embeds)
         self.assertIn("TICKET_PANEL_CATEGORIES", panel)
-        self.assertIn("NEON_CYAN", panel)
-        self.assertNotIn("Support Status", panel)
         self.assertNotIn("inline=True", panel)
         self.assertIn("class TicketTypeSelect", views)
-        self.assertIn("Select your issue type ...", views)
+        self.assertIn("What's your ticket about?", views)
         self.assertNotIn('label="How it works"', views)
 
     def test_ticket_modal_passes_all_required_details_and_region(self):

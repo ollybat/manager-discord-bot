@@ -20,6 +20,7 @@ from .commands import (
     register_commands,
     register_info_commands,
 )
+from .community import register_community_commands, start_community
 from .config import Settings, configure_logging, validate_runtime
 from .database import SCHEMA_VERSION, Database
 from .embeds import embed, inactivity_indicator, priority_embed, support_panel, ticket_stats_embed
@@ -169,6 +170,7 @@ class SpinBackBot(commands.Bot):
         self.add_persistent_view(lambda: TicketPanel(self.tickets))
         self.add_persistent_view(lambda: TicketControls(self.tickets))
         self.add_view(AssistantReplyView(self.tickets))
+        start_community(self, self.community_offers)
         self.add_persistent_view(lambda: VerifyPanel(self.database))
         for row in self.database.open_tickets_all():
             self.add_persistent_view(lambda row=row: OwnerInactivityView(self.tickets, row["ticket_id"]))
@@ -2601,6 +2603,7 @@ async def ai_status(i: discord.Interaction):
 
 
 register_giveaway_commands(bot, giveaway_group, admin=admin)
+bot.community_offers = register_community_commands(bot, admin=admin, staff=staff)
 
 
 register_poll_commands(bot, poll_group, admin=admin, privileged=_privileged)

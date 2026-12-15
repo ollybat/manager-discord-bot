@@ -676,9 +676,13 @@ class SpinBackFeatureTests(unittest.TestCase):
             self.assertEqual(database.rules_emojis(3), {})
 
     def test_ticket_panel_follows_the_support_design(self):
-        from spinback.embeds import TICKET_PANEL_CATEGORIES, support_panel
-        from spinback.theme import NEON_CYAN
-        from spinback.utils import utcnow
+        from spinback.embeds import (
+            TICKET_PANEL_CATEGORIES,
+            TICKET_PANEL_FOOTER,
+            TICKET_TYPE_KEYS,
+            support_panel,
+        )
+        from spinback.views import QUESTION_SETS, TicketTypeSelect
 
         class FakeEmoji:
             name = "spinback"
@@ -692,26 +696,23 @@ class SpinBackFeatureTests(unittest.TestCase):
 
             guild = SimpleNamespace(id=3, name="SpinBack 5X [EU]", emojis=[FakeEmoji()])
             panel = support_panel(guild, database)
-            # Matches the approved design screenshot exactly.
-            self.assertEqual(panel.title, "📩 Spinback - Support")
-            self.assertEqual(panel.colour.value, 0x00FFFF)
-            self.assertEqual(panel.colour, NEON_CYAN)
-            self.assertEqual(panel.footer.text, f"Support - SpinBack 5X [EU] • {utcnow().year}")
+            self.assertEqual(panel.title, "<:spinback:9> SpinBack Support")
+            self.assertEqual(panel.footer.text, TICKET_PANEL_FOOTER)
             self.assertEqual(panel.footer.icon_url, "attachment://spinback-logo.jpg")
             self.assertIsNone(panel.image.url)
-            self.assertIn("**🏡 Ticket Base**", panel.description)
-            self.assertIn("For any bug/glich found in-game or with ours bots", panel.description)
+            self.assertEqual(len(TICKET_PANEL_CATEGORIES), 4)
             for emoji, heading, details in TICKET_PANEL_CATEGORIES:
-                self.assertIn(f"**{emoji} {heading}**\n{details}", panel.description)
-            self.assertIn("plz select one of the following choices", panel.description)
-            self.assertIn("`/help`", panel.description)
-            self.assertNotIn("Support Status", panel.description)
+                self.assertIn(f"{emoji} **{heading}**\n• {details}", panel.description)
+            self.assertTrue(panel.description.startswith("Need a hand?"))
 
             plain = support_panel(SimpleNamespace(id=4, name="Other Server", emojis=[]), database)
-            self.assertEqual(
-                plain.footer.text,
-                f"Support - Other Server • {utcnow().year}",
-            )
+            self.assertEqual(plain.title, "🎫 SpinBack Support")
+
+        select = TicketTypeSelect(SimpleNamespace())
+        self.assertEqual([option.value for option in select.options], list(TICKET_TYPE_KEYS))
+        self.assertEqual(select.placeholder, "What's your ticket about?")
+        for key in TICKET_TYPE_KEYS:
+            self.assertIn(key, QUESTION_SETS)
 
     def test_panels_and_messages_carry_the_server_logo(self):
         from spinback import logo
