@@ -44,6 +44,16 @@ What makes it easy for players:
 
 Setup on Railway: add the variable `ANTHROPIC_API_KEY` (from console.anthropic.com). Optional: `AI_MODEL` (default `claude-opus-5-5`), `AI_MAX_REPLIES` (default 8), `AI_REPLY_DELAY` (seconds, default 4), `AI_SERVER_INFO`, and `AI_DISABLED=1`. Without a key the bot runs exactly as before.
 
+### Link with the SpinBack RCE bot
+
+When both bots run in the same Railway project, the manager bot can ask the RCE bot who a ticket owner is in game. Every new ticket then shows staff the player's linked gamer tag, platform, clan and whether they are on the server now, and the AI helper uses those facts instead of asking the player for them.
+
+1. Make one long random key (16+ characters).
+2. RCE bot service → Variables: `PARTNER_API_KEY=<key>`.
+3. Manager bot service → Variables: `RCE_API_KEY=<key>` and `RCE_API_URL=http://rust-console-discord-bot.railway.internal:8080`.
+
+The lookup is read-only, needs the key, and the RCE bot only answers it over Railway's private network. `/ai status` shows whether the link is set. If the RCE bot is down, tickets and the AI keep working without it.
+
 ### Renamed to SpinBack
 
 The code package is now `spinback/` and every button ID starts with `spinback:`. Panels, buttons and ticket channels posted before the rename keep working: the bot also answers the old IDs and still recognises older ticket channels. Re-posting a panel (for example `/setup tickets` or `/rules post`) moves it onto the new IDs.

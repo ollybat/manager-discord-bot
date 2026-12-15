@@ -14,6 +14,7 @@ from . import logo
 from .embeds import embed, support_panel, inactivity_indicator, priority_embed, ticket_stats_embed
 from .tickets import ReimburseModal, TicketService, claim
 from .ai import AssistantReplyView, TicketAssistant
+from .rce import RceLink
 from .giveaways import (
     GiveawayDashboardView,
     GiveawayEntryView,
@@ -67,7 +68,7 @@ class SpinBackBot(commands.Bot):
     def __init__(self):
         super().__init__(command_prefix=settings.prefix, intents=intents, help_command=None)
         self.database = Database(settings.database_path); self.tickets = TicketService(self.database); self.polls = PollService(self.database); self.giveaways = GiveawayService(self.database); self.wipes = WipeService(self.database); self.suggestions = SuggestionService(self.database); self.rules = RulesService(self.database)
-        self.assistant = TicketAssistant(self.database, rules_text=self.rules.text); self.tickets.assistant = self.assistant
+        self.rce = RceLink(); self.assistant = TicketAssistant(self.database, rules_text=self.rules.text, rce=self.rce); self.tickets.assistant = self.assistant
         self.assistant.view_factory = lambda: AssistantReplyView(self.tickets)
         self._global_sync_last_at = 0.0
         self.settings_owner_id = settings.owner_id
@@ -91,6 +92,7 @@ class SpinBackBot(commands.Bot):
     async def close(self) -> None:
         """Stop the optional status endpoint before disconnecting from Discord."""
         self.health_server.stop()
+        await self.rce.close()
         await super().close()
     def add_persistent_view(self, build) -> None:
         """Register a persistent view, plus a twin that answers the pre-rename component IDs.
@@ -109,7 +111,7 @@ class SpinBackBot(commands.Bot):
         if renamed:
             self.add_view(legacy)
     async def setup_hook(self):
-        log.info("Starting SpinBack Manager: database=%s prefix=%s owner_configured=%s ai_helper=%s", self.database.path, settings.prefix, bool(settings.owner_id), self.assistant.available)
+        log.info("Starting SpinBack Manager: database=%s prefix=%s owner_configured=%s ai_helper=%s rce_link=%s", self.database.path, settings.prefix, bool(settings.owner_id), self.assistant.available, self.rce.configured)
         for problem in validate_runtime(settings):
             log.warning("Startup configuration: %s", problem)
         self.database.migrate()
@@ -1523,6 +1525,7 @@ async def ai_status(i: discord.Interaction):
     lines = [
         f"**API key:** {'✅ set' if bot.assistant.available else '❌ missing — add ANTHROPIC_API_KEY in Railway'}",
         f"**This server:** {'✅ on' if current['enabled'] else '⏸️ off'}",
+        f"**RCE bot link:** {'✅ set — the helper knows linked gamer tags and clans' if bot.rce.configured else '➖ off (set RCE_API_URL and RCE_API_KEY)'}",
         f"**Model:** `{bot.assistant.settings.model}`",
         f"**Replies per ticket:** up to {bot.assistant.settings.max_replies} before staff take over",
         f"**Server info:** {len(str(current['knowledge']))} characters saved (edit with `/ai info`)",

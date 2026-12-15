@@ -74,3 +74,7 @@ Keep the bot token, database, transcripts, and logs private. Test role hierarchy
 3. In Discord, run `/ai status` to check it is ready, then `/ai info` to tell it about your servers (regions, wipe days, group limits, store link, how players link their account with the RCE bot, common fixes).
 
 New tickets now get an instant reply from the SpinBack Assistant, which keeps helping the player until staff claim the ticket. Players get ✅ *That fixed it* and 🙋 *Talk to staff* buttons under every reply. Staff can run `/ticket summary` or `/ticket draft` in any ticket and `/ticket assistant enabled: False` to quiet it in one ticket; `/ai setup enabled: False` turns it off for the whole server. Optional variables: `AI_MODEL`, `AI_MAX_REPLIES` (default 8), `AI_REPLY_DELAY` (default 4 seconds), `AI_SERVER_INFO`, `AI_DISABLED=1`.
+
+## Link with the SpinBack RCE bot
+
+In the same Railway project, give both services one shared key: `PARTNER_API_KEY` on the RCE bot, `RCE_API_KEY` on this bot, plus `RCE_API_URL=http://rust-console-discord-bot.railway.internal:8080` on this bot. New tickets then show the player's gamer tag, platform, clan and online state, and the AI helper stops asking for them.

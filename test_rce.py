@@ -1,0 +1,99 @@
+import asyncio
+import tempfile
+import unittest
+from types import SimpleNamespace
+
+from aiohttp import web
+
+from spinback.ai import AssistantSettings, TicketAssistant, TicketHistory
+from spinback.rce import PlayerProfile, RceLink
+from test_ai import make_db, open_ticket
+
+KEY = "k" * 32
+LINKED = {
+    "linked": True, "gamerTag": "Olly Raider", "platform": "xbox", "linkedAt": "2026-12-01T00:00:00.000Z",
+    "clan": {"name": "Alpha", "tag": "ALP", "rank": "Leader"}, "online": True,
+}
+
+
+async def run_with_server(handler, body):
+    app = web.Application()
+    app.router.add_get("/internal/player", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    try:
+        return await body(f"http://127.0.0.1:{port}")
+    finally:
+        await runner.cleanup()
+
+
+class RceLinkTests(unittest.TestCase):
+    def test_profile_reads_the_rce_answer(self):
+        profile = PlayerProfile.from_json(LINKED)
+        self.assertEqual(profile.line(), "🎮 **Olly Raider** (Xbox) · ⚔️ Alpha [ALP] Leader · 🟢 online now")
+        self.assertIn("Linked gamer tag: Olly Raider", profile.for_ai())
+        self.assertIn("On the server right now: yes", profile.for_ai())
+        unlinked = PlayerProfile.from_json({"linked": False})
+        self.assertFalse(unlinked.linked)
+        self.assertIn("Not linked", unlinked.line())
+        self.assertIn("not linked a gamer tag", unlinked.for_ai())
+        self.assertIsNone(PlayerProfile.from_json({**LINKED, "online": None}).online)
+
+    def test_lookup_sends_the_key_and_caches(self):
+        seen = []
+
+        async def handler(request):
+            seen.append((request.headers.get("Authorization"), dict(request.query)))
+            return web.json_response(LINKED)
+
+        async def body(url):
+            link = RceLink(url, KEY)
+            first = await link.player(111111111111111111, 222222222222222222)
+            second = await link.player(111111111111111111, 222222222222222222)
+            await link.close()
+            return first, second
+
+        first, second = asyncio.run(run_with_server(handler, body))
+        self.assertEqual(first.gamer_tag, "Olly Raider")
+        self.assertEqual(second, first)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0][0], f"Bearer {KEY}")
+        self.assertEqual(seen[0][1], {"guild": "111111111111111111", "user": "222222222222222222"})
+
+    def test_errors_and_missing_setup_are_skipped_quietly(self):
+        async def handler(request):
+            return web.json_response({"error": "Unauthorized."}, status=401)
+
+        async def body(url):
+            link = RceLink(url, KEY)
+            result = await link.player(1, 2)
+            await link.close()
+            return result
+
+        self.assertIsNone(asyncio.run(run_with_server(handler, body)))
+        self.assertFalse(RceLink("", "").configured)
+        self.assertIsNone(asyncio.run(RceLink("", "").player(1, 2)))
+
+        async def unreachable():
+            link = RceLink("http://127.0.0.1:9", KEY)
+            result = await link.player(1, 2)
+            await link.close()
+            return result
+        self.assertIsNone(asyncio.run(unreachable()))
+
+    def test_ai_prompt_carries_the_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = make_db(tmp)
+            row = open_ticket(database)
+            assistant = TicketAssistant(database, settings=AssistantSettings(True, "claude-opus-5-5", 3, ""))
+            history = TicketHistory("Player: help", profile=PlayerProfile.from_json(LINKED).for_ai())
+            prompt = assistant._prompt(SimpleNamespace(id=1, name="SpinBack EU"), row, history, "Reply.")
+            self.assertIn('<player_profile source="RCE bot">', prompt)
+            self.assertIn("Linked gamer tag: Olly Raider", prompt)
+
+
+if __name__ == "__main__":
+    unittest.main()

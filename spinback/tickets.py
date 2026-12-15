@@ -375,6 +375,12 @@ class TicketService:
             text=f"🆔 Ticket {ticket_id} • Keep replies in this private channel"
         )
 
+        rce = getattr(self.assistant, "rce", None)
+        if rce is not None and rce.configured:
+            profile = await rce.player(guild.id, interaction.user.id)
+            if profile is not None:
+                welcome.add_field(name="In game (from the RCE bot)", value=profile.line(), inline=False)
+
         welcome_sent = False
         try:
             await channel.send(

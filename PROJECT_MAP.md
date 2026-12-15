@@ -30,6 +30,7 @@ Startup loads `.env`, validates settings, configures logging, runs SQLite migrat
 - `spinback/health.py`: optional read-only status endpoint (stdlib HTTP server on the host PORT) used when a public domain is attached; disabled with HEALTH_DISABLED=1.
 - `spinback/embeds.py`, `welcomer.py`: user-facing presentation and welcome rendering.
 - `spinback/ai.py`: the optional SpinBack Assistant for tickets (Claude API): the instant first reply, follow-up replies to the ticket owner until staff claim the ticket, screenshot reading, a short pause that batches quick messages, the persistent *That fixed it* / *Talk to staff* reply buttons, automatic priority raises for urgent reports, the staff hand-over ping, `/ticket summary`, `/ticket draft`, and the server context it answers from (rules, wipes, `/ai info`, `AI_SERVER_INFO`). Inactive without `ANTHROPIC_API_KEY`.
+- `spinback/rce.py`: optional read-only link to the SpinBack RCE bot over Railway's private network (`RCE_API_URL`, `RCE_API_KEY`): the ticket owner's linked gamer tag, platform, clan and online state, cached for a minute, shown on new tickets and given to the AI helper.
 - `spinback/transcript.py`: plain-text ticket transcript renderer (60-column bordered header, indented message blocks, attachment links, no image downloads).
 
 ## Configuration contract

@@ -74,6 +74,9 @@ details, receipts with payment info, emails or passwords.
 messages). Say what you can see. Do not guess at what is unclear.
 - If the player has already given something, do not ask for it again. Read the whole ticket first, \
 including the form answers in the opening message.
+- When a <player_profile> from the RCE bot is given, it is verified: use the gamer tag, platform and clan \
+from it and never ask the player for them. If it says they are online now, you can mention it when relevant \
+(for example a raid in progress). If it says they are not linked, ask for the gamer tag when needed.
 </how_to_help>
 
 <style>
@@ -177,6 +180,7 @@ class TicketHistory:
 
     text: str
     images: list[str] = field(default_factory=list)
+    profile: str = ""  # facts from the RCE bot about the ticket owner, when it is linked
 
 
 def parse_reply(text: str) -> AssistantReply:
@@ -356,8 +360,9 @@ class AssistantReplyView(discord.ui.View):
 class TicketAssistant:
     """Talks to Claude for ticket replies, staff summaries and staff drafts."""
 
-    def __init__(self, database: Any, rules_text=None, settings: AssistantSettings | None = None) -> None:
+    def __init__(self, database: Any, rules_text=None, settings: AssistantSettings | None = None, rce: Any = None) -> None:
         self.db = database
+        self.rce = rce
         self.rules_text = rules_text
         self.settings = settings or AssistantSettings.from_env()
         self._client = None
@@ -433,6 +438,8 @@ class TicketAssistant:
     def _prompt(self, guild: Any, row: Any, history: TicketHistory, ask: str, *, with_context: bool = True) -> str:
         context = f"<server_information>\n{server_context(self.db, guild, self.settings, self.rules_text)}\n</server_information>\n\n" if with_context else ""
         pictures = f" The player attached {len(history.images)} screenshot(s), shown above." if history.images else ""
+        if history.profile:
+            context += f"<player_profile source=\"RCE bot\">\n{history.profile}\n</player_profile>\n\n"
         return (
             f"{context}<ticket category=\"{row['issue']}\" region=\"{row['region']}\" id=\"{row['ticket_id']}\" "
             f"server=\"{getattr(guild, 'name', '')}\">\n{history.text}\n</ticket>\n\n{ask}{pictures}"
@@ -458,7 +465,12 @@ class TicketAssistant:
         messages = [message async for message in channel.history(limit=HISTORY_LIMIT)]
         messages.reverse()
         me = getattr(channel.guild, "me", None)
-        return format_history(messages, int(row["owner_id"]), getattr(me, "id", None))
+        history = format_history(messages, int(row["owner_id"]), getattr(me, "id", None))
+        if self.rce is not None:
+            profile = await self.rce.player(row["guild_id"], row["owner_id"])
+            if profile is not None:
+                history.profile = profile.for_ai()
+        return history
 
     def schedule(self, channel: discord.TextChannel, row: Any, on_answer=None, *, delay: float | None = None) -> asyncio.Task | None:
         """Reply after a short pause, so a player who sends several quick messages gets one answer."""
