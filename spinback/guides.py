@@ -12,7 +12,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
-log = logging.getLogger("grid-a1-guides")
+log = logging.getLogger("spinback-guides")
 
 EVERYONE = "everyone"
 MANAGE_MESSAGES = "manage_messages"
@@ -112,6 +112,7 @@ SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "embed-edit",
         ),
     ),
+    ("🤖 AI helper", ("ticket summary", "ticket assistant", "ai setup", "ai info", "ai status")),
     ("🔧 Bot owner", ("ping", "sync")),
 )
 OTHER_SECTION = "🧩 Other commands"
@@ -169,6 +170,11 @@ COMMAND_ACCESS: dict[str, str] = {
     "ticket notes": STAFF,
     "ticket stats": STAFF,
     "ticket transcript": STAFF,
+    "ticket summary": STAFF,
+    "ticket assistant": STAFF,
+    "ai setup": ADMIN,
+    "ai info": ADMIN,
+    "ai status": ADMIN,
     "modlog": STAFF,
     "modstats": STAFF,
     "slowmode": STAFF,
@@ -345,7 +351,7 @@ def format_entry(entry: CommandEntry) -> str:
     return f"`{entry.usage}` — {entry.description}{suffix}"
 
 
-NOTICE_BUDGET = 200
+NOTICE_BUDGET = 100  # the pointer field is at most ~90 characters
 """Characters reserved so the trimmed-field pointer still fits the embed budget."""
 
 

@@ -80,7 +80,7 @@ class _GiveawayEnterButton(discord.ui.Button):
             label="Enter Giveaway",
             style=discord.ButtonStyle.success,
             emoji="🎟️",
-            custom_id=f"grid-a1:giveaway:{giveaway_id}:enter",
+            custom_id=f"spinback:giveaway:{giveaway_id}:enter",
             disabled=disabled,
         )
 

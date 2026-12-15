@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import uuid
@@ -104,8 +105,33 @@ async def _followup(interaction, *args, **kwargs):
 class TicketService:
     """Own ticket creation, staff notification, transcript, and closure flows."""
 
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, assistant=None) -> None:
         self.db = database
+        self.assistant = assistant
+        self._background: set[asyncio.Task] = set()
+
+    def start_assistant(self, channel: discord.TextChannel, row=None) -> None:
+        """Let the AI helper answer in a ticket in the background, if it is switched on there."""
+        if self.assistant is None:
+            return
+        row = row or self.db.ticket_by_channel(channel.id)
+        if not self.assistant.can_reply(row):
+            return
+        task = asyncio.create_task(self.assistant.respond(channel, row, notify_staff=self.assistant_handoff))
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    async def assistant_handoff(self, channel: discord.TextChannel, row, answer) -> None:
+        """The assistant decided a human is needed: ping staff once with its short summary."""
+        notice = "The AI helper handed this ticket over to staff"
+        if answer.suggested_priority in {"high", "urgent"}:
+            notice += f" (suggested priority: {answer.suggested_priority})"
+        sent = await self.notify_staff(channel.guild, channel, row["ticket_id"], notice=notice)
+        if sent and answer.staff_summary:
+            try:
+                await channel.send(f"📝 **For staff:** {answer.staff_summary[:1500]}", allowed_mentions=discord.AllowedMentions.none())
+            except discord.DiscordException:
+                log.warning("Could not post the assistant's staff summary in %s", channel.id)
 
     async def create(
         self,
@@ -336,6 +362,11 @@ class TicketService:
             "**Your buttons:** 🚨 Urgent help • 👀 Check in • 🙋 Request staff • 🔒 Request closure.\n"
             "**Staff buttons:** 🙌 Staff claim • ✅ Staff close."
         )
+        if self.assistant is not None and self.assistant.enabled_for(guild.id):
+            welcome.description += (
+                "\n🤖 **Our AI helper replies in a moment** to sort quick questions and gather what staff "
+                "need. Just chat here — a real staff member still reviews every ticket."
+            )
         welcome.set_footer(
             text=f"🆔 Ticket {ticket_id} • Keep replies in this private channel"
         )
@@ -367,6 +398,8 @@ class TicketService:
             )
 
         await interaction.followup.send(confirmation, ephemeral=True)
+        if welcome_sent:
+            self.start_assistant(channel)
 
     async def notify_staff(
         self,

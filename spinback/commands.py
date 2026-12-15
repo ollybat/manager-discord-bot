@@ -55,9 +55,9 @@ def _validate_image(attachment: Optional[discord.Attachment]) -> Optional[str]:
 
 def register_commands(bot: discord.Client) -> None:
     """Register this command set once on the bot's shared application-command tree."""
-    if getattr(bot, "_grid_a1_commands_registered", False):
+    if getattr(bot, "_spinback_commands_registered", False):
         return
-    bot._grid_a1_commands_registered = True
+    bot._spinback_commands_registered = True
 
     @bot.tree.command(
         name="help",
@@ -384,7 +384,7 @@ def register_commands(bot: discord.Client) -> None:
 
     @bot.tree.command(
         name="slowmode",
-        description="Set this channel's slowmode in seconds (staff only)",
+        description="Set this channel's slowmode in seconds",
     )
     @app_commands.default_permissions(manage_messages=True)
     @app_commands.guild_only()
@@ -435,7 +435,7 @@ def register_commands(bot: discord.Client) -> None:
 
     @bot.tree.command(
         name="modstats",
-        description="Summarise this server's recorded moderation activity (staff only)",
+        description="Summarise this server's recorded moderation activity",
     )
     @app_commands.default_permissions(manage_messages=True)
     @app_commands.guild_only()

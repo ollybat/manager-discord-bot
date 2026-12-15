@@ -136,7 +136,7 @@ class PollVoteSelect(discord.ui.Select):
             min_values=1,
             max_values=1,
             options=select_options,
-            custom_id=f"grid-a1:poll:{poll_id}:vote",
+            custom_id=f"spinback:poll:{poll_id}:vote",
             disabled=disabled,
         )
 

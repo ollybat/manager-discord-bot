@@ -16,8 +16,8 @@ RULES_INTRO = (
     "offering you the best competitive server."
 )
 
-RULES_TITLE = "Spinback Rules ✅"
-RULES_FOOTER = "Powered by Spinback"
+RULES_TITLE = "SpinBack Rules ✅"
+RULES_FOOTER = "Powered by SpinBack"
 
 RULES_SECTIONS: tuple[tuple[str, str, str, str], ...] = (
     ("discord", "Discord", "💬", "All discord related rules."),

@@ -1,8 +1,8 @@
 # SpinBack Manager Discord Bot
 
-This repository preserves the existing SQLite deployment and `DATABASE_PATH` contract. SQLite migrations are additive and schema version 23; use `Database.backup()` before upgrades. A startup schema/integrity check runs before the Discord client starts.
+This repository preserves the existing SQLite deployment and `DATABASE_PATH` contract. SQLite migrations are additive and schema version 27; use `Database.backup()` before upgrades. A startup schema/integrity check runs before the Discord client starts.
 
-PostgreSQL is not a runtime backend or a tested SQLite migration path: `grid_a1/database.py` always uses SQLite and `DATABASE_PATH`. The separate `grid_a1/postgres.py` module is an optional operator helper with a baseline schema sketch; it does not migrate data or switch the bot runtime. Setting `DATABASE_URL` has no effect on the bot. The SQLite source is never modified. Install `requirements-postgres-tools.txt` only if you explicitly use that helper.
+PostgreSQL is not a runtime backend or a tested SQLite migration path: `spinback/database.py` always uses SQLite and `DATABASE_PATH`. The separate `spinback/postgres.py` module is an optional operator helper with a baseline schema sketch; it does not migrate data or switch the bot runtime. Setting `DATABASE_URL` has no effect on the bot. The SQLite source is never modified. Install `requirements-postgres-tools.txt` only if you explicitly use that helper.
 
 ## Setup
 
@@ -16,11 +16,27 @@ Server managers can use `/giveaway config` to choose an announcement channel, op
 
 ### Support panel
 
-The public ticket panel follows the server's design: the heading **📩 Spinback - Support**, the two guidance lines (with `/help` shown as a code chip), then one bold line per issue type — 📄 Ticket General, 🏠 Ticket Base, 👥 Ticket Clan, 💎 Ticket Shop, ⚠️ Ticket Raid, 🐛 Ticket Bug — each with its description underneath, and the small footer *<logo> Support - <server name> • <year>*. The **Select your issue type ...** menu sits under the panel; picking a type opens the region picker — 🇪🇺 **EU** or 🇺🇸 **NA**, each with a one-line hint — and then the short form. The panel's main picture is your server logo, described under **Your own logo** below. The footer mark is taken from your own server: name an emoji `spinback`, `s`, `support`, or `ticket` and it is used, otherwise the panel falls back to 🏓.
+The public ticket panel follows the server's design: the heading **📩 SpinBack - Support**, the two guidance lines (with `/help` shown as a code chip), then one bold line per issue type — 📄 Ticket General, 🏠 Ticket Base, 👥 Ticket Clan, 💎 Ticket Shop, ⚠️ Ticket Raid, 🐛 Ticket Bug — each with its description underneath, and the small footer *<logo> Support - <server name> • <year>*. The **Select your issue type ...** menu sits under the panel; picking a type opens the region picker — 🇪🇺 **EU** or 🇺🇸 **NA**, each with a one-line hint — and then the short form. The panel's main picture is your server logo, described under **Your own logo** below. The footer mark is taken from your own server: name an emoji `spinback`, `s`, `support`, or `ticket` and it is used, otherwise the panel falls back to 🏓.
 
 ### Your own logo
 
-Every panel and message the bot posts carries the SpinBack picture: the support panel as its main image, the rules panel beside the *Powered by Spinback* footer, and the welcome, help, ticket, and bot-status cards as their thumbnail. The bot ships with a bundled 400×400 mark, and `/setup logo image:` replaces it for **your server only** with your own PNG, JPEG, GIF, or WebP up to 512 KB. The picture is checked from its own bytes rather than its filename, stored in SQLite so it survives restarts and redeploys, and the posted support and rules panels are refreshed straight away. `/setup logo clear: True` removes it and returns to the bundled mark, `/setup status` reports which one your server uses, and servers that never upload a picture keep the bundled mark without configuring anything.
+Every panel and message the bot posts carries the SpinBack picture: the support panel as its main image, the rules panel beside the *Powered by SpinBack* footer, and the welcome, help, ticket, and bot-status cards as their thumbnail. The bot ships with a bundled 400×400 mark, and `/setup logo image:` replaces it for **your server only** with your own PNG, JPEG, GIF, or WebP up to 512 KB. The picture is checked from its own bytes rather than its filename, stored in SQLite so it survives restarts and redeploys, and the posted support and rules panels are refreshed straight away. `/setup logo clear: True` removes it and returns to the bundled mark, `/setup status` reports which one your server uses, and servers that never upload a picture keep the bundled mark without configuring anything.
+
+### AI ticket helper
+
+Tickets can get an instant AI reply so players are not left waiting. When a player opens a ticket, the **SpinBack Assistant** answers straight away: it sorts common Rust Console questions on the spot (gameplay, raids, bases, connection, wipes), and asks for exactly what staff need — gamertag, region, server, grid, time, people involved and clips — so staff can act on their first read. The player keeps chatting with it in the ticket until a staff member claims the ticket, the per-ticket reply limit is reached, or it hands over. When a human is needed (reimbursements, reports, ban appeals, store problems, or the player asks for staff) it tells the player staff are coming, pings the staff roles once, and posts a one-line summary for them. It never promises refunds, items, unbans or anything else only staff can decide, and never asks for passwords or payment details.
+
+It answers from your server's own facts: the rules panel text, scheduled wipes, `AI_SERVER_INFO`, and anything staff write in `/ai info` (servers, wipe days, group limits, store link, how to link your account with the RCE bot, common fixes).
+
+- `/ai setup enabled:` switches it on or off for the server (on by default once a key is set); `/ai status` shows whether it is ready.
+- `/ticket summary` gives staff a private AI summary of the current ticket: problem, details given, what is missing, next step.
+- `/ticket assistant enabled:` pauses or resumes it inside one ticket.
+
+Setup on Railway: add the variable `ANTHROPIC_API_KEY` (from console.anthropic.com). Optional: `AI_MODEL` (default `claude-opus-5-5`), `AI_MAX_REPLIES` (default 8), `AI_SERVER_INFO`, and `AI_DISABLED=1`. Without a key the bot runs exactly as before.
+
+### Renamed to SpinBack
+
+The code package is now `spinback/` and every button ID starts with `spinback:`. Panels, buttons and ticket channels posted before the rename keep working: the bot also answers the old IDs and still recognises older ticket channels. Re-posting a panel (for example `/setup tickets` or `/rules post`) moves it onto the new IDs.
 
 ### Ticket transcripts
 

@@ -12,7 +12,12 @@ from urllib.parse import quote, unquote, urlsplit
 
 import discord
 
-TICKET_TOPIC_PREFIX = "grid-a1-ticket"
+TICKET_TOPIC_PREFIX = "spinback-ticket"
+CUSTOM_ID_PREFIX = "spinback:"
+# Panels, buttons, and ticket channels created before the SpinBack rename still carry the
+# old prefixes. They are read (never written) so nothing posted earlier stops working.
+LEGACY_CUSTOM_ID_PREFIX = "grid-a1:"
+LEGACY_TICKET_TOPIC_PREFIXES = ("grid-a1-ticket",)
 FEEDBACK_SCORES = (1, 2, 3, 4, 5)
 PRIORITIES = ("low", "normal", "high", "urgent")
 DEFAULT_PRIORITY = "normal"
@@ -141,7 +146,7 @@ def inactivity_custom_id(action: str, ticket_id: str) -> str:
     if not safe_ticket_id:
         raise ValueError("ticket_id is required")
 
-    return f"grid-a1:inactive:{safe_ticket_id}:{action}"[:100]
+    return f"spinback:inactive:{safe_ticket_id}:{action}"[:100]
 
 
 def feedback_custom_id(score: int, ticket_id: str) -> str:
@@ -153,7 +158,7 @@ def feedback_custom_id(score: int, ticket_id: str) -> str:
     if not safe_ticket_id:
         raise ValueError("ticket_id is required")
 
-    return f"grid-a1:feedback:{safe_ticket_id}:{score}"[:100]
+    return f"spinback:feedback:{safe_ticket_id}:{score}"[:100]
 
 
 def server_emoji(guild: Any, names: tuple[str, ...]) -> str:
@@ -172,7 +177,7 @@ def rules_custom_id(section: str) -> str:
     if not safe_section:
         raise ValueError("section is required")
 
-    return f"grid-a1:rules:{safe_section}"[:100]
+    return f"spinback:rules:{safe_section}"[:100]
 
 
 def suggestion_custom_id(vote: str, suggestion_id: str) -> str:
@@ -184,7 +189,14 @@ def suggestion_custom_id(vote: str, suggestion_id: str) -> str:
     if not safe_id:
         raise ValueError("suggestion_id is required")
 
-    return f"grid-a1:suggestion:{safe_id}:{vote}"[:100]
+    return f"spinback:suggestion:{safe_id}:{vote}"[:100]
+
+
+def legacy_custom_id(custom_id: str | None) -> str | None:
+    """Map a current SpinBack component ID to the ID the same control had before the rename."""
+    if custom_id and custom_id.startswith(CUSTOM_ID_PREFIX):
+        return (LEGACY_CUSTOM_ID_PREFIX + custom_id[len(CUSTOM_ID_PREFIX):])[:100]
+    return None
 
 
 def ticket_topic(ticket_id: str, owner_id: int, issue: str, region: str) -> str:
@@ -202,7 +214,8 @@ def parse_ticket_topic(
     """Read ticket routing metadata, returning an empty mapping for other channels."""
     if not isinstance(channel, discord.TextChannel):
         return {}
-    if not channel.topic or not channel.topic.startswith(f"{TICKET_TOPIC_PREFIX};"):
+    topic = channel.topic or ""
+    if not any(topic.startswith(f"{prefix};") for prefix in (TICKET_TOPIC_PREFIX, *LEGACY_TICKET_TOPIC_PREFIXES)):
         return {}
 
     result: dict[str, str] = {}

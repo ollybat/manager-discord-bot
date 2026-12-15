@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from .utils import DEFAULT_PRIORITY, FEEDBACK_SCORES, PRIORITIES, utcnow, safe_json_list
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 27
 
 PERMISSION_ROLE_FIELDS = (
     "owner_role",
@@ -132,6 +132,8 @@ class Database:
             db.execute("CREATE INDEX IF NOT EXISTS idx_polls_due ON polls(status, ends_at)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_poll_votes_poll_option ON poll_votes(poll_id, option_index)")
             db.execute("UPDATE guild_config SET anti_links_enabled=COALESCE(anti_links_enabled,0), anti_links_action=COALESCE(NULLIF(anti_links_action,''),'delete_warn'), anti_links_whitelist_domains=COALESCE(NULLIF(anti_links_whitelist_domains,''),'[]'), anti_links_bypass_roles=COALESCE(NULLIF(anti_links_bypass_roles,''),'[]'), anti_links_allowed_roles=COALESCE(NULLIF(anti_links_allowed_roles,''),'[]')")
+            db.execute('''CREATE TABLE IF NOT EXISTS ai_settings (guild_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, knowledge TEXT NOT NULL DEFAULT '', updated_at TEXT, updated_by INTEGER)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS ticket_ai (ticket_id TEXT PRIMARY KEY, replies INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0, handed_off_at TEXT)''')
             db.execute('INSERT OR IGNORE INTO schema_migrations VALUES (?,?)',(SCHEMA_VERSION,utcnow().isoformat()))
     def backup(self, destination: Path) -> Path:
         """Create a consistent SQLite backup without altering the live database."""
@@ -924,6 +926,59 @@ class Database:
         """Stored rule text for one section (None means the built-in default applies)."""
         row = self.rule_row(guild_id, section)
         return str(row["body"]) if row else None
+
+    def ai_settings(self, guild_id: int) -> dict[str, object]:
+        """One server's ticket-assistant settings; servers that never set them get the defaults."""
+        with self.connect() as db:
+            row = db.execute("SELECT enabled, knowledge FROM ai_settings WHERE guild_id=?", (guild_id,)).fetchone()
+        if not row:
+            return {"enabled": True, "knowledge": ""}
+        return {"enabled": bool(row["enabled"]), "knowledge": str(row["knowledge"] or "")}
+
+    def set_ai_settings(self, guild_id: int, *, enabled: bool | None = None, knowledge: str | None = None, actor_id: int = 0) -> None:
+        """Save the ticket-assistant switch and/or the server notes it answers from."""
+        current = self.ai_settings(guild_id)
+        new_enabled = current["enabled"] if enabled is None else bool(enabled)
+        new_knowledge = current["knowledge"] if knowledge is None else str(knowledge).strip()[:4000]
+        with self.connect() as db:
+            db.execute(
+                "INSERT INTO ai_settings(guild_id, enabled, knowledge, updated_at, updated_by) VALUES (?,?,?,?,?) "
+                "ON CONFLICT(guild_id) DO UPDATE SET enabled=excluded.enabled, knowledge=excluded.knowledge, "
+                "updated_at=excluded.updated_at, updated_by=excluded.updated_by",
+                (guild_id, int(bool(new_enabled)), new_knowledge, utcnow().isoformat(), int(actor_id or 0)),
+            )
+
+    def ticket_ai(self, ticket_id: str) -> dict[str, object]:
+        """How many assistant replies a ticket has had, and whether staff paused the assistant there."""
+        with self.connect() as db:
+            row = db.execute("SELECT replies, paused, handed_off_at FROM ticket_ai WHERE ticket_id=?", (ticket_id,)).fetchone()
+        if not row:
+            return {"replies": 0, "paused": False, "handed_off_at": None}
+        return {"replies": int(row["replies"]), "paused": bool(row["paused"]), "handed_off_at": row["handed_off_at"]}
+
+    def count_ticket_ai_reply(self, ticket_id: str) -> None:
+        with self.connect() as db:
+            db.execute(
+                "INSERT INTO ticket_ai(ticket_id, replies) VALUES (?, 1) "
+                "ON CONFLICT(ticket_id) DO UPDATE SET replies=replies+1",
+                (ticket_id,),
+            )
+
+    def set_ticket_ai_paused(self, ticket_id: str, paused: bool) -> None:
+        with self.connect() as db:
+            db.execute(
+                "INSERT INTO ticket_ai(ticket_id, paused) VALUES (?, ?) "
+                "ON CONFLICT(ticket_id) DO UPDATE SET paused=excluded.paused",
+                (ticket_id, int(bool(paused))),
+            )
+
+    def mark_ticket_ai_handed_off(self, ticket_id: str) -> None:
+        with self.connect() as db:
+            db.execute(
+                "INSERT INTO ticket_ai(ticket_id, handed_off_at) VALUES (?, ?) "
+                "ON CONFLICT(ticket_id) DO UPDATE SET handed_off_at=excluded.handed_off_at",
+                (ticket_id, utcnow().isoformat()),
+            )
 
     def rules_texts(self, guild_id: int) -> dict[str, str]:
         """Every stored rule section for one guild."""

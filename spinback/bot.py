@@ -13,6 +13,7 @@ from .database import SCHEMA_VERSION, Database
 from . import logo
 from .embeds import embed, support_panel, inactivity_indicator, priority_embed, ticket_stats_embed
 from .tickets import ReimburseModal, TicketService, claim
+from .ai import TicketAssistant
 from .giveaways import (
     GiveawayDashboardView,
     GiveawayEntryView,
@@ -50,7 +51,7 @@ from .stats import (
     queue_overview,
     timestamp_marker,
 )
-from .utils import PRIORITIES, PRIORITY_LABELS, anti_link_config_updates, is_http_url, is_ticket, parse_ticket_topic, staff_member, detected_external_links, normalize_domain, safe_json_list, utcnow
+from .utils import legacy_custom_id, PRIORITIES, PRIORITY_LABELS, anti_link_config_updates, is_http_url, is_ticket, parse_ticket_topic, staff_member, detected_external_links, normalize_domain, safe_json_list, utcnow
 from .views import ConfirmView, DashboardView, OwnerInactivityView, TicketControls, TicketFeedbackView, TicketPanel, VerifyPanel
 from .welcomer import missing, send_welcome, welcome_embed
 from .commands import (
@@ -62,10 +63,11 @@ from .commands import (
 settings = Settings.from_env(); configure_logging(settings.log_level)
 log = logging.getLogger("spinback-manager")
 intents = discord.Intents.default(); intents.members = True; intents.message_content = True
-class GridA1Bot(commands.Bot):
+class SpinBackBot(commands.Bot):
     def __init__(self):
         super().__init__(command_prefix=settings.prefix, intents=intents, help_command=None)
         self.database = Database(settings.database_path); self.tickets = TicketService(self.database); self.polls = PollService(self.database); self.giveaways = GiveawayService(self.database); self.wipes = WipeService(self.database); self.suggestions = SuggestionService(self.database); self.rules = RulesService(self.database)
+        self.assistant = TicketAssistant(self.database, rules_text=self.rules.text); self.tickets.assistant = self.assistant
         self._global_sync_last_at = 0.0
         self.settings_owner_id = settings.owner_id
         self.started_at = time.time()
@@ -89,8 +91,24 @@ class GridA1Bot(commands.Bot):
         """Stop the optional status endpoint before disconnecting from Discord."""
         self.health_server.stop()
         await super().close()
+    def add_persistent_view(self, build) -> None:
+        """Register a persistent view, plus a twin that answers the pre-rename component IDs.
+
+        Panels and buttons posted before the SpinBack rename still send their old IDs; the twin
+        keeps them working until staff re-post the panel. Each call to build() makes a fresh view.
+        """
+        self.add_view(build())
+        legacy = build()
+        renamed = False
+        for item in legacy.walk_children():
+            old_id = legacy_custom_id(getattr(item, "custom_id", None))
+            if old_id:
+                item.custom_id = old_id
+                renamed = True
+        if renamed:
+            self.add_view(legacy)
     async def setup_hook(self):
-        log.info("Starting SpinBack Manager: database=%s prefix=%s owner_configured=%s", self.database.path, settings.prefix, bool(settings.owner_id))
+        log.info("Starting SpinBack Manager: database=%s prefix=%s owner_configured=%s ai_helper=%s", self.database.path, settings.prefix, bool(settings.owner_id), self.assistant.available)
         for problem in validate_runtime(settings):
             log.warning("Startup configuration: %s", problem)
         self.database.migrate()
@@ -101,20 +119,20 @@ class GridA1Bot(commands.Bot):
         # Optional: answer the host's public domain so platform health checks and uptime
         # monitors see a 200. Discord traffic never depends on this listener.
         self.health_server.start()
-        self.add_view(TicketPanel(self.tickets))
-        self.add_view(TicketControls(self.tickets))
-        self.add_view(VerifyPanel(self.database))
+        self.add_persistent_view(lambda: TicketPanel(self.tickets))
+        self.add_persistent_view(lambda: TicketControls(self.tickets))
+        self.add_persistent_view(lambda: VerifyPanel(self.database))
         for row in self.database.open_tickets_all():
-            self.add_view(OwnerInactivityView(self.tickets, row["ticket_id"]))
+            self.add_persistent_view(lambda row=row: OwnerInactivityView(self.tickets, row["ticket_id"]))
         for ticket_id in self.database.feedback_pending():
-            self.add_view(TicketFeedbackView(self.tickets, ticket_id))
+            self.add_persistent_view(lambda ticket_id=ticket_id: TicketFeedbackView(self.tickets, ticket_id))
         for poll in self.database.polls_with_messages_all():
             options = self.database.poll_options(poll["poll_id"])
             if len(options) < 2:
                 log.warning("Skipping persistent view for malformed poll %s", poll["poll_id"])
                 continue
-            self.add_view(
-                PollVoteView(
+            self.add_persistent_view(
+                lambda poll=poll, options=options: PollVoteView(
                     self.database,
                     poll["poll_id"],
                     options,
@@ -122,10 +140,10 @@ class GridA1Bot(commands.Bot):
                 )
             )
         for giveaway in self.database.open_giveaways_all():
-            self.add_view(GiveawayEntryView(self.giveaways, giveaway["giveaway_id"]))
+            self.add_persistent_view(lambda giveaway=giveaway: GiveawayEntryView(self.giveaways, giveaway["giveaway_id"]))
         for row in self.database.published_suggestions_all():
-            self.add_view(SuggestionVoteView(self.suggestions, row["suggestion_id"]))
-        self.add_view(self.rules.panel())
+            self.add_persistent_view(lambda row=row: SuggestionVoteView(self.suggestions, row["suggestion_id"]))
+        self.add_persistent_view(lambda: self.rules.panel())
         self.refresh_panels.start()
         self.inactivity_loop.start()
         self.poll_expiration_loop.start()
@@ -379,7 +397,7 @@ class GridA1Bot(commands.Bot):
     async def before_poll_expiration_loop(self): await self.wait_until_ready()
     @refresh_panels.before_loop
     async def before_refresh_panels(self): await self.wait_until_ready()
-bot = GridA1Bot()
+bot = SpinBackBot()
 setup_group = app_commands.Group(name="setup", description="Configure server roles and support systems")
 welcomer_group = app_commands.Group(name="welcomer", description="Preview and test welcome messages")
 ticket_group = app_commands.Group(name="ticket", description="Manage and assign support tickets")
@@ -1082,7 +1100,7 @@ def _wipe_embed(title: str, rows: list, empty: str):
         result.set_footer(text=f"…and {hidden} more not shown. Raise the limit to see them.")
     return result
 
-@wipe_group.command(name="config", description="Open the wipe panel: channel, ping role, automatic posting, and the schedule")
+@wipe_group.command(name="config", description="Open the wipe panel: channel, ping role, auto-posting, schedule")
 @app_commands.default_permissions(manage_guild=True)
 @app_commands.guild_only()
 @admin()
@@ -1400,6 +1418,99 @@ async def ticket_transcript(i: discord.Interaction):
         log.warning("Could not render an on-demand transcript for channel %s", i.channel.id)
         return await i.followup.send("❌ I could not read this channel's history. Please retry.", ephemeral=True)
     await i.followup.send(f"📄 Transcript for {i.channel.mention}. The ticket stays open.", file=discord.File(io.BytesIO(text.encode("utf-8")), filename=f"{i.channel.name}-transcript.txt"), ephemeral=True)
+@ticket_group.command(name="summary", description="AI summary of this ticket")
+@app_commands.default_permissions(manage_messages=True)
+@staff()
+@app_commands.checks.cooldown(3, 60.0, key=lambda i: (i.guild_id, i.user.id))
+async def ticket_summary(i: discord.Interaction):
+    row = bot.database.ticket_by_channel(i.channel.id) if isinstance(i.channel, discord.TextChannel) else None
+    if not row or not is_ticket(i.channel): return await i.response.send_message("❌ This command only works inside an active ticket.", ephemeral=True)
+    if not bot.assistant.available: return await i.response.send_message("⚠️ The AI helper is not set up on this bot. The host needs to add `ANTHROPIC_API_KEY` in Railway variables.", ephemeral=True)
+    await i.response.defer(ephemeral=True)
+    try: text = await bot.assistant.summarise(i.channel, row)
+    except Exception:
+        log.exception("AI summary failed for ticket %s", row["ticket_id"])
+        return await i.followup.send("⚠️ The AI helper could not summarise this ticket right now. Please try again shortly.", ephemeral=True)
+    if not text: return await i.followup.send("⚠️ The AI helper had nothing to summarise yet.", ephemeral=True)
+    await i.followup.send(embed=embed(f"🤖 Ticket {row['ticket_id']} summary", text[:4000]), ephemeral=True)
+
+
+@ticket_group.command(name="assistant", description="AI helper on/off here")
+@app_commands.default_permissions(manage_messages=True)
+@staff()
+@app_commands.describe(enabled="On lets the AI helper keep answering the player until staff claim the ticket")
+async def ticket_assistant(i: discord.Interaction, enabled: bool):
+    row = bot.database.ticket_by_channel(i.channel.id) if isinstance(i.channel, discord.TextChannel) else None
+    if not row or not is_ticket(i.channel): return await i.response.send_message("❌ This command only works inside an active ticket.", ephemeral=True)
+    bot.database.set_ticket_ai_paused(row["ticket_id"], not enabled)
+    bot.database.audit(i.guild.id, row["ticket_id"], i.user.id, "ai_ticket_toggle", json.dumps({"enabled": enabled}))
+    note = "on — it answers the player until a staff member claims the ticket" if enabled else "off for this ticket"
+    await i.response.send_message(f"🤖 AI helper is {note}.", ephemeral=True)
+
+
+ai_group = app_commands.Group(name="ai", description="Set up the AI helper that answers players in tickets")
+bot.tree.add_command(ai_group)
+
+
+class AiInfoModal(discord.ui.Modal, title="AI helper: server information"):
+    """Staff-written facts the AI helper may use when it answers players."""
+
+    def __init__(self, current: str):
+        super().__init__(timeout=900.0)
+        self.info = discord.ui.TextInput(
+            label="What should the helper know?",
+            style=discord.TextStyle.paragraph,
+            placeholder="Servers and regions, wipe days, group limits, store link, how to link with the RCE bot, common fixes...",
+            default=current[:4000] or None,
+            max_length=4000,
+            required=False,
+        )
+        self.add_item(self.info)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        bot.database.set_ai_settings(interaction.guild.id, knowledge=str(self.info.value or ""), actor_id=interaction.user.id)
+        bot.database.audit(interaction.guild.id, None, interaction.user.id, "ai_info_updated")
+        await interaction.response.send_message("✅ Saved. The AI helper uses this in every new reply.", ephemeral=True)
+
+
+@ai_group.command(name="setup", description="Ticket AI helper on/off")
+@app_commands.default_permissions(manage_guild=True)
+@admin()
+@app_commands.guild_only()
+@app_commands.describe(enabled="On: new tickets get an instant AI reply and players can chat with it until staff claim")
+async def ai_setup(i: discord.Interaction, enabled: bool):
+    bot.database.set_ai_settings(i.guild.id, enabled=enabled, actor_id=i.user.id)
+    bot.database.audit(i.guild.id, None, i.user.id, "ai_settings", json.dumps({"enabled": enabled}))
+    message = "✅ The AI helper is **on** for tickets." if enabled else "✅ The AI helper is **off**; tickets work as before."
+    if enabled and not bot.assistant.available:
+        message += "\n⚠️ It will stay quiet until the host adds `ANTHROPIC_API_KEY` in Railway variables."
+    await i.response.send_message(message + "\nUse `/ai info` to tell it about your servers.", ephemeral=True)
+
+
+@ai_group.command(name="info", description="Teach the AI helper your server info")
+@app_commands.default_permissions(manage_guild=True)
+@admin()
+@app_commands.guild_only()
+async def ai_info(i: discord.Interaction):
+    await i.response.send_modal(AiInfoModal(str(bot.database.ai_settings(i.guild.id)["knowledge"])))
+
+
+@ai_group.command(name="status", description="AI helper status")
+@app_commands.default_permissions(manage_guild=True)
+@admin()
+@app_commands.guild_only()
+async def ai_status(i: discord.Interaction):
+    current = bot.database.ai_settings(i.guild.id)
+    lines = [
+        f"**API key:** {'✅ set' if bot.assistant.available else '❌ missing — add ANTHROPIC_API_KEY in Railway'}",
+        f"**This server:** {'✅ on' if current['enabled'] else '⏸️ off'}",
+        f"**Model:** `{bot.assistant.settings.model}`",
+        f"**Replies per ticket:** up to {bot.assistant.settings.max_replies} before staff take over",
+        f"**Server info:** {len(str(current['knowledge']))} characters saved (edit with `/ai info`)",
+    ]
+    await i.response.send_message(embed=embed("🤖 AI helper", "\n".join(lines)), ephemeral=True)
+
+
 register_giveaway_commands(bot, giveaway_group, admin=admin)
 
 
@@ -1474,7 +1585,11 @@ async def on_message(message: discord.Message):
     if not message.author.bot and isinstance(message.channel, discord.TextChannel):
         await _scan_link_message(message)
         row=bot.database.ticket_by_channel(message.channel.id)
-        if row: bot.database.mark_activity(row["ticket_id"])
+        if row:
+            bot.database.mark_activity(row["ticket_id"])
+            # The ticket owner chatting before staff claim the ticket gets an AI helper reply.
+            if message.author.id == row["owner_id"] and not message.content.startswith(settings.prefix):
+                bot.tickets.start_assistant(message.channel, row)
     await bot.process_commands(message)
 @bot.event
 async def on_message_edit(before, after):

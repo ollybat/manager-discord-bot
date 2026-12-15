@@ -16,7 +16,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Mapping
 
-log = logging.getLogger("grid-a1-health")
+log = logging.getLogger("spinback-health")
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8080
@@ -90,7 +90,7 @@ class HealthServer:
         self._server = server
         self._thread = threading.Thread(
             target=server.serve_forever,
-            name="grid-a1-health",
+            name="spinback-health",
             daemon=True,
         )
         self._thread.start()
@@ -123,7 +123,7 @@ class HealthServer:
         server = self
 
         class StatusHandler(BaseHTTPRequestHandler):
-            server_version = "grid-a1-health"
+            server_version = "spinback-health"
             sys_version = ""
             protocol_version = "HTTP/1.1"
 
