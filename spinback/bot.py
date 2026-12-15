@@ -148,11 +148,12 @@ class SpinBackBot(commands.Bot):
 
     async def setup_hook(self):
         log.info(
-            "Starting SpinBack Manager: database=%s prefix=%s owner_configured=%s ai_helper=%s rce_link=%s",
+            "Starting SpinBack Manager: database=%s prefix=%s owner_configured=%s ai_helper=%s ai_service=%s rce_link=%s",
             self.database.path,
             settings.prefix,
             bool(settings.owner_id),
             self.assistant.available,
+            self.assistant.settings.provider if self.assistant.available else "none",
             self.rce.configured,
         )
         for problem in validate_runtime(settings):
@@ -2582,10 +2583,12 @@ async def ai_info(i: discord.Interaction):
 async def ai_status(i: discord.Interaction):
     current = bot.database.ai_settings(i.guild.id)
     lines = [
-        f"**API key:** {'✅ set' if bot.assistant.available else '❌ missing — add ANTHROPIC_API_KEY in Railway'}",
+        f"**API key:** {'✅ set' if bot.assistant.available else '❌ missing — add a free GROQ_API_KEY (console.groq.com) in Railway'}",
         f"**This server:** {'✅ on' if current['enabled'] else '⏸️ off'}",
         f"**RCE bot link:** {'✅ set — the helper knows linked gamer tags and clans' if bot.rce.configured else '➖ off (set RCE_API_URL and RCE_API_KEY)'}",
-        f"**Model:** `{bot.assistant.settings.model}`",
+        f"**AI service:** {bot.assistant.settings.provider_info.name}"
+        + (" (free)" if bot.assistant.settings.provider_info.free else "")
+        + f" · `{bot.assistant.settings.model}`",
         f"**Replies per ticket:** up to {bot.assistant.settings.max_replies} before staff take over",
         f"**Server info:** {len(str(current['knowledge']))} characters saved (edit with `/ai info`)",
     ]

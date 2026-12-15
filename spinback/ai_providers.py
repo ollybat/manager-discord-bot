@@ -1,0 +1,207 @@
+"""Which AI service answers tickets: Anthropic, or a free OpenAI-compatible one (Groq, Google Gemini).
+
+Pick one in Railway Variables. The first key found wins, free services first:
+
+    GROQ_API_KEY      free at console.groq.com           (fast; text only)
+    GEMINI_API_KEY    free at aistudio.google.com        (reads screenshots)
+    AI_API_KEY + AI_BASE_URL   any other OpenAI-compatible service
+    ANTHROPIC_API_KEY paid, console.anthropic.com        (best quality)
+
+AI_PROVIDER (groq, gemini, custom or anthropic) forces one when several keys are set, and AI_MODEL
+overrides the provider's default model.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+import aiohttp
+
+log = logging.getLogger("spinback-ai")
+
+TIMEOUT_SECONDS = 45.0
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class Provider:
+    key: str  # groq, gemini, custom, anthropic
+    name: str
+    key_env: str
+    default_model: str
+    base_url: str = ""
+    vision: bool = False
+    free: bool = False
+    console: str = ""
+
+
+PROVIDERS: dict[str, Provider] = {
+    "groq": Provider(
+        "groq",
+        "Groq",
+        "GROQ_API_KEY",
+        "llama-3.3-70b-versatile",
+        "https://api.groq.com/openai/v1",
+        vision=False,
+        free=True,
+        console="console.groq.com",
+    ),
+    "gemini": Provider(
+        "gemini",
+        "Google Gemini",
+        "GEMINI_API_KEY",
+        "gemini-2.5-flash",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        vision=True,
+        free=True,
+        console="aistudio.google.com",
+    ),
+    "custom": Provider("custom", "OpenAI-compatible service", "AI_API_KEY", "", vision=False),
+    "anthropic": Provider(
+        "anthropic", "Anthropic", "ANTHROPIC_API_KEY", "claude-opus-5-5", console="console.anthropic.com"
+    ),
+}
+AUTO_ORDER = ("groq", "gemini", "custom", "anthropic")
+
+
+def _has_key(provider: Provider, env: Mapping[str, str]) -> bool:
+    if not str(env.get(provider.key_env, "")).strip():
+        return False
+    return provider.key != "custom" or bool(str(env.get("AI_BASE_URL", "")).strip())
+
+
+def choose_provider(env: Mapping[str, str] | None = None) -> Provider | None:
+    """The provider to use: AI_PROVIDER if set and it has a key, else the first one with a key."""
+    env = os.environ if env is None else env
+    wanted = str(env.get("AI_PROVIDER", "")).strip().lower()
+    if wanted in PROVIDERS:
+        provider = PROVIDERS[wanted]
+        return provider if _has_key(provider, env) else None
+    return next((PROVIDERS[k] for k in AUTO_ORDER if _has_key(PROVIDERS[k], env)), None)
+
+
+def choose_model(provider: Provider | None, env: Mapping[str, str] | None = None) -> str:
+    """AI_MODEL when it suits the provider; a Claude model name is ignored by the free services."""
+    env = os.environ if env is None else env
+    wanted = str(env.get("AI_MODEL", "")).strip()
+    if provider is None:
+        return wanted or PROVIDERS["anthropic"].default_model
+    if wanted and (provider.key == "anthropic") == wanted.startswith("claude"):
+        return wanted
+    if wanted and provider.key == "custom":
+        return wanted
+    if wanted:
+        log.warning("Ignoring AI_MODEL=%s: it is not a %s model", wanted, provider.name)
+    return provider.default_model
+
+
+def base_url(provider: Provider, env: Mapping[str, str] | None = None) -> str:
+    env = os.environ if env is None else env
+    if provider.key == "custom":
+        return str(env.get("AI_BASE_URL", "")).strip().rstrip("/")
+    return provider.base_url
+
+
+JSON_INSTRUCTION = (
+    "\n\nAnswer with only a JSON object, no other text, in exactly this shape: "
+    '{"reply": "message to the player", "needs_staff": true or false, '
+    '"staff_summary": "one or two lines for staff, or empty", '
+    '"suggested_priority": "low" or "normal" or "high" or "urgent"}'
+)
+
+
+def explain_provider_error(provider: Provider, status: int, message: str) -> str:
+    """What the server owner should do about an error from a free/OpenAI-compatible provider."""
+    if status in (401, 403):
+        return f"{provider.name} rejected the API key. Check {provider.key_env} in Railway Variables."
+    if status == 404:
+        return f"{provider.name} does not have that model. Remove AI_MODEL in Railway to use the default."
+    if status == 429:
+        plan = "free " if provider.free else ""
+        return f"The {plan}{provider.name} limit is used up for now. Replies resume when it resets."
+    if status >= 500:
+        return f"{provider.name} is having problems right now. Replies resume when it recovers."
+    return f"{provider.name} error {status}: {message[:200]}"
+
+
+class ProviderError(RuntimeError):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+async def _image_data_url(session: aiohttp.ClientSession, url: str) -> str | None:
+    """Download a screenshot and inline it: not every service can fetch Discord's links itself."""
+    try:
+        async with session.get(url) as response:
+            if response.status != 200:
+                return None
+            kind = response.headers.get("Content-Type", "image/png").split(";")[0]
+            data = await response.content.read(MAX_IMAGE_BYTES + 1)
+    except (aiohttp.ClientError, TimeoutError):
+        return None
+    if len(data) > MAX_IMAGE_BYTES or not kind.startswith("image/"):
+        return None
+    return f"data:{kind};base64,{base64.b64encode(data).decode()}"
+
+
+async def chat(
+    provider: Provider,
+    *,
+    api_key: str,
+    model: str,
+    system: str,
+    prompt: str,
+    images: list[str],
+    structured: bool,
+    url: str,
+    session: aiohttp.ClientSession | None = None,
+) -> str:
+    """One chat completion from an OpenAI-compatible service. Raises ProviderError on an HTTP error."""
+    owned = session is None
+    session = session or aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS))
+    try:
+        content: list[dict[str, Any]] = []
+        if provider.vision:
+            for image in images:
+                inline = await _image_data_url(session, image)
+                if inline:
+                    content.append({"type": "image_url", "image_url": {"url": inline}})
+        content.append({"type": "text", "text": prompt})
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system + (JSON_INSTRUCTION if structured else "")},
+                {"role": "user", "content": content if len(content) > 1 else prompt},
+            ],
+            "max_tokens": 1500,
+            "temperature": 0.4,
+        }
+        if structured:
+            body["response_format"] = {"type": "json_object"}
+        async with session.post(
+            f"{url}/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            data=json.dumps(body),
+        ) as response:
+            text = await response.text()
+            if response.status >= 400:
+                try:
+                    detail = json.loads(text).get("error", {})
+                    message = detail.get("message", text) if isinstance(detail, dict) else str(detail)
+                except (ValueError, AttributeError):
+                    message = text
+                raise ProviderError(response.status, str(message)[:500])
+            data = json.loads(text)
+        choice = (data.get("choices") or [{}])[0]
+        return str((choice.get("message") or {}).get("content") or "")
+    finally:
+        if owned:
+            await session.close()

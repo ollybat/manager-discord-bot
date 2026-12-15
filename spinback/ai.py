@@ -1,6 +1,7 @@
 """SpinBack ticket assistant: answers players inside their ticket until staff take over.
 
-The assistant is optional. Without ANTHROPIC_API_KEY the bot runs exactly as before. With it:
+The assistant is optional. Without an AI key the bot runs exactly as before. It works with a free
+Groq or Google Gemini key (GROQ_API_KEY / GEMINI_API_KEY) or a paid ANTHROPIC_API_KEY. With one:
 
 - a new ticket gets an instant first reply, and the ticket owner can keep chatting with the
   assistant while no staff member has claimed the ticket;
@@ -27,6 +28,7 @@ from typing import Any
 
 import discord
 
+from . import ai_providers
 from .brand import BRAND_NAME, RULES_SECTIONS
 from .theme import CYAN
 
@@ -163,6 +165,11 @@ class AssistantSettings:
     max_replies: int
     server_info: str
     reply_delay: float = 4.0
+    provider: str = "anthropic"
+
+    @property
+    def provider_info(self) -> ai_providers.Provider:
+        return ai_providers.PROVIDERS.get(self.provider, ai_providers.PROVIDERS["anthropic"])
 
     @classmethod
     def from_env(cls) -> AssistantSettings:
@@ -175,17 +182,19 @@ class AssistantSettings:
         except ValueError:
             delay = 4.0
         disabled = os.getenv("AI_DISABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+        provider = ai_providers.choose_provider()
         return cls(
-            api_key_present=bool(os.getenv("ANTHROPIC_API_KEY", "").strip()) and not disabled,
-            model=os.getenv("AI_MODEL", "").strip() or DEFAULT_MODEL,
+            api_key_present=provider is not None and not disabled,
+            model=ai_providers.choose_model(provider),
             max_replies=max(0, min(max_replies, 50)),
             server_info=os.getenv("AI_SERVER_INFO", "").strip()[:4000],
             reply_delay=max(0.0, min(delay, 30.0)),
+            provider=provider.key if provider else "anthropic",
         )
 
 
 class AssistantUnavailable(RuntimeError):
-    """The Anthropic API refused or could not be reached; the message says why in plain words."""
+    """The AI service refused or could not be reached; the message says why in plain words."""
 
 
 UNAVAILABLE_REPLY = (
@@ -479,6 +488,8 @@ class TicketAssistant:
     async def _ask(
         self, system: str, prompt: str, *, images: list[str] | None = None, structured: bool
     ) -> str:
+        if self.settings.provider != "anthropic":
+            return await self._ask_free(system, prompt, images=images or [], structured=structured)
         import anthropic
 
         params: dict[str, Any] = {
@@ -512,6 +523,42 @@ class TicketAssistant:
         if response.stop_reason == "refusal":
             return ""
         return next((block.text for block in response.content if block.type == "text"), "")
+
+    async def _ask_free(self, system: str, prompt: str, *, images: list[str], structured: bool) -> str:
+        """Groq, Gemini or another OpenAI-compatible service."""
+        import aiohttp
+
+        provider = self.settings.provider_info
+
+        async def call(pictures: list[str]) -> str:
+            return await ai_providers.chat(
+                provider,
+                api_key=os.getenv(provider.key_env, "").strip(),
+                model=self.settings.model,
+                system=system,
+                prompt=prompt,
+                images=pictures,
+                structured=structured,
+                url=ai_providers.base_url(provider),
+            )
+
+        try:
+            try:
+                text = await call(images)
+            except ai_providers.ProviderError as error:
+                if error.status != 400 or not images or not provider.vision:
+                    raise
+                log.info("Retrying the ticket assistant without screenshots")
+                text = await call([])
+        except ai_providers.ProviderError as error:
+            self._note_problem(ai_providers.explain_provider_error(provider, error.status, error.message))
+            raise AssistantUnavailable(self.problem) from error
+        except (aiohttp.ClientError, TimeoutError, ValueError) as error:
+            self._note_problem(f"The bot could not reach {provider.name}. It retries on the next message.")
+            raise AssistantUnavailable(self.problem) from error
+        self.problem = None
+        self.problem_at = None
+        return text
 
     def _note_problem(self, problem: str) -> None:
         if problem != self.problem:
