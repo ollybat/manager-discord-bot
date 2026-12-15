@@ -172,6 +172,28 @@ class CloseFollowupTests(unittest.IsolatedAsyncioTestCase):
         result = await _followup(SimpleNamespace(followup=Gone()), "✅ Transcript archived", ephemeral=True)
         self.assertIsNone(result)
 
+    async def test_unknown_channel_400_is_skipped_but_other_errors_raise(self):
+        import discord
+
+        from spinback.tickets import _followup
+
+        class Unknown:
+            async def send(self, *args, **kwargs):
+                raise discord.HTTPException(
+                    SimpleNamespace(status=400, reason="Bad Request"),
+                    {"code": 10003, "message": "Unknown Channel"},
+                )
+
+        class Broken:
+            async def send(self, *args, **kwargs):
+                raise discord.HTTPException(
+                    SimpleNamespace(status=400, reason="Bad Request"), {"code": 50035, "message": "Invalid"}
+                )
+
+        self.assertIsNone(await _followup(SimpleNamespace(followup=Unknown()), "x"))
+        with self.assertRaises(discord.HTTPException):
+            await _followup(SimpleNamespace(followup=Broken()), "x")
+
 
 class SupportPanelPublishTests(unittest.TestCase):
     def test_old_embed_panel_is_edited_or_replaced(self):

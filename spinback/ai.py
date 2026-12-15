@@ -529,11 +529,16 @@ class TicketAssistant:
         import aiohttp
 
         provider = self.settings.provider_info
+        api_key = ai_providers.clean_key(os.getenv(provider.key_env, ""), provider)
+        problem = ai_providers.key_problem(provider, api_key)
+        if problem:
+            self._note_problem(problem)
+            raise AssistantUnavailable(self.problem)
 
         async def call(pictures: list[str]) -> str:
             return await ai_providers.chat(
                 provider,
-                api_key=os.getenv(provider.key_env, "").strip(),
+                api_key=api_key,
                 model=self.settings.model,
                 system=system,
                 prompt=prompt,
@@ -551,6 +556,7 @@ class TicketAssistant:
                 log.info("Retrying the ticket assistant without screenshots")
                 text = await call([])
         except ai_providers.ProviderError as error:
+            log.warning("%s answered %s: %s", provider.name, error.status, error.message[:300])
             self._note_problem(ai_providers.explain_provider_error(provider, error.status, error.message))
             raise AssistantUnavailable(self.problem) from error
         except (aiohttp.ClientError, TimeoutError, ValueError) as error:

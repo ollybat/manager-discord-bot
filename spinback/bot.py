@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
 import time
 from datetime import UTC, timedelta
 
@@ -10,7 +11,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from . import logo
+from . import ai_providers, logo
 from .ai import AssistantReplyView, TicketAssistant
 from .brand import BRAND_NAME, BRAND_SHORT, RULES_SECTIONS
 from .commands import (
@@ -158,6 +159,13 @@ class SpinBackBot(commands.Bot):
             self.assistant.settings.provider if self.assistant.available else "none",
             self.rce.configured,
         )
+        if self.assistant.available and self.assistant.settings.provider != "anthropic":
+            provider = self.assistant.settings.provider_info
+            key_problem = ai_providers.key_problem(
+                provider, ai_providers.clean_key(os.getenv(provider.key_env, ""), provider)
+            )
+            if key_problem:
+                log.warning("AI helper: %s", key_problem)
         for problem in validate_runtime(settings):
             log.warning("Startup configuration: %s", problem)
         self.database.migrate()

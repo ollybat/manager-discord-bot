@@ -39,6 +39,7 @@ class Provider:
     vision: bool = False
     free: bool = False
     console: str = ""
+    key_prefix: str = ""
 
 
 PROVIDERS: dict[str, Provider] = {
@@ -51,6 +52,7 @@ PROVIDERS: dict[str, Provider] = {
         vision=False,
         free=True,
         console="console.groq.com",
+        key_prefix="gsk_",
     ),
     "gemini": Provider(
         "gemini",
@@ -68,6 +70,28 @@ PROVIDERS: dict[str, Provider] = {
     ),
 }
 AUTO_ORDER = ("groq", "gemini", "custom", "anthropic")
+
+
+def clean_key(value: str, provider: Provider | None = None) -> str:
+    """Undo common paste mistakes: spaces, quotes, a "Bearer " prefix or the variable's own name."""
+    key = str(value or "").strip().strip("'\"").strip()
+    if provider and key.upper().startswith(provider.key_env + "="):
+        key = key[len(provider.key_env) + 1 :].strip().strip("'\"").strip()
+    if key.lower().startswith("bearer "):
+        key = key[7:].strip()
+    return "".join(key.split())
+
+
+def key_problem(provider: Provider, key: str) -> str | None:
+    """A plain-words warning when the key cannot be right, before any request is made."""
+    if not key:
+        return f"{provider.key_env} is empty. Paste your key into it in Railway Variables."
+    if provider.key_prefix and not key.startswith(provider.key_prefix):
+        return (
+            f"{provider.key_env} doesn't look like a {provider.name} key ({provider.name} keys start with "
+            f"`{provider.key_prefix}`). Copy a new key from {provider.console} into Railway Variables."
+        )
+    return None
 
 
 def _has_key(provider: Provider, env: Mapping[str, str]) -> bool:
@@ -118,8 +142,14 @@ JSON_INSTRUCTION = (
 
 def explain_provider_error(provider: Provider, status: int, message: str) -> str:
     """What the server owner should do about an error from a free/OpenAI-compatible provider."""
-    if status in (401, 403):
-        return f"{provider.name} rejected the API key. Check {provider.key_env} in Railway Variables."
+    if status == 401:
+        where = f" at {provider.console} → API Keys" if provider.console else ""
+        return (
+            f"{provider.name} says the API key is wrong or was deleted. Make a new key{where} and paste it into "
+            f"{provider.key_env} in Railway Variables."
+        )
+    if status == 403:
+        return f"{provider.name} refused the request (403): {message[:200]}"
     if status == 404:
         return f"{provider.name} does not have that model. Remove AI_MODEL in Railway to use the default."
     if status == 429:

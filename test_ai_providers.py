@@ -73,10 +73,44 @@ class ChooseProviderTests(unittest.TestCase):
             self.assertFalse(AssistantSettings.from_env().api_key_present)
 
 
+class KeyCleanupTests(unittest.TestCase):
+    def test_paste_mistakes_are_undone(self):
+        groq = ai_providers.PROVIDERS["groq"]
+        for pasted in (
+            "gsk_abc123",
+            "  gsk_abc123\n",
+            '"gsk_abc123"',
+            "Bearer gsk_abc123",
+            "GROQ_API_KEY=gsk_abc123",
+            "GROQ_API_KEY='gsk_abc123'",
+            "gsk_abc 123",
+        ):
+            self.assertEqual(ai_providers.clean_key(pasted, groq), "gsk_abc123", pasted)
+
+    def test_key_shape_is_checked(self):
+        groq = ai_providers.PROVIDERS["groq"]
+        self.assertIsNone(ai_providers.key_problem(groq, "gsk_abc"))
+        self.assertIn("start with `gsk_`", ai_providers.key_problem(groq, "sk-ant-abc"))
+        self.assertIn("is empty", ai_providers.key_problem(groq, ""))
+        self.assertIsNone(ai_providers.key_problem(ai_providers.PROVIDERS["gemini"], "AIzaSy"))
+
+    def test_bad_key_is_reported_without_a_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Database(Path(tmp) / "t.sqlite3")
+            database.migrate()
+            with mock.patch.dict(os.environ, {"GROQ_API_KEY": "sk-not-groq"}, clear=True):
+                assistant = TicketAssistant(database, settings=AssistantSettings.from_env())
+                with self.assertRaises(AssistantUnavailable):
+                    asyncio.run(assistant._ask("s", "p", structured=False))
+            self.assertIn("gsk_", assistant.problem)
+
+
 class ErrorTextTests(unittest.TestCase):
     def test_errors_name_the_right_variable(self):
         groq = ai_providers.PROVIDERS["groq"]
         self.assertIn("GROQ_API_KEY", ai_providers.explain_provider_error(groq, 401, "bad"))
+        self.assertIn("console.groq.com", ai_providers.explain_provider_error(groq, 401, "bad"))
+        self.assertIn("Forbidden here", ai_providers.explain_provider_error(groq, 403, "Forbidden here"))
         self.assertIn("free Groq limit", ai_providers.explain_provider_error(groq, 429, "slow down"))
         self.assertIn("AI_MODEL", ai_providers.explain_provider_error(groq, 404, "no model"))
 

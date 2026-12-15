@@ -120,8 +120,11 @@ async def _followup(interaction, *args, **kwargs):
         return None
     try:
         return await followup.send(*args, **kwargs)
-    except discord.NotFound:
+    except discord.HTTPException as error:
         # The ticket channel was just deleted (a normal close), so there is nowhere left to reply.
+        # Discord reports that as 404 or as 400 "Unknown Channel" (code 10003).
+        if error.status != 404 and getattr(error, "code", 0) != 10003:
+            raise
         log.debug("Skipped a follow-up: its channel no longer exists")
         return None
 
