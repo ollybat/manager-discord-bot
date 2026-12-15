@@ -396,7 +396,7 @@ class TicketService:
             guild_id=guild.id,
             database=self.db,
         )
-        welcome.title = f"🎫 {label.title()} • Private support ticket"
+        welcome.title = f"🎫 {label} • Private support ticket"
         welcome.description = (
             f"👋 Welcome {interaction.user.mention}! Only you and staff can see this channel.\n"
             "Add screenshots or clips here, they help us sort it faster.\n\n"
@@ -415,7 +415,9 @@ class TicketService:
             profile = await rce.player(guild.id, interaction.user.id)
             if profile is not None:
                 welcome.add_field(name="In game (from the RCE bot)", value=profile.line(), inline=False)
-                if profile.store is not None and (issue in {"shop", REIMBURSE_ISSUE} or profile.store.orders):
+                if profile.store is not None and (
+                    issue in {"shop", "billing", REIMBURSE_ISSUE} or profile.store.orders
+                ):
                     welcome.add_field(name="Store", value=profile.store.line()[:1024], inline=False)
 
         welcome_sent = False

@@ -8,11 +8,11 @@ from . import logo
 from .brand import BRAND_NAME, BRAND_SHORT, RULES_EMBLEM_NAMES
 from .database import Database
 from .stats import MONTH_WINDOW_DAYS, RECENT_WINDOW_DAYS, TicketStats, format_duration
-from .theme import AZURE, BLUE, CYAN, ICE, MUTED, NAVY, NEON_CYAN, SKY, STEEL
-from .utils import PRIORITY_LABELS, region_display, server_emoji, utcnow
+from .theme import AZURE, BLUE, CYAN, ICE, MUTED, NAVY, SKY, STEEL
+from .utils import PRIORITY_LABELS, issue_name, region_display, server_emoji
 
 PANEL_COLOUR = SKY
-TICKET_PANEL_FALLBACK_EMOJI = "🏓"
+TICKET_PANEL_FALLBACK_EMOJI = "🎫"
 COLOURS = {
     "reimburse": CYAN,
     "general": BLUE,
@@ -21,6 +21,9 @@ COLOURS = {
     "shop": ICE,
     "raid": NAVY,
     "bug": SKY,
+    "ingame": AZURE,
+    "billing": ICE,
+    "bounty": NAVY,
 }
 
 
@@ -28,26 +31,22 @@ def embed(title: str, description: str, colour: discord.Colour = BLUE) -> discor
     return discord.Embed(title=title, description=description, colour=colour)
 
 
-TICKET_PANEL_TITLE = "📩 Spinback - Support"
+TICKET_PANEL_TITLE = "Support"
 TICKET_PANEL_INTRO = (
-    "For any issue you encounter or questions you have plz select one of the following choices."
+    "Need a hand? Pick what it's about below and fill in the short form. "
+    "A private ticket opens that only you and staff can see."
 )
-TICKET_PANEL_HELP = (
-    "If you are looking for the commands list|how they work do `/help` this will provide you the full list of "
-    "commands and make response time quicker!"
+TICKET_PANEL_FOOTER = (
+    "Replies are quickest during the day and can take longer when it's busy. Please be patient."
 )
 TICKET_PANEL_CATEGORIES: tuple[tuple[str, str, str], ...] = (
-    ("📄", "Ticket General", "For any request or question that is not specified in the following categories"),
-    (
-        "🏡",
-        "Ticket Base",
-        "Any questions or problems related to your base or your area can be discussed in this ticket",
-    ),
-    ("👥", "Ticket Clan", "Ticket made to respond to clan requests or possible specific problems"),
-    ("💎", "Ticket Shop", "Information about our online store or any product"),
-    ("⚠️", "Ticket Raid", "Ticket made for bounty raid or raid related problems"),
-    ("🐛", "Ticket Bug", "For any bug/glich found in-game or with ours bots"),
+    ("🎮", "In-game inquiries", "Raids, reports, getting raided, bugs, teleports"),
+    ("💳", "Billing", "Store, VIP, queue skips, ranks, packs, gems"),
+    ("🎯", "Bounty claims", "Claim from a bounty raid, with clips"),
+    ("💬", "General", "Clans, pubs, linking, appeals, anything else"),
 )
+TICKET_TYPE_KEYS = ("ingame", "billing", "bounty", "general")
+"""The ticket type stored for each panel line above, in the same order."""
 """The public ticket panel's category lines: emoji, bold heading, and the line under it."""
 
 
@@ -58,17 +57,18 @@ def ticket_panel_emblem(guild: discord.Guild | None) -> str:
 
 
 def support_panel(guild: discord.Guild, database: Database) -> discord.Embed:
-    """The public ticket panel: one heading, the guidance lines, then every issue type."""
-    year = utcnow().year
-    lines = [TICKET_PANEL_INTRO, "", TICKET_PANEL_HELP]
+    """The public ticket panel: a short intro, then each ticket type with what it covers."""
+    lines = [TICKET_PANEL_INTRO]
     for emoji, heading, details in TICKET_PANEL_CATEGORIES:
-        lines.append(f"**{emoji} {heading}**")
-        lines.append(details)
-    result = embed(TICKET_PANEL_TITLE, "\n".join(lines), NEON_CYAN)
-    name = guild.name if guild is not None else BRAND_SHORT
-    # As in the approved design: the server logo sits small in the footer, with no big image.
+        lines.append("")
+        lines.append(f"{emoji} **{heading}**")
+        lines.append(f"• {details}")
+    result = embed(
+        f"{ticket_panel_emblem(guild)} {BRAND_SHORT} {TICKET_PANEL_TITLE}", "\n".join(lines), PANEL_COLOUR
+    )
+    # The server logo sits small in the footer, next to the reply-time note.
     result.set_footer(
-        text=f"Support - {name} • {year}", icon_url=logo.guild_logo_url(getattr(guild, "id", 0), database)
+        text=TICKET_PANEL_FOOTER, icon_url=logo.guild_logo_url(getattr(guild, "id", 0), database)
     )
     return result
 
@@ -138,13 +138,13 @@ def ticket_embed(
 ) -> discord.Embed:
     """Welcome panel for one ticket: who asked, what it is, and the submitted form."""
     result = embed(
-        f"{status} 🎫 {issue.title()} • Support ticket",
+        f"{status} 🎫 {issue_name(issue)} • Support ticket",
         "Your request is in the staff queue. Everything you write here stays private to you and staff.",
         COLOURS.get(issue, BLUE),
     )
     if requester:
         result.add_field(name="👤 Requested by", value=requester[:1024], inline=True)
-    result.add_field(name="🗂️ Category", value=issue.title()[:1024], inline=True)
+    result.add_field(name="🗂️ Category", value=issue_name(issue)[:1024], inline=True)
     result.add_field(name="🌍 Region", value=region_display(region)[:1024], inline=True)
     if ticket_id:
         result.add_field(name="🆔 Reference", value=f"{ticket_id}"[:1024], inline=True)
@@ -286,7 +286,7 @@ def ticket_archive_embed(
         MUTED,
     )
     result.add_field(name="Ticket ID", value=f"`{ticket_id}`", inline=True)
-    result.add_field(name="Issue", value=issue.title()[:1024], inline=True)
+    result.add_field(name="Issue", value=issue_name(issue)[:1024], inline=True)
     result.add_field(name="Region", value=region, inline=True)
     result.add_field(name="Priority", value=PRIORITY_LABELS.get(priority, priority.title()), inline=True)
     result.add_field(name="Closed by", value=closer.mention, inline=True)

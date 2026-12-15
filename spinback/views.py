@@ -7,7 +7,7 @@ from datetime import UTC
 import discord
 
 from .brand import BRAND_SHORT
-from .embeds import PANEL_COLOUR, embed
+from .embeds import PANEL_COLOUR, TICKET_PANEL_CATEGORIES, TICKET_TYPE_KEYS, embed
 from .theme import BLUE
 from .tickets import REIMBURSE_ISSUE, ReimburseModal, TicketService, claim
 from .utils import (
@@ -24,6 +24,9 @@ log = logging.getLogger(__name__)
 
 QUESTION_SETS = {
     "general": ("What do you need help with?", "Which server or area is involved?"),
+    "ingame": ("What's happening in-game?", "Server, grid and when it happened"),
+    "billing": ("Which purchase is this about?", "Order ID, payment method, or the problem"),
+    "bounty": ("Which clan did you raid, and when?", "Links to your raid clips (needed to claim)"),
     "base": ("Where is your base? (server and grid)", "What happened, and what do you need?"),
     "clan": ("What is your clan name?", "Which clan members or action is involved?"),
     "shop": ("Which item or purchase is this about?", "Order ID, payment method, or the problem"),
@@ -449,19 +452,11 @@ class TicketTypeSelect(discord.ui.Select):
     def __init__(self, service: TicketService):
         self.service = service
         options = [
-            discord.SelectOption(label=f"Ticket {k.title()}", value=k, emoji=e, description=d)
-            for k, e, d in [
-                ("general", "📄", "Requests and questions not covered by another category"),
-                ("base", "🏡", "Questions or problems about your base or area"),
-                ("clan", "👥", "Clan requests or specific clan-related problems"),
-                ("shop", "💎", "Questions about the store, products, or purchases"),
-                ("raid", "⚠️", "Bounty raids and other raid-related issues"),
-                ("bug", "🐛", "Bugs or glitches in-game or with our bots"),
-                ("reimburse", "🧾", "Reimbursement for items, progress, or in-game losses"),
-            ]
+            discord.SelectOption(label=label, value=key, emoji=emoji, description=details)
+            for key, (emoji, label, details) in zip(TICKET_TYPE_KEYS, TICKET_PANEL_CATEGORIES, strict=True)
         ]
         super().__init__(
-            placeholder="Select your issue type ...", options=options, custom_id="spinback:ticket:type"
+            placeholder="What's your ticket about?", options=options, custom_id="spinback:ticket:type"
         )
 
     async def callback(self, interaction: discord.Interaction):

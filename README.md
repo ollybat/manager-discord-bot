@@ -16,7 +16,14 @@ Server managers can use `/giveaway config` to choose an announcement channel, op
 
 ### Support panel
 
-The public ticket panel follows the server's design: the heading **📩 SpinBack - Support**, the two guidance lines (with `/help` shown as a code chip), then one bold line per issue type — 📄 Ticket General, 🏠 Ticket Base, 👥 Ticket Clan, 💎 Ticket Shop, ⚠️ Ticket Raid, 🐛 Ticket Bug — each with its description underneath, and the small footer *<logo> Support - <server name> • <year>*. The **Select your issue type ...** menu sits under the panel; picking a type opens the region picker — 🇪🇺 **EU** or 🇺🇸 **NA**, each with a one-line hint — and then the short form. The panel's main picture is your server logo, described under **Your own logo** below. The footer mark is taken from your own server: name an emoji `spinback`, `s`, `support`, or `ticket` and it is used, otherwise the panel falls back to 🏓.
+The support panel (posted by `/setup tickets`, and updated in place automatically) shows a short intro and four ticket types (🎮 In-game inquiries, 💳 Billing, 🎯 Bounty claims, 💬 General), with a "What's your ticket about?" picker. Each type asks its own two questions. Tickets opened before the change keep their old type names.
+
+### Bounty board, clan offers and community panels
+
+- **Bounty board.** `/bounty board` posts a live board that updates itself. Staff use `/bounty add` (tag, name, reward, wipes, grid, optional clan role), `/bounty wipe` (count a survived wipe; the bounty ends after the last one), `/bounty claim` (pays a raider and removes it), `/bounty remove` and `/bounty list`. Choose £, € or $ and a note line with `/bounty board`.
+- **Clan offers.** `/clanoffers post` posts the weekly request panel (default Wednesday 00:00 to Saturday 18:00 UTC; change it with `/clanoffers schedule`). The button opens and closes on its own. Clans send one request a week; it goes to the staff channel with their linked game account, and the leader gets a DM copy. `/clanoffers offers` edits the Offer list, and `/clanoffers requests` shows the week.
+- **Panels.** `/panel links` (Discord, website, store, leaderboards, clans), `/panel store` (store, privacy and terms links) and `/panel gems`. Re-running a command updates the panel in place and remembers the links you set before.
+- **`/account`.** Any member sees their linked gamer tag, gems, VIP and recent store orders from the RCE bot (only they can see it). The store and gems panels get a "My orders"/"My gems" button for the same.
 
 ### Your own logo
 

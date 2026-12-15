@@ -68,6 +68,26 @@ _DOMAIN_RE = re.compile(
 )
 
 
+ISSUE_NAMES = {
+    "ingame": "In-game inquiry",
+    "billing": "Billing",
+    "bounty": "Bounty claim",
+    "general": "General",
+    # Older ticket types, kept so tickets opened before the panel change still read well.
+    "base": "Base",
+    "clan": "Clan",
+    "shop": "Shop",
+    "raid": "Raid",
+    "bug": "Bug",
+    "reimburse": "Reimbursement",
+}
+
+
+def issue_name(issue: str) -> str:
+    """How a ticket type reads to people: "ingame" becomes "In-game inquiry"."""
+    return ISSUE_NAMES.get(issue, issue.replace("_", " ").title())
+
+
 def utcnow() -> datetime:
     """Return the current time as an aware UTC datetime."""
     return datetime.now(UTC)
