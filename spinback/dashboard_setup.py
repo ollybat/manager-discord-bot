@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 
 import discord
 
-from . import logo
 from .brand import BRAND_SHORT
-from .embeds import embed, support_panel
+from .embeds import embed
 from .theme import BLUE
-from .views import DashboardView, TicketPanel, VerifyPanel
+from .views import DashboardView, VerifyPanel, publish_support_panel, support_panel
 
 log = logging.getLogger(__name__)
 
@@ -406,28 +403,14 @@ class TicketSetupWizardView(_DashboardWizard):
         try:
             previous = self.database.config(interaction.guild.id)
             self.save_settings(interaction.guild)
-            panel = support_panel(interaction.guild, self.database)
+            panel = support_panel(interaction.client.tickets, interaction.guild, self.database)
             channel = self.values["panel"]
-            message = None
-            if previous and previous["panel_channel"] == channel.id and previous["panel_message"]:
-                try:
-                    message = await channel.fetch_message(previous["panel_message"])
-                    await message.edit(
-                        embed=panel,
-                        view=TicketPanel(interaction.client.tickets),
-                        attachments=[logo.logo_file(interaction.guild.id, self.database)],
-                    )
-                except discord.NotFound:
-                    message = None
-            if message is None:
-                message = await channel.send(
-                    embed=panel,
-                    view=TicketPanel(interaction.client.tickets),
-                    file=logo.logo_file(interaction.guild.id, self.database),
-                )
-            fingerprint = hashlib.sha256(json.dumps(panel.to_dict(), sort_keys=True).encode()).hexdigest()
+            same_channel = previous and previous["panel_channel"] == channel.id
+            message = await publish_support_panel(
+                channel, panel, previous["panel_message"] if same_channel else None
+            )
             self.database.upsert_config(
-                interaction.guild.id, panel_message=message.id, panel_fingerprint=fingerprint
+                interaction.guild.id, panel_message=message.id, panel_fingerprint=panel.fingerprint()
             )
             view = self.fresh_dashboard()
             await self.finish(interaction, view.dashboard_embed(interaction.guild), view)
