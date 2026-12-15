@@ -117,7 +117,7 @@ class SpinBackFeatureTests(unittest.TestCase):
 
         command = bot_module.bot.tree.get_command("reimburse")
         self.assertIsNotNone(command)
-        self.assertEqual(command.description, "Ask staff for reimbursement of lost items or progress")
+        self.assertEqual(command.description, "Ask staff to reimburse lost items or progress")
         self.assertEqual(COMMAND_ACCESS["reimburse"], "everyone")
         self.assertIsNotNone(bot_module.ReimburseModal)
 

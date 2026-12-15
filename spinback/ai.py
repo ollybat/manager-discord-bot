@@ -326,7 +326,9 @@ class AssistantReplyView(discord.ui.View):
     async def _owner_row(self, interaction: discord.Interaction):
         row = self.tickets.db.ticket_by_channel(getattr(interaction.channel, "id", 0))
         if not row or row["status"] not in {"open", "close_requested"}:
-            await interaction.response.send_message("⚠️ This ticket is no longer active.", ephemeral=True)
+            await interaction.response.send_message(
+                "⚠️ This ticket is already closed or unavailable.", ephemeral=True
+            )
             return None
         if int(row["owner_id"]) != interaction.user.id:
             await interaction.response.send_message(
@@ -503,10 +505,10 @@ class TicketAssistant:
             else ""
         )
         if history.profile:
-            context += f"<player_profile source=\"RCE bot\">\n{history.profile}\n</player_profile>\n\n"
+            context += f'<player_profile source="RCE bot">\n{history.profile}\n</player_profile>\n\n'
         return (
-            f"{context}<ticket category=\"{row['issue']}\" region=\"{row['region']}\" id=\"{row['ticket_id']}\" "
-            f"server=\"{getattr(guild, 'name', '')}\">\n{history.text}\n</ticket>\n\n{ask}{pictures}"
+            f'{context}<ticket category="{row["issue"]}" region="{row["region"]}" id="{row["ticket_id"]}" '
+            f'server="{getattr(guild, "name", "")}">\n{history.text}\n</ticket>\n\n{ask}{pictures}'
         )
 
     async def reply_for(self, guild: Any, row: Any, history: TicketHistory) -> AssistantReply | None:
@@ -591,9 +593,9 @@ class TicketAssistant:
             return False
         if answer is None:
             return False
-        # Staff may have claimed the ticket while the reply was being written.
+        # Staff may have claimed the ticket, or started typing in it, while the reply was being written.
         latest = self.db.ticket_by_channel(channel.id)
-        if latest is not None and (latest["claimed_by"] or latest["status"] != "open"):
+        if latest is None or not self.can_reply(latest):
             return False
         self.db.count_ticket_ai_reply(row["ticket_id"])
         if answer.needs_staff:

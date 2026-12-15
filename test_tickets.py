@@ -1,0 +1,118 @@
+"""Tests for the ticket upgrades: forms, transcripts and the new commands."""
+
+import gzip
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from spinback import bot as bot_module
+from spinback.ai import TicketAssistant
+from spinback.tickets import ReimburseModal, TicketService, transcript_file
+from spinback.views import QUESTION_SETS, DetailsModal, RegionSelect, _question_label
+from test_ai import make_db, open_ticket, settings
+
+
+class TicketUpgradeTests(unittest.IsolatedAsyncioTestCase):
+    def test_question_labels_fit_discord(self):
+        for first, second in QUESTION_SETS.values():
+            self.assertLessEqual(len(first), 45)
+            self.assertLessEqual(len(second), 45)
+        long = "Which shop item or purchase is this about and when did you buy it?"
+        label = _question_label(long)
+        self.assertLessEqual(len(label), 45)
+        self.assertTrue(label.endswith("…"))
+
+    async def test_form_shows_the_real_questions(self):
+        modal = DetailsModal(TicketService(None), "raid", "Ticket Raid", "EU")
+        self.assertEqual(modal.question_one.label, QUESTION_SETS["raid"][0])
+        self.assertEqual(modal.question_two.label, QUESTION_SETS["raid"][1])
+
+    async def test_panel_reimbursement_opens_the_reimbursement_form(self):
+        sent = []
+
+        class Response:
+            async def send_modal(self, modal):
+                sent.append(modal)
+
+        class Interaction:
+            response = Response()
+
+        select = RegionSelect(TicketService(None), "reimburse", "Ticket Reimburse")
+        select._values = ["NA"]
+        await select.callback(Interaction())
+        self.assertIsInstance(sent[0], ReimburseModal)
+        self.assertEqual(sent[0].region, "NA")
+        self.assertIsNone(sent[0].region_field)
+        self.assertEqual(len(sent[0].children), 4)
+
+    async def test_reimburse_command_still_asks_for_the_region(self):
+        modal = ReimburseModal(TicketService(None))
+        self.assertIsNotNone(modal.region_field)
+        self.assertEqual(len(modal.children), 5)
+
+    def test_small_transcripts_stay_plain_text(self):
+        name, data = transcript_file("ticket-1", "hello", limit=1000)
+        self.assertEqual(name, "ticket-1-transcript.txt")
+        self.assertEqual(data, b"hello")
+
+    def test_big_transcripts_are_compressed(self):
+        text = "player: my base got wiped\n" * 5000
+        name, data = transcript_file("ticket-1", text, limit=10_000)
+        self.assertEqual(name, "ticket-1-transcript.txt.gz")
+        self.assertLess(len(data), 10_000)
+        self.assertEqual(gzip.decompress(data).decode(), text)
+
+    def test_ticket_add_and_owner_close_request_are_registered(self):
+        group = bot_module.bot.tree.get_command("ticket")
+        self.assertIsNotNone(group.get_command("add"))
+        request = group.get_command("requestclose")
+        self.assertEqual(request.description, "Ask for this ticket to be closed")
+        # Ticket owners must be able to see it, so it has no default permission gate.
+        self.assertIsNone(request.default_permissions)
+
+
+class AiStaffHandOverTests(unittest.TestCase):
+    def _service(self, tmp):
+        database = make_db(tmp)
+        database.set_ai_settings(1, enabled=True, actor_id=1)
+        assistant = TicketAssistant(database, settings=settings())
+        service = TicketService(database, assistant)
+        started = []
+        service.start_assistant = lambda channel, row=None, **_: started.append(channel)
+        return database, assistant, service, started
+
+    def test_owner_message_starts_the_ai(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database, assistant, service, started = self._service(tmp)
+            row = open_ticket(database)
+            service.on_ticket_message(SimpleNamespace(author=SimpleNamespace(id=7), channel="chan"), row)
+            self.assertEqual(started, ["chan"])
+
+    def test_staff_reply_pauses_the_ai_and_it_can_be_turned_back_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database, assistant, service, started = self._service(tmp)
+            row = open_ticket(database)
+            self.assertTrue(assistant.can_reply(row))
+            staff = SimpleNamespace(author=SimpleNamespace(id=50), channel="chan")
+            with patch("spinback.tickets.staff_member", lambda member, db: member.id == 50):
+                service.on_ticket_message(staff, row)
+            self.assertEqual(started, [])
+            self.assertFalse(assistant.can_reply(row))
+            database.mark_ticket_ai_handed_off(row["ticket_id"])
+            database.resume_ticket_ai(row["ticket_id"])
+            self.assertTrue(assistant.can_reply(row))
+
+    def test_other_members_do_not_change_the_ai(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database, assistant, service, started = self._service(tmp)
+            row = open_ticket(database)
+            friend = SimpleNamespace(author=SimpleNamespace(id=8), channel="chan")
+            with patch("spinback.tickets.staff_member", lambda member, db: False):
+                service.on_ticket_message(friend, row)
+            self.assertEqual(started, [])
+            self.assertTrue(assistant.can_reply(row))
+
+
+if __name__ == "__main__":
+    unittest.main()

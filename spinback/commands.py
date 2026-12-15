@@ -58,7 +58,7 @@ def register_commands(bot: discord.Client) -> None:
 
     @bot.tree.command(
         name="help",
-        description="Browse every command you can use, with usage and access",
+        description="See every command you can use",
     )
     @app_commands.describe(command="Leave empty for the full guide, or pick one command for details")
     async def help_command(
@@ -132,7 +132,7 @@ def register_commands(bot: discord.Client) -> None:
 
     @bot.tree.command(
         name="ping",
-        description="View private bot health, latency, and runtime details (owner only)",
+        description="Check the bot's health and latency",
     )
     @app_commands.default_permissions(administrator=True)
     async def ping_command(interaction: discord.Interaction) -> None:
@@ -188,7 +188,7 @@ def register_commands(bot: discord.Client) -> None:
 
     @bot.tree.command(
         name="embed",
-        description="Post a custom embed with an optional image (Manage Messages)",
+        description="Post a custom embed, with an optional image",
     )
     @app_commands.default_permissions(manage_messages=True)
     @app_commands.checks.has_permissions(manage_messages=True, send_messages=True)
@@ -226,7 +226,7 @@ def register_commands(bot: discord.Client) -> None:
 
     @bot.tree.command(
         name="sync",
-        description="Synchronize application commands (bot owner only)",
+        description="Re-sync the slash commands with Discord",
     )
     @app_commands.default_permissions(administrator=True)
     async def sync_command(interaction: discord.Interaction) -> None:
@@ -261,7 +261,7 @@ def register_commands(bot: discord.Client) -> None:
 
     @bot.tree.command(
         name="embed-edit",
-        description="Edit a bot-authored embed in this channel",
+        description="Edit an embed the bot posted in this channel",
     )
     @app_commands.default_permissions(manage_messages=True)
     @app_commands.checks.has_permissions(manage_messages=True)
@@ -427,7 +427,7 @@ def register_commands(bot: discord.Client) -> None:
 
     @bot.tree.command(
         name="modstats",
-        description="Summarise this server's recorded moderation activity",
+        description="Show this server's moderation activity",
     )
     @app_commands.default_permissions(manage_messages=True)
     @app_commands.guild_only()
@@ -485,7 +485,7 @@ def register_info_commands(bot: discord.Client, info_group: app_commands.Group) 
 
     @info_group.command(
         name="user",
-        description="Show a member's account age, join date, roles, staff access, and records",
+        description="Show a member's account, roles and records",
     )
     @app_commands.guild_only()
     @app_commands.describe(member="Member to inspect; omit to inspect yourself")
@@ -538,7 +538,7 @@ def register_info_commands(bot: discord.Client, info_group: app_commands.Group) 
 
     @info_group.command(
         name="bot",
-        description="Show this bot's latency, uptime, servers, and stored data status",
+        description="Show the bot's uptime and stats",
     )
     async def info_bot(interaction: discord.Interaction) -> None:
         """Public liveness card; never publishes tokens, secrets, or owner-only details."""

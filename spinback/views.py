@@ -8,7 +8,7 @@ import discord
 
 from .brand import BRAND_SHORT
 from .embeds import PANEL_COLOUR, embed
-from .tickets import TicketService, claim
+from .tickets import REIMBURSE_ISSUE, ReimburseModal, TicketService, claim
 from .utils import (
     TICKET_REGIONS,
     active_ticket_owner,
@@ -23,15 +23,19 @@ log = logging.getLogger(__name__)
 
 QUESTION_SETS = {
     "general": ("What do you need help with?", "Which server or area is involved?"),
-    "base": ("Where is your base or area?", "What happened or what result do you need?"),
-    "clan": ("What is your clan name?", "How many members or what clan action is involved?"),
-    "shop": (
-        "Which shop item or purchase is this about?",
-        "What order, payment, or issue details can you provide?",
-    ),
-    "raid": ("Which raid or time was involved?", "What happened and what evidence do you have?"),
-    "bug": ("What steps reproduce the bug?", "What device, platform, or error message do you see?"),
+    "base": ("Where is your base? (server and grid)", "What happened, and what do you need?"),
+    "clan": ("What is your clan name?", "Which clan members or action is involved?"),
+    "shop": ("Which item or purchase is this about?", "Order ID, payment method, or the problem"),
+    "raid": ("Which raid, and when did it happen?", "What happened? Do you have clips/screenshots?"),
+    "bug": ("How do we make the bug happen?", "Your platform and any error message"),
 }
+
+
+def _question_label(question: str) -> str:
+    """Discord caps input labels at 45 characters; keep whole words."""
+    if len(question) <= 45:
+        return question
+    return question[:44].rsplit(" ", 1)[0].rstrip(",") + "…"
 
 
 class DetailsModal(discord.ui.Modal, title="Open a support ticket"):
@@ -48,14 +52,15 @@ class DetailsModal(discord.ui.Modal, title="Open a support ticket"):
         super().__init__()
         self.service, self.issue, self.label, self.region = service, issue, label, region
         q1, q2 = QUESTION_SETS.get(issue, QUESTION_SETS["general"])
-        self.question_one.placeholder = q1[:100]
-        self.question_two.placeholder = q2[:100]
+        self.question_one.label, self.question_one.placeholder = _question_label(q1), q1[:100]
+        self.question_two.label, self.question_two.placeholder = _question_label(q2), q2[:100]
+        self.questions = (q1, q2)
 
     async def on_submit(self, interaction: discord.Interaction):
         details = (
             f"🎮 In-game name: {self.in_game_name.value}\n"
-            f"❓ Question 1: {self.question_one.placeholder}: {self.question_one.value}\n"
-            f"❓ Question 2: {self.question_two.placeholder}: {self.question_two.value}\n"
+            f"❓ {self.questions[0]} {self.question_one.value}\n"
+            f"❓ {self.questions[1]} {self.question_two.value}\n"
             f"📝 Details: {self.details.value}"
         )
         await self.service.create(interaction, self.issue, self.label, self.region, details)
@@ -281,15 +286,15 @@ class DashboardView(discord.ui.View):
                 if interaction.client.latency >= 0
                 else "Unavailable"
             )
-            uptime = max(0, int(time.time() - getattr(interaction.client, 'started_at', time.time())))
+            uptime = max(0, int(time.time() - getattr(interaction.client, "started_at", time.time())))
             days, remainder = divmod(uptime, 86400)
             hours, remainder = divmod(remainder, 3600)
             minutes, seconds = divmod(remainder, 60)
             parts = (
-                ([f'{days}d'] if days else [])
-                + ([f'{hours}h'] if hours else [])
-                + ([f'{minutes}m'] if minutes else [])
-                + [f'{seconds}s']
+                ([f"{days}d"] if days else [])
+                + ([f"{hours}h"] if hours else [])
+                + ([f"{minutes}m"] if minutes else [])
+                + [f"{seconds}s"]
             )
             value = f"**Gateway:** `{latency}`\n**Guilds:** `{len(interaction.client.guilds)}`\n**Uptime:** `{' '.join(parts)}`"
         else:
@@ -426,6 +431,8 @@ class RegionSelect(discord.ui.Select):
         )
 
     async def callback(self, interaction: discord.Interaction):
+        if self.issue == REIMBURSE_ISSUE:
+            return await interaction.response.send_modal(ReimburseModal(self.service, region=self.values[0]))
         await interaction.response.send_modal(
             DetailsModal(self.service, self.issue, self.label, self.values[0])
         )
@@ -637,13 +644,15 @@ class OwnerInactivityView(discord.ui.View):
         if not interaction.response.is_done():
             await interaction.response.defer(ephemeral=True)
         if not self.service.db.keep_ticket_open(self.ticket_id):
-            return await interaction.followup.send('⚠️ This ticket is no longer active.', ephemeral=True)
+            return await interaction.followup.send(
+                "⚠️ This ticket is already closed or unavailable.", ephemeral=True
+            )
         row = self.service.db.ticket(self.ticket_id)
         if not row:
-            return await interaction.followup.send('⚠️ This ticket is no longer available.', ephemeral=True)
-        self.service.db.audit(row['guild_id'], self.ticket_id, interaction.user.id, 'inactivity_kept_open')
-        guild = interaction.client.get_guild(row['guild_id'])
-        channel = await self.service.resolve_ticket_channel(guild, row['channel_id']) if guild else None
+            return await interaction.followup.send("⚠️ This ticket is no longer available.", ephemeral=True)
+        self.service.db.audit(row["guild_id"], self.ticket_id, interaction.user.id, "inactivity_kept_open")
+        guild = interaction.client.get_guild(row["guild_id"])
+        channel = await self.service.resolve_ticket_channel(guild, row["channel_id"]) if guild else None
         notified = False
         if guild and isinstance(channel, discord.TextChannel):
             notified = await self.service.notify_staff(
@@ -652,10 +661,10 @@ class OwnerInactivityView(discord.ui.View):
                 self.ticket_id,
                 notice="The ticket owner checked in and kept the ticket open",
             )
-        message = '✅ The ticket will stay open.' + (
-            ' Staff were notified.'
+        message = "✅ The ticket will stay open." + (
+            " Staff were notified."
             if notified
-            else ' I could not notify staff; please message them in the ticket if you need help.'
+            else " I could not notify staff; please message them in the ticket if you need help."
         )
         await interaction.followup.send(message, ephemeral=True)
 
@@ -671,13 +680,15 @@ class OwnerInactivityView(discord.ui.View):
         if not interaction.response.is_done():
             await interaction.response.defer(ephemeral=True)
         row = self.service.db.ticket(self.ticket_id)
-        if not row or row['status'] not in ('open', 'close_requested'):
-            return await interaction.followup.send('⚠️ This ticket is no longer active.', ephemeral=True)
+        if not row or row["status"] not in ("open", "close_requested"):
+            return await interaction.followup.send(
+                "⚠️ This ticket is already closed or unavailable.", ephemeral=True
+            )
         self.service.db.set_claim(self.ticket_id, None)
         self.service.db.mark_activity(self.ticket_id)
-        self.service.db.audit(row['guild_id'], self.ticket_id, interaction.user.id, 'staff_requested')
-        guild = interaction.client.get_guild(row['guild_id'])
-        channel = await self.service.resolve_ticket_channel(guild, row['channel_id']) if guild else None
+        self.service.db.audit(row["guild_id"], self.ticket_id, interaction.user.id, "staff_requested")
+        guild = interaction.client.get_guild(row["guild_id"])
+        channel = await self.service.resolve_ticket_channel(guild, row["channel_id"]) if guild else None
         notified = False
         if guild and isinstance(channel, discord.TextChannel):
             notified = await self.service.notify_staff(
@@ -686,10 +697,10 @@ class OwnerInactivityView(discord.ui.View):
                 self.ticket_id,
                 notice="The ticket owner requested another staff member",
             )
-        message = '✅ Your request was recorded.' + (
-            ' Staff were notified in the ticket.'
+        message = "✅ Your request was recorded." + (
+            " Staff were notified in the ticket."
             if notified
-            else ' The request was recorded, but I could not notify staff; please try again or contact them directly.'
+            else " The request was recorded, but I could not notify staff; please try again or contact them directly."
         )
         await interaction.followup.send(message, ephemeral=True)
 
@@ -777,13 +788,13 @@ class TicketControls(discord.ui.View):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not isinstance(interaction.channel, discord.TextChannel) or not is_ticket(interaction.channel):
             await interaction.response.send_message(
-                '⚠️ This ticket channel is no longer active.', ephemeral=True
+                "⚠️ This ticket channel is no longer active.", ephemeral=True
             )
             return False
         row = self.service.db.ticket_by_channel(interaction.channel.id)
         if not row:
             await interaction.response.send_message(
-                '⚠️ This ticket is already closed or unavailable.', ephemeral=True
+                "⚠️ This ticket is already closed or unavailable.", ephemeral=True
             )
             return False
         return True
@@ -809,7 +820,7 @@ class TicketControls(discord.ui.View):
         row = self.service.db.ticket_by_channel(interaction.channel.id)
         if not row:
             return await interaction.response.send_message(
-                "⚠️ This ticket is no longer active.", ephemeral=True
+                "⚠️ This ticket is already closed or unavailable.", ephemeral=True
             )
         if not active_ticket_owner(row, interaction.user.id):
             return await interaction.response.send_message(
@@ -860,19 +871,19 @@ class TicketControls(discord.ui.View):
         row = self.service.db.ticket_by_channel(interaction.channel.id)
         if not row:
             return await interaction.response.send_message(
-                '⚠️ This ticket is no longer active.', ephemeral=True
+                "⚠️ This ticket is already closed or unavailable.", ephemeral=True
             )
         if not active_ticket_owner(row, interaction.user.id):
             return await interaction.response.send_message(
-                '🔒 Only the ticket owner can check in and keep the ticket open.', ephemeral=True
+                "🔒 Only the ticket owner can check in and keep the ticket open.", ephemeral=True
             )
-        if not self.service.db.keep_ticket_open(row['ticket_id']):
+        if not self.service.db.keep_ticket_open(row["ticket_id"]):
             return await interaction.response.send_message(
-                '⚠️ This ticket is no longer active.', ephemeral=True
+                "⚠️ This ticket is already closed or unavailable.", ephemeral=True
             )
-        self.service.db.audit(row['guild_id'], row['ticket_id'], interaction.user.id, 'ticket_kept_open')
+        self.service.db.audit(row["guild_id"], row["ticket_id"], interaction.user.id, "ticket_kept_open")
         await interaction.response.send_message(
-            '✅ Your ticket will stay open. Thanks for checking in!', ephemeral=True
+            "✅ Your ticket will stay open. Thanks for checking in!", ephemeral=True
         )
 
     @discord.ui.button(
@@ -886,29 +897,29 @@ class TicketControls(discord.ui.View):
         row = self.service.db.ticket_by_channel(interaction.channel.id)
         if not row:
             return await interaction.response.send_message(
-                '⚠️ This ticket is no longer active.', ephemeral=True
+                "⚠️ This ticket is already closed or unavailable.", ephemeral=True
             )
         if not isinstance(interaction.user, discord.Member) or not active_ticket_owner(
             row, interaction.user.id
         ):
             return await interaction.response.send_message(
-                '🔒 Only the ticket owner can use this button.', ephemeral=True
+                "🔒 Only the ticket owner can use this button.", ephemeral=True
             )
         await interaction.response.defer(ephemeral=True)
 
-        self.service.db.set_claim(row['ticket_id'], None)
-        self.service.db.mark_activity(row['ticket_id'])
-        self.service.db.audit(interaction.guild.id, row['ticket_id'], interaction.user.id, 'staff_requested')
+        self.service.db.set_claim(row["ticket_id"], None)
+        self.service.db.mark_activity(row["ticket_id"])
+        self.service.db.audit(interaction.guild.id, row["ticket_id"], interaction.user.id, "staff_requested")
         notified = await self.service.notify_staff(
             interaction.guild,
             interaction.channel,
             row["ticket_id"],
             notice="The ticket owner requested another staff member",
         )
-        message = '✅ Your request was recorded and the current claim was cleared.' + (
-            ' Staff were alerted.'
+        message = "✅ Your request was recorded and the current claim was cleared." + (
+            " Staff were alerted."
             if notified
-            else ' The staff ping could not be delivered; please contact staff directly.'
+            else " The staff ping could not be delivered; please contact staff directly."
         )
         await interaction.followup.send(message, ephemeral=True)
 
@@ -923,32 +934,32 @@ class TicketControls(discord.ui.View):
         row = self.service.db.ticket_by_channel(interaction.channel.id)
         if not row:
             return await interaction.response.send_message(
-                "⚠️ This ticket is no longer active.", ephemeral=True
+                "⚠️ This ticket is already closed or unavailable.", ephemeral=True
             )
         if not active_ticket_owner(row, interaction.user.id):
             return await interaction.response.send_message(
                 "🔒 Only the ticket owner can request closure from this button.", ephemeral=True
             )
-        if row['status'] == 'close_requested':
+        if row["status"] == "close_requested":
             return await interaction.response.send_message(
                 "⏳ Staff already have a closure request for this ticket.", ephemeral=True
             )
         await interaction.response.defer(ephemeral=True)
-        if not self.service.db.request_ticket_close(row['ticket_id'], interaction.user.id):
+        if not self.service.db.request_ticket_close(row["ticket_id"], interaction.user.id):
             return await interaction.followup.send(
-                '⏳ Staff already have a closure request or this ticket has just closed.', ephemeral=True
+                "⏳ Staff already have a closure request or this ticket has just closed.", ephemeral=True
             )
-        self.service.db.audit(row['guild_id'], row['ticket_id'], interaction.user.id, 'owner_close_requested')
+        self.service.db.audit(row["guild_id"], row["ticket_id"], interaction.user.id, "owner_close_requested")
         notified = await self.service.notify_staff(
             interaction.guild,
             interaction.channel,
             row["ticket_id"],
             notice="The ticket owner requested closure",
         )
-        message = '✅ Your closure request was recorded.' + (
-            ' Staff were notified.'
+        message = "✅ Your closure request was recorded." + (
+            " Staff were notified."
             if notified
-            else ' I could not ping staff; please message them in the ticket.'
+            else " I could not ping staff; please message them in the ticket."
         )
         await interaction.followup.send(message, ephemeral=True)
 

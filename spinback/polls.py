@@ -845,7 +845,7 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
 
     @poll_group.command(
         name="config",
-        description="Open the private poll configuration dashboard",
+        description="Open the poll settings",
     )
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.guild_only()
@@ -871,7 +871,7 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
 
     @poll_group.command(
         name="create",
-        description="Create a poll members can vote on and change their vote",
+        description="Start a poll",
     )
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
@@ -1030,7 +1030,7 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
 
     @poll_group.command(
         name="results",
-        description="Show a poll's current results without ending it",
+        description="See a poll's results so far",
     )
     @app_commands.guild_only()
     @app_commands.describe(poll_id="Start typing to pick a poll, or paste its ID")
@@ -1075,7 +1075,7 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
 
     @poll_group.command(
         name="end",
-        description="End a poll and publish its final results",
+        description="End a poll and post the results",
     )
     @app_commands.guild_only()
     @app_commands.describe(poll_id="Start typing to pick an open poll, or paste its ID")
@@ -1157,7 +1157,7 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
 
     @poll_group.command(
         name="remove",
-        description="Remove a poll message and its stored votes",
+        description="Delete a poll and its votes",
     )
     @app_commands.guild_only()
     @app_commands.describe(poll_id="Start typing to pick any of this server's polls, or paste its ID")

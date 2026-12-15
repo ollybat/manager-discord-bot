@@ -671,7 +671,7 @@ def register_giveaway_commands(bot, giveaway_group, *, admin) -> None:
 
     @giveaway_group.command(
         name="list",
-        description="List this server's active giveaways with entry counts",
+        description="Show running giveaways and their entries",
     )
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
@@ -724,7 +724,7 @@ def register_giveaway_commands(bot, giveaway_group, *, admin) -> None:
 
     @giveaway_group.command(
         name="config",
-        description="Open the private giveaway setup and active list",
+        description="Open the giveaway settings",
     )
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.guild_only()
@@ -748,7 +748,7 @@ def register_giveaway_commands(bot, giveaway_group, *, admin) -> None:
 
     @giveaway_group.command(
         name="end",
-        description="End an active giveaway and draw its winners now",
+        description="End a giveaway and draw the winners now",
     )
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)

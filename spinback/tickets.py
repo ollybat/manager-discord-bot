@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import io
 import logging
 import uuid
@@ -45,18 +46,21 @@ def reimbursement_details(answers: dict[str, str]) -> str:
 class ReimburseModal(discord.ui.Modal, title="Reimbursement request"):
     """The four-question form that opens a reimbursement ticket."""
 
-    def __init__(self, service: TicketService):
+    def __init__(self, service: TicketService, region: str | None = None):
         super().__init__(timeout=900.0)
         self.service = service
+        self.region = region
         self.inputs: dict[str, discord.ui.TextInput] = {}
-        self.region_field = discord.ui.TextInput(
-            label="Region",
-            placeholder="EU or NA",
-            default="EU",
-            max_length=8,
-            required=True,
-        )
-        self.add_item(self.region_field)
+        self.region_field: discord.ui.TextInput | None = None
+        if region is None:
+            self.region_field = discord.ui.TextInput(
+                label="Region",
+                placeholder="EU or NA",
+                default="EU",
+                max_length=8,
+                required=True,
+            )
+            self.add_item(self.region_field)
         for label, hint, paragraph in REIMBURSE_PROMPTS:
             field = discord.ui.TextInput(
                 label=label,
@@ -74,12 +78,28 @@ class ReimburseModal(discord.ui.Modal, title="Reimbursement request"):
             interaction,
             REIMBURSE_ISSUE,
             REIMBURSE_LABEL,
-            str(self.region_field.value or "EU"),
+            self.region or str(self.region_field.value or "EU"),
             reimbursement_details(answers),
         )
 
 
 log = logging.getLogger(__name__)
+
+
+def transcript_file(channel_name: str, text: str, limit: int) -> tuple[str, bytes]:
+    """Return the archive filename and bytes, gzipping a transcript too big to upload as text."""
+    data = text.encode("utf-8")
+    if len(data) <= limit:
+        return f"{channel_name}-transcript.txt", data
+    return f"{channel_name}-transcript.txt.gz", gzip.compress(data)
+
+
+def _row_value(row, key: str):
+    """Read an optional column from a sqlite row or dict."""
+    try:
+        return row[key]
+    except (IndexError, KeyError, TypeError):
+        return None
 
 
 async def _respond(interaction, *args, **kwargs):
@@ -114,6 +134,17 @@ class TicketService:
             return
         row = row or self.db.ticket_by_channel(channel.id)
         self.assistant.schedule(channel, row, self.on_assistant_answer, delay=0 if immediately else None)
+
+    def on_ticket_message(self, message: discord.Message, row) -> None:
+        """The owner chatting gets an AI reply; staff chatting makes the AI step back."""
+        if message.author.id == row["owner_id"]:
+            self.start_assistant(message.channel, row)
+            return
+        if self.assistant is None or not staff_member(message.author, self.db):
+            return
+        if self.assistant.can_reply(row):
+            self.db.set_ticket_ai_paused(row["ticket_id"], True)
+            self.db.audit(row["guild_id"], row["ticket_id"], message.author.id, "ai_paused_staff_replied")
 
     async def on_assistant_answer(self, channel: discord.TextChannel, row, answer) -> None:
         """After an AI reply: raise the priority for urgent reports, and hand over to staff when asked."""
@@ -362,17 +393,17 @@ class TicketService:
         )
         welcome.title = f"🎫 {label.title()} • Private support ticket"
         welcome.description = (
-            f"👋 Welcome {interaction.user.mention}! Everything you post here stays between you "
-            "and staff.\n"
-            "**Your buttons:** 🚨 Urgent help • 👀 Check in • 🙋 Request staff • 🔒 Request closure.\n"
-            "**Staff buttons:** 🙌 Staff claim • ✅ Staff close."
+            f"👋 Welcome {interaction.user.mention}! Only you and staff can see this channel.\n"
+            "Add screenshots or clips here, they help us sort it faster.\n\n"
+            "**Your buttons:** 🚨 Urgent help • 🟢 Check in • 🙋 Request staff • 🔒 Request closure\n"
+            "**Staff buttons:** 🙋 Staff claim • 🔒 Staff close"
         )
         if self.assistant is not None and self.assistant.enabled_for(guild.id):
             welcome.description += (
-                "\n🤖 **Our AI helper replies in a moment** to sort quick questions and gather what staff "
-                "need. Just chat here — a real staff member still reviews every ticket."
+                "\n\n🤖 **The AI helper will reply in a moment.** It answers quick questions and gathers "
+                "what staff need. A real staff member still reads every ticket."
             )
-        welcome.set_footer(text=f"🆔 Ticket {ticket_id} • Keep replies in this private channel")
+        welcome.set_footer(text=f"🆔 Ticket {ticket_id} • Please keep replies in this channel")
 
         rce = getattr(self.assistant, "rce", None)
         if rce is not None and rce.configured:
@@ -620,7 +651,7 @@ class TicketService:
         if not isinstance(channel, discord.TextChannel) or not is_ticket(channel):
             await _respond(
                 interaction,
-                "❌ This command only works inside an active ticket.",
+                "❌ This only works inside an active ticket.",
                 ephemeral=True,
             )
             return
@@ -678,27 +709,29 @@ class TicketService:
             )
             return
 
-        if len(transcript_text.encode("utf-8")) > upload_limit:
+        filename, payload = transcript_file(channel.name, transcript_text, upload_limit)
+        if len(payload) > upload_limit:
             log.error(
-                "Transcript for ticket %s exceeds guild upload limit (%s bytes)",
+                "Transcript for ticket %s exceeds guild upload limit (%s bytes) even compressed",
                 row["ticket_id"],
                 upload_limit,
             )
             await _followup(
                 interaction,
-                "❌ This transcript is too large for Discord. "
-                "The ticket remains open; ask an administrator to archive it another way.",
+                "❌ This transcript is too large for Discord, even compressed. "
+                "The ticket stays open; ask an admin to save it another way.",
                 ephemeral=True,
             )
             return
 
         ticket_id = row["ticket_id"]
         closed_at = utcnow().isoformat()
-        filename = f"{channel.name}-transcript.txt"
+        region = _row_value(row, "region") or data.get("region", "EU")
+        issue = _row_value(row, "issue") or data.get("issue", "unknown")
         archive_embed = ticket_archive_embed(
             ticket_id,
-            data.get("region", "EU"),
-            data.get("issue", "unknown"),
+            region,
+            issue,
             interaction.user,
             reason,
             priority=row["priority"],
@@ -707,10 +740,7 @@ class TicketService:
         try:
             await archive.send(
                 embed=archive_embed,
-                file=discord.File(
-                    io.BytesIO(transcript_text.encode("utf-8")),
-                    filename=filename,
-                ),
+                file=discord.File(io.BytesIO(payload), filename=filename),
             )
         except discord.DiscordException:
             log.exception("Could not archive ticket %s; leaving it open", ticket_id)
@@ -728,8 +758,8 @@ class TicketService:
                 closed_by=interaction.user.id,
                 reason=reason,
                 closed_at=closed_at,
-                region=data.get("region", "EU"),
-                issue=data.get("issue", "unknown"),
+                region=region,
+                issue=issue,
                 transcript_filename=filename,
             )
         except Exception:
@@ -798,7 +828,7 @@ async def claim(
     channel = interaction.channel
     if not isinstance(channel, discord.TextChannel) or not is_ticket(channel):
         await interaction.followup.send(
-            "❌ This command only works inside an active ticket.",
+            "❌ This only works inside an active ticket.",
             ephemeral=True,
         )
         return
@@ -827,7 +857,7 @@ async def claim(
     )
     if state == "inactive":
         return await interaction.followup.send(
-            "⚠️ This ticket is no longer active.",
+            "⚠️ This ticket is already closed or unavailable.",
             ephemeral=True,
         )
     if state == "already_assigned":

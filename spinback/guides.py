@@ -65,6 +65,7 @@ SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "ticket list",
             "ticket claim",
             "ticket transfer",
+            "ticket add",
             "ticket remove",
             "ticket requestclose",
             "ticket close",
@@ -168,6 +169,7 @@ COMMAND_ACCESS: dict[str, str] = {
     "ticket list": STAFF,
     "ticket claim": STAFF,
     "ticket transfer": STAFF,
+    "ticket add": STAFF,
     "ticket remove": STAFF,
     "ticket requestclose": TICKET_PARTICIPANT,
     "ticket close": STAFF,
@@ -353,8 +355,12 @@ def viewer_access(bot: Any, member: Any, guild: Any) -> frozenset[str]:
 
 
 def format_entry(entry: CommandEntry) -> str:
-    """One guide line: usage, description, and the requirement when it is not public."""
-    suffix = "" if entry.access == EVERYONE else f" — *{entry.access_label}*"
+    """One guide line: usage and description.
+
+    The guide only lists commands the viewer may use, so the requirement is shown only when it
+    depends on context (for example, being part of the ticket or the poll's creator).
+    """
+    suffix = f" — *{entry.access_label}*" if entry.access in CONTEXTUAL_ACCESS else ""
     return f"`{entry.usage}` — {entry.description}{suffix}"
 
 

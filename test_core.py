@@ -278,7 +278,7 @@ class CoreTests(unittest.TestCase):
         group = bot_module.bot.tree.get_command("setup")
         command = group.get_command("logo")
         self.assertIsNotNone(command)
-        self.assertEqual(command.description, "Set the picture shown on this server's panels and messages")
+        self.assertEqual(command.description, "Set the picture shown on panels and messages")
         self.assertFalse(_contains_emoji(command.description))
         self.assertTrue(command.default_permissions.manage_guild)
         self.assertEqual(sorted(command._params), ["clear", "image"])

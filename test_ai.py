@@ -52,8 +52,8 @@ def open_ticket(database, ticket_id="AB12CD34", claimed_by=None, owner_id=7):
 
 
 class FakeChannel:
-    def __init__(self, messages):
-        self.id = 55
+    def __init__(self, messages, channel_id=55):
+        self.id = channel_id
         self.guild = SimpleNamespace(id=1, name="SpinBack EU", me=SimpleNamespace(id=99))
         self._messages = messages
         self.sent = []
@@ -183,7 +183,7 @@ class AiHelperTests(unittest.TestCase):
             async def notify(channel, ticket_row, answer):
                 handed.append(answer.staff_summary)
 
-            channel = FakeChannel([msg(7, "I got raided by cheaters at G12")])
+            channel = FakeChannel([msg(7, "I got raided by cheaters at G12")], row["channel_id"])
             posted = asyncio.run(assistant.respond(channel, row, on_answer=notify))
             self.assertTrue(posted)
             self.assertIn("Player: I got raided", seen["history"])
@@ -206,7 +206,7 @@ class AiHelperTests(unittest.TestCase):
                 raise RuntimeError("api down")
 
             assistant.reply_for = boom
-            channel = FakeChannel([msg(7, "help")])
+            channel = FakeChannel([msg(7, "help")], row["channel_id"])
             self.assertFalse(asyncio.run(assistant.respond(channel, row)))
             self.assertEqual(channel.sent, [])
 

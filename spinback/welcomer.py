@@ -62,7 +62,7 @@ async def send_welcome(bot: discord.Client, database: Database, member: discord.
     problems = missing(member.guild, config)
     if problems:
         return
-    channel = member.guild.get_channel(config['welcome_channel'])
+    channel = member.guild.get_channel(config["welcome_channel"])
     if isinstance(channel, discord.TextChannel):
         await channel.send(
             embed=welcome_embed(bot, member.guild, member, config),
