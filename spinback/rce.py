@@ -8,6 +8,7 @@ it on every new ticket.
 Set RCE_API_URL (for example http://rust-console-discord-bot.railway.internal:8080) and RCE_API_KEY
 (the same value as the RCE bot's PARTNER_API_KEY). Without both, lookups are simply skipped.
 """
+
 from __future__ import annotations
 
 import logging
@@ -36,7 +37,7 @@ class PlayerProfile:
     online: bool | None = None
 
     @classmethod
-    def from_json(cls, data: dict[str, Any]) -> "PlayerProfile":
+    def from_json(cls, data: dict[str, Any]) -> PlayerProfile:
         if not isinstance(data, dict) or not data.get("linked"):
             return cls(linked=False)
         clan = data.get("clan") if isinstance(data.get("clan"), dict) else {}
@@ -60,8 +61,11 @@ class PlayerProfile:
             return "🎮 Not linked with the RCE bot yet"
         parts = [f"🎮 **{self.gamer_tag}**" + (f" ({self.platform_name()})" if self.platform else "")]
         if self.clan_name:
-            parts.append(f"⚔️ {self.clan_name}" + (f" [{self.clan_tag}]" if self.clan_tag else "")
-                         + (f" {self.clan_rank}" if self.clan_rank else ""))
+            parts.append(
+                f"⚔️ {self.clan_name}"
+                + (f" [{self.clan_tag}]" if self.clan_tag else "")
+                + (f" {self.clan_rank}" if self.clan_rank else "")
+            )
         if self.online is True:
             parts.append("🟢 online now")
         elif self.online is False:
@@ -71,14 +75,19 @@ class PlayerProfile:
     def for_ai(self) -> str:
         """What the ticket AI is told, as plain facts it can rely on."""
         if not self.linked:
-            return ("The player has not linked a gamer tag with the RCE bot. Ask for their gamer tag if the issue "
-                    "needs it, and you may suggest they link their account in the server's link panel.")
+            return (
+                "The player has not linked a gamer tag with the RCE bot. Ask for their gamer tag if the issue "
+                "needs it, and you may suggest they link their account in the server's link panel."
+            )
         facts = [f"Linked gamer tag: {self.gamer_tag} (verified link; do not ask for it again)"]
         if self.platform:
             facts.append(f"Platform: {self.platform_name()}")
         if self.clan_name:
-            facts.append(f"Clan: {self.clan_name}" + (f" [{self.clan_tag}]" if self.clan_tag else "")
-                         + (f", rank {self.clan_rank}" if self.clan_rank else ""))
+            facts.append(
+                f"Clan: {self.clan_name}"
+                + (f" [{self.clan_tag}]" if self.clan_tag else "")
+                + (f", rank {self.clan_rank}" if self.clan_rank else "")
+            )
         else:
             facts.append("Clan: not in a clan on the RCE bot")
         if self.online is not None:

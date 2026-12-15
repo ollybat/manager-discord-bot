@@ -6,11 +6,13 @@ access it really requires, sections and rendering live here, and the autocomplet
 turn database rows into searchable choices. Nothing in this module talks to Discord, which
 keeps it fully unit testable.
 """
+
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 log = logging.getLogger("spinback-guides")
 
@@ -112,7 +114,10 @@ SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "embed-edit",
         ),
     ),
-    ("🤖 AI helper", ("ticket summary", "ticket draft", "ticket assistant", "ai setup", "ai info", "ai status")),
+    (
+        "🤖 AI helper",
+        ("ticket summary", "ticket draft", "ticket assistant", "ai setup", "ai info", "ai status"),
+    ),
     ("🔧 Bot owner", ("ping", "sync")),
 )
 OTHER_SECTION = "🧩 Other commands"
@@ -147,6 +152,7 @@ def prefix_guide_lines() -> list[str]:
 def prefix_command_names() -> set[str]:
     """Every prefix command name the guide promises to document."""
     return {name for name, _, _ in PREFIX_COMMANDS}
+
 
 COMMAND_ACCESS: dict[str, str] = {
     "help": EVERYONE,
@@ -194,13 +200,13 @@ COMMAND_ACCESS: dict[str, str] = {
     "verifypanel": ADMIN,
     "anti-links": ADMIN,
     "wipe list": EVERYONE,
-"reimburse": EVERYONE,
-"suggestion send": EVERYONE,
-"suggestion list": EVERYONE,
-"suggestion config": ADMIN,
-"rules post": ADMIN,
-"rules edit": ADMIN,
-"rules preview": ADMIN,
+    "reimburse": EVERYONE,
+    "suggestion send": EVERYONE,
+    "suggestion list": EVERYONE,
+    "suggestion config": ADMIN,
+    "rules post": ADMIN,
+    "rules edit": ADMIN,
+    "rules preview": ADMIN,
     "wipe config": ADMIN,
     "wipe add": ADMIN,
     "wipe remove": ADMIN,
@@ -415,9 +421,7 @@ def render_guide(
             break
         kept.append((name, value))
         total += size
-    hidden = sum(
-        value.count(f"{chr(10)}") + 1 for _, value in fields[len(kept):]
-    )
+    hidden = sum(value.count(f"{chr(10)}") + 1 for _, value in fields[len(kept) :])
     if hidden:
         kept.append(
             (
@@ -445,8 +449,7 @@ def command_detail(entry: CommandEntry) -> str:
     lines = [entry.description or "No description provided.", "", f"Usage: `{entry.usage}`"]
     if entry.options:
         rendered = ", ".join(
-            f"`{name}`" if required else f"`{name}` (optional)"
-            for name, required in entry.options
+            f"`{name}`" if required else f"`{name}` (optional)" for name, required in entry.options
         )
         lines.append(f"Options: {rendered}")
     lines.append(f"Access: {entry.access_label}")

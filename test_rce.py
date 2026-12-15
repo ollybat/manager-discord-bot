@@ -11,8 +11,12 @@ from test_ai import make_db, open_ticket
 
 KEY = "k" * 32
 LINKED = {
-    "linked": True, "gamerTag": "Olly Raider", "platform": "xbox", "linkedAt": "2026-12-01T00:00:00.000Z",
-    "clan": {"name": "Alpha", "tag": "ALP", "rank": "Leader"}, "online": True,
+    "linked": True,
+    "gamerTag": "Olly Raider",
+    "platform": "xbox",
+    "linkedAt": "2026-12-01T00:00:00.000Z",
+    "clan": {"name": "Alpha", "tag": "ALP", "rank": "Leader"},
+    "online": True,
 }
 
 
@@ -82,6 +86,7 @@ class RceLinkTests(unittest.TestCase):
             result = await link.player(1, 2)
             await link.close()
             return result
+
         self.assertIsNone(asyncio.run(unreachable()))
 
     def test_ai_prompt_carries_the_profile(self):

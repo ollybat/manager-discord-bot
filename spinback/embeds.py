@@ -1,18 +1,27 @@
 from __future__ import annotations
 
+from datetime import UTC
+
 import discord
 
 from . import logo
 from .brand import BRAND_ACCENT, BRAND_NAME, BRAND_PRIMARY, BRAND_SHORT, RULES_EMBLEM_NAMES
 from .database import Database
 from .stats import MONTH_WINDOW_DAYS, RECENT_WINDOW_DAYS, TicketStats, format_duration
-from .utils import PRIORITY_LABELS
-from .utils import region_display, server_emoji, utcnow
+from .utils import PRIORITY_LABELS, region_display, server_emoji, utcnow
 
 NEON_PURPLE = discord.Colour.from_rgb(*BRAND_ACCENT)
 PANEL_COLOUR = discord.Colour.from_rgb(*BRAND_PRIMARY)
 TICKET_PANEL_FALLBACK_EMOJI = "🏓"
-COLOURS = {"reimburse": discord.Colour.teal(), "general": NEON_PURPLE, "base": discord.Colour.green(), "clan": discord.Colour.purple(), "shop": discord.Colour.gold(), "raid": discord.Colour.red(), "bug": discord.Colour.orange()}
+COLOURS = {
+    "reimburse": discord.Colour.teal(),
+    "general": NEON_PURPLE,
+    "base": discord.Colour.green(),
+    "clan": discord.Colour.purple(),
+    "shop": discord.Colour.gold(),
+    "raid": discord.Colour.red(),
+    "bug": discord.Colour.orange(),
+}
 
 
 def embed(title: str, description: str, colour: discord.Colour = NEON_PURPLE) -> discord.Embed:
@@ -20,14 +29,20 @@ def embed(title: str, description: str, colour: discord.Colour = NEON_PURPLE) ->
 
 
 TICKET_PANEL_TITLE = "📩 SpinBack - Support"
-TICKET_PANEL_INTRO = "For any issue you encounter or questions you have plz select one of the following choices."
+TICKET_PANEL_INTRO = (
+    "For any issue you encounter or questions you have plz select one of the following choices."
+)
 TICKET_PANEL_HELP = (
     "If you are looking for the commands list|how they work do `/help` this will provide you the full list of "
     "commands and make response time quicker!"
 )
 TICKET_PANEL_CATEGORIES: tuple[tuple[str, str, str], ...] = (
     ("📄", "Ticket General", "For any request or question that is not specified in the following categories"),
-    ("🏠", "Ticket Base", "Any questions or problems related to your base or your area can be discussed in this ticket"),
+    (
+        "🏠",
+        "Ticket Base",
+        "Any questions or problems related to your base or your area can be discussed in this ticket",
+    ),
     ("👥", "Ticket Clan", "Ticket made to respond to clan requests or possible specific problems"),
     ("💎", "Ticket Shop", "Information about our online store or any product"),
     ("⚠️", "Ticket Raid", "Ticket made for bounty raid or raid related problems"),
@@ -56,18 +71,24 @@ def support_panel(guild: discord.Guild, database: Database) -> discord.Embed:
     return result
 
 
-def inactivity_indicator(last_activity_at: str, inactivity_hours: int, owner_left: bool = False) -> tuple[str, str]:
-    from datetime import datetime, timezone
+def inactivity_indicator(
+    last_activity_at: str, inactivity_hours: int, owner_left: bool = False
+) -> tuple[str, str]:
+    from datetime import datetime
+
     last = datetime.fromisoformat(last_activity_at)
     if last.tzinfo is None:
-        last = last.replace(tzinfo=timezone.utc)
+        last = last.replace(tzinfo=UTC)
     else:
-        last = last.astimezone(timezone.utc)
-    elapsed = max(0, int((datetime.now(timezone.utc) - last).total_seconds()))
-    hours, remainder = divmod(elapsed, 3600); minutes = remainder // 60
+        last = last.astimezone(UTC)
+    elapsed = max(0, int((datetime.now(UTC) - last).total_seconds()))
+    hours, remainder = divmod(elapsed, 3600)
+    minutes = remainder // 60
     duration = f"{hours}h {minutes}m" if hours else f"{minutes}m"
-    if owner_left or elapsed >= 2 * inactivity_hours * 3600: return "🔴", duration
-    if elapsed >= inactivity_hours * 3600: return "🟡", duration
+    if owner_left or elapsed >= 2 * inactivity_hours * 3600:
+        return "🔴", duration
+    if elapsed >= inactivity_hours * 3600:
+        return "🟡", duration
     return "🟢", duration
 
 
@@ -111,7 +132,7 @@ def ticket_embed(
     requester: str | None = None,
     ticket_id: str | None = None,
     guild_id: int | None = None,
-    database: "Database" | None = None,
+    database: Database | None = None,
 ) -> discord.Embed:
     """Welcome panel for one ticket: who asked, what it is, and the submitted form."""
     result = embed(
@@ -129,12 +150,22 @@ def ticket_embed(
     if fields:
         for label, value in fields[:6]:
             emoji = next((mark for key, mark in TICKET_FIELD_EMOJI if key in label.lower()), "•")
-            result.add_field(name=f"{emoji} {label}"[:256], value=discord.utils.escape_markdown(value)[:1024], inline=False)
+            result.add_field(
+                name=f"{emoji} {label}"[:256], value=discord.utils.escape_markdown(value)[:1024], inline=False
+            )
     else:
-        result.add_field(name="📝 Initial report", value=discord.utils.escape_markdown(details)[:1024] or "No details were given.", inline=False)
+        result.add_field(
+            name="📝 Initial report",
+            value=discord.utils.escape_markdown(details)[:1024] or "No details were given.",
+            inline=False,
+        )
     result.add_field(
         name="🕒 Activity",
-        value=(f"Active • **{inactive_for}**" if status == "🟢" and inactive_for == "0m" else f"Inactive for **{inactive_for}**"),
+        value=(
+            f"Active • **{inactive_for}**"
+            if status == "🟢" and inactive_for == "0m"
+            else f"Inactive for **{inactive_for}**"
+        ),
         inline=True,
     )
     result.set_footer(text="Keep replies in this channel • Times shown in UTC")
@@ -146,7 +177,11 @@ def ticket_embed(
 def priority_embed(priority: str, actor: discord.abc.User) -> discord.Embed:
     """Confirm a staff priority change inside the ticket channel."""
     label = PRIORITY_LABELS.get(priority, priority.title())
-    result = embed(f"🚦 Priority set to {label}", "Staff triage this queue in priority order, and the change is recorded in the audit log.", NEON_PURPLE)
+    result = embed(
+        f"🚦 Priority set to {label}",
+        "Staff triage this queue in priority order, and the change is recorded in the audit log.",
+        NEON_PURPLE,
+    )
     result.set_footer(text=f"Set by {actor.display_name}")
     return result
 
@@ -240,8 +275,14 @@ def ticket_stats_embed(guild: discord.Guild, stats: TicketStats) -> discord.Embe
     return result
 
 
-def ticket_archive_embed(ticket_id: str, region: str, issue: str, closer: discord.abc.User, reason: str, priority: str = "normal") -> discord.Embed:
-    result = embed(f"📁 {BRAND_SHORT} • Ticket archived", "The ticket transcript is attached for staff records. The ticket channel has been closed.", discord.Colour.dark_grey())
+def ticket_archive_embed(
+    ticket_id: str, region: str, issue: str, closer: discord.abc.User, reason: str, priority: str = "normal"
+) -> discord.Embed:
+    result = embed(
+        f"📁 {BRAND_SHORT} • Ticket archived",
+        "The ticket transcript is attached for staff records. The ticket channel has been closed.",
+        discord.Colour.dark_grey(),
+    )
     result.add_field(name="Ticket ID", value=f"`{ticket_id}`", inline=True)
     result.add_field(name="Issue", value=issue.title()[:1024], inline=True)
     result.add_field(name="Region", value=region, inline=True)

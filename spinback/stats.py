@@ -6,7 +6,7 @@ import json
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .database import Database
@@ -49,7 +49,7 @@ def parse_time(value: Any) -> datetime | None:
             return None
     else:
         return None
-    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment
 
 
 def minutes_between(start: Any, end: Any) -> float | None:
@@ -80,9 +80,7 @@ def format_duration(minutes: float | None) -> str:
     return f"{days}d {remaining_hours}h"
 
 
-PRIORITY_ORDER = {
-    priority: index for index, priority in enumerate(reversed(PRIORITIES))
-}
+PRIORITY_ORDER = {priority: index for index, priority in enumerate(reversed(PRIORITIES))}
 _MEMBER_PREFIX = re.compile(r"^member=\d+;?\s*")
 
 
@@ -157,8 +155,7 @@ def note_lines(rows: Iterable[Any], limit: int = 10) -> list[str]:
         if not note:
             continue
         lines.append(
-            f"<@{row_value(row, 'actor_id')}> • "
-            f"{relative_age(row_value(row, 'created_at'))} ago — {note}"
+            f"<@{row_value(row, 'actor_id')}> • {relative_age(row_value(row, 'created_at'))} ago — {note}"
         )
     return lines
 

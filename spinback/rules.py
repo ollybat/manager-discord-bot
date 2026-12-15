@@ -3,6 +3,7 @@
 The published panel is built with Discord's Components v2 layout so the accent bar, the text,
 and the section buttons live inside one container instead of a button row sitting under an embed.
 """
+
 from __future__ import annotations
 
 import logging
@@ -10,6 +11,7 @@ from typing import Any
 
 import discord
 
+from . import logo
 from .brand import (
     BRAND_FOOTER,
     RULES_DEFAULTS,
@@ -20,7 +22,6 @@ from .brand import (
     RULES_SECTIONS,
     RULES_TITLE,
 )
-from . import logo
 from .embeds import embed
 from .stats import timestamp_marker
 from .utils import rules_custom_id, server_emoji, utcnow
@@ -45,7 +46,7 @@ def guild_section_key(section: str) -> str:
     return rules_section_meta(section)[0]
 
 
-def resolved_emojis(service: "RulesService", guild: Any = None) -> dict[str, str]:
+def resolved_emojis(service: RulesService, guild: Any = None) -> dict[str, str]:
     """Panel icons: a staff override first, then the server's own emoji, then the built-in fallback."""
     overrides = service.emoji_overrides(getattr(guild, "id", None))
     resolved: dict[str, str] = {}
@@ -57,7 +58,9 @@ def resolved_emojis(service: "RulesService", guild: Any = None) -> dict[str, str
     return resolved
 
 
-def rules_section_embed(section: str, body: str, updated_at: str | None = None, emoji: str | None = None) -> discord.Embed:
+def rules_section_embed(
+    section: str, body: str, updated_at: str | None = None, emoji: str | None = None
+) -> discord.Embed:
     """One set of rules, opened with its own button."""
     _key, label, fallback, _summary = rules_section_meta(section)
     icon = fallback if emoji is None else emoji
@@ -69,7 +72,7 @@ def rules_section_embed(section: str, body: str, updated_at: str | None = None, 
     return result
 
 
-def rules_panel_view(service: "RulesService", guild: Any = None) -> discord.ui.LayoutView:
+def rules_panel_view(service: RulesService, guild: Any = None) -> discord.ui.LayoutView:
     """The published rules panel: one container holding the text and the section buttons."""
     emojis = resolved_emojis(service, guild)
     view = discord.ui.LayoutView(timeout=None)
@@ -87,16 +90,20 @@ def rules_panel_view(service: "RulesService", guild: Any = None) -> discord.ui.L
             )
         )
     emblem = emojis.get("emblem", "")
-    footer_line = discord.ui.TextDisplay(f"***{emblem} {RULES_FOOTER}***" if emblem else f"***{RULES_FOOTER}***")
+    footer_line = discord.ui.TextDisplay(
+        f"***{emblem} {RULES_FOOTER}***" if emblem else f"***{RULES_FOOTER}***"
+    )
     media = logo.guild_logo_url(getattr(guild, "id", 0), getattr(service, "database", None))
     children.append(discord.ui.Section(footer_line, accessory=discord.ui.Thumbnail(media)))
     view.add_item(discord.ui.Container(*children, accent_colour=RULES_COLOUR))
     return view
 
 
-def _rules_button(service: "RulesService", section: str, label: str) -> discord.ui.Button:
+def _rules_button(service: RulesService, section: str, label: str) -> discord.ui.Button:
     """A section button inside the panel container."""
-    button = discord.ui.Button(label=label, style=discord.ButtonStyle.secondary, custom_id=rules_custom_id(section))
+    button = discord.ui.Button(
+        label=label, style=discord.ButtonStyle.secondary, custom_id=rules_custom_id(section)
+    )
 
     async def callback(interaction: discord.Interaction) -> None:
         await _show_rules(service, interaction, section)
@@ -132,7 +139,7 @@ async def _delete_previous_panel(database: Any, guild: discord.Guild) -> None:
         log.info("Could not remove the previous rules panel in guild %s", guild.id, exc_info=True)
 
 
-async def _show_rules(service: "RulesService", interaction: discord.Interaction, section: str) -> None:
+async def _show_rules(service: RulesService, interaction: discord.Interaction, section: str) -> None:
     """Open one set of rules privately for the member who pressed its button."""
     if interaction.guild is None:
         return await _respond(interaction, "❌ The rules only open inside the server.", ephemeral=True)
@@ -144,7 +151,7 @@ async def _show_rules(service: "RulesService", interaction: discord.Interaction,
 class RulesEditModal(discord.ui.Modal):
     """Replace one section of the server rules."""
 
-    def __init__(self, service: "RulesService", section: str):
+    def __init__(self, service: RulesService, section: str):
         _key, label, emoji, _summary = rules_section_meta(section)
         super().__init__(title=f"Edit {label} rules", timeout=900.0)
         self.service = service
@@ -172,7 +179,7 @@ class RulesEditModal(discord.ui.Modal):
         self.add_item(self.icon)
         self.add_item(self.emblem)
 
-    def with_current_text(self, current: str) -> "RulesEditModal":
+    def with_current_text(self, current: str) -> RulesEditModal:
         """Prefill the box with the text staff are about to replace."""
         self.body.default = (current or "")[:MAX_RULE_CHARS]
         return self
@@ -216,7 +223,9 @@ class RulesService:
     async def post(self, interaction: discord.Interaction, channel: discord.TextChannel) -> None:
         guild = interaction.guild
         if guild is None:
-            return await interaction.response.send_message("❌ Post the rules inside a server.", ephemeral=True)
+            return await interaction.response.send_message(
+                "❌ Post the rules inside a server.", ephemeral=True
+            )
         await interaction.response.defer(ephemeral=True)
         await _delete_previous_panel(self.database, guild)
         try:
@@ -228,7 +237,9 @@ class RulesService:
             )
         except discord.HTTPException:
             log.exception("Posting the rules panel failed for guild %s", guild.id)
-            return await interaction.followup.send("❌ Discord refused that post. Please try again shortly.", ephemeral=True)
+            return await interaction.followup.send(
+                "❌ Discord refused that post. Please try again shortly.", ephemeral=True
+            )
         self.database.set_rules_panel(guild.id, channel.id, message.id)
         await interaction.followup.send(
             "✅ Rules posted in "
@@ -263,7 +274,9 @@ class RulesService:
     ) -> None:
         guild = interaction.guild
         if guild is None:
-            return await interaction.response.send_message("❌ Edit the rules inside a server.", ephemeral=True)
+            return await interaction.response.send_message(
+                "❌ Edit the rules inside a server.", ephemeral=True
+            )
         text = (body or "").strip()
         if len(text) < MIN_RULE_CHARS:
             return await interaction.response.send_message(
@@ -272,7 +285,9 @@ class RulesService:
             )
         key = guild_section_key(section)
         _k, label, emoji, _summary = rules_section_meta(key)
-        self.database.set_rule_text(guild.id, key, text[:MAX_RULE_CHARS], interaction.user.id, utcnow().isoformat())
+        self.database.set_rule_text(
+            guild.id, key, text[:MAX_RULE_CHARS], interaction.user.id, utcnow().isoformat()
+        )
         icons: dict[str, str] = {}
         if (icon or "").strip():
             icons[key] = str(icon).strip()

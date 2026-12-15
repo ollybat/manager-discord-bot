@@ -1,11 +1,14 @@
 from __future__ import annotations
-import sqlite3
+
 import json
 import secrets
+import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
-from .utils import DEFAULT_PRIORITY, FEEDBACK_SCORES, PRIORITIES, utcnow, safe_json_list
+
+from .utils import DEFAULT_PRIORITY, FEEDBACK_SCORES, PRIORITIES, safe_json_list, utcnow
+
 SCHEMA_VERSION = 27
 
 PERMISSION_ROLE_FIELDS = (
@@ -18,6 +21,8 @@ PERMISSION_ROLE_FIELDS = (
 ADMIN_ROLE_FIELDS = PERMISSION_ROLE_FIELDS[:4]
 NOTE_ACTION = "note"
 MODERATION_ACTIONS = ("kick", "ban", "warn", "timeout", "unban", "untimeout")
+
+
 class Database:
     PERMISSION_ROLE_FIELDS = PERMISSION_ROLE_FIELDS
     ADMIN_ROLE_FIELDS = ADMIN_ROLE_FIELDS
@@ -34,37 +39,123 @@ class Database:
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA busy_timeout=10000")
         return connection
+
     def migrate(self):
         with self.connect() as db:
-            db.execute('CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)')
-            db.execute('''CREATE TABLE IF NOT EXISTS guild_config (guild_id INTEGER PRIMARY KEY, panel_channel INTEGER, panel_message INTEGER, panel_fingerprint TEXT, logs_channel INTEGER, report_channel INTEGER, ticket_category INTEGER, inactivity_hours INTEGER NOT NULL DEFAULT 24, welcome_channel INTEGER, verify_channel INTEGER, link_channel INTEGER, bot_commands_channel INTEGER, shop_channel INTEGER, verify_panel_channel INTEGER, verify_panel_message INTEGER, verify_role INTEGER, staff_role_1 INTEGER, staff_role_2 INTEGER, staff_role_3 INTEGER, staff_role_4 INTEGER, staff_role_5 INTEGER, staff_role_6 INTEGER, staff_role_7 INTEGER, staff_role_8 INTEGER, staff_role_9 INTEGER, staff_role_10 INTEGER, urgent_at TEXT, urgent_by INTEGER, owner_role INTEGER, moderator_role INTEGER, admin_role INTEGER, co_owner_role INTEGER, head_admin_role INTEGER, anti_links_enabled INTEGER NOT NULL DEFAULT 0, anti_links_log_channel INTEGER, anti_links_action TEXT NOT NULL DEFAULT 'delete_warn', anti_links_whitelist_domains TEXT NOT NULL DEFAULT '[]', anti_links_bypass_roles TEXT NOT NULL DEFAULT '[]', anti_links_allowed_roles TEXT NOT NULL DEFAULT '[]')''')
-            db.execute('''CREATE TABLE IF NOT EXISTS guild_brand (guild_id INTEGER PRIMARY KEY, logo BLOB NOT NULL, filename TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL, updated_at TEXT NOT NULL, updated_by INTEGER)''')
-            db.execute('''CREATE TABLE IF NOT EXISTS tickets (ticket_id TEXT PRIMARY KEY, guild_id INTEGER NOT NULL, channel_id INTEGER UNIQUE NOT NULL, owner_id INTEGER NOT NULL, issue TEXT NOT NULL, region TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', claimed_by INTEGER, close_requested_by INTEGER, opened_at TEXT NOT NULL, last_activity_at TEXT NOT NULL, inactivity_notice_at TEXT, owner_left INTEGER NOT NULL DEFAULT 0, auto_close_at TEXT, auto_close_reason TEXT, closed_at TEXT, closed_by INTEGER, close_reason TEXT, transcript_filename TEXT, urgent_at TEXT, urgent_by INTEGER)''')
-            existing={r[1] for r in db.execute('PRAGMA table_info(guild_config)')}
-            if 'panel_fingerprint' not in existing: db.execute("ALTER TABLE guild_config ADD COLUMN panel_fingerprint TEXT")
-            cols={**{n:'INTEGER' for n in ('report_channel','verify_panel_channel','verify_panel_message','verify_role',*[f'staff_role_{x}' for x in range(1,11)],'urgent_by','owner_role','moderator_role','admin_role','co_owner_role','head_admin_role','anti_links_enabled','anti_links_log_channel','wipe_channel','wipe_ping_role','wipe_announce_enabled','suggestion_channel','rules_channel','rules_message')},'urgent_at':'TEXT','rules_emojis':'TEXT','anti_links_action':"TEXT NOT NULL DEFAULT 'delete_warn'",'anti_links_whitelist_domains':"TEXT NOT NULL DEFAULT '[]'",'anti_links_bypass_roles':"TEXT NOT NULL DEFAULT '[]'",'anti_links_allowed_roles':"TEXT NOT NULL DEFAULT '[]'"}
-            for n,d in cols.items():
-                if n not in existing: db.execute(f'ALTER TABLE guild_config ADD COLUMN {n} {d}')
-            db.execute('''CREATE TABLE IF NOT EXISTS wipes (wipe_id TEXT PRIMARY KEY, guild_id INTEGER NOT NULL, region TEXT NOT NULL, title TEXT NOT NULL, scheduled_at TEXT NOT NULL, created_by INTEGER, created_at TEXT NOT NULL, announced_at TEXT, message_id INTEGER, channel_id INTEGER, status TEXT NOT NULL DEFAULT 'scheduled')''')
+            db.execute(
+                'CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)'
+            )
+            db.execute(
+                '''CREATE TABLE IF NOT EXISTS guild_config (guild_id INTEGER PRIMARY KEY, panel_channel INTEGER, panel_message INTEGER, panel_fingerprint TEXT, logs_channel INTEGER, report_channel INTEGER, ticket_category INTEGER, inactivity_hours INTEGER NOT NULL DEFAULT 24, welcome_channel INTEGER, verify_channel INTEGER, link_channel INTEGER, bot_commands_channel INTEGER, shop_channel INTEGER, verify_panel_channel INTEGER, verify_panel_message INTEGER, verify_role INTEGER, staff_role_1 INTEGER, staff_role_2 INTEGER, staff_role_3 INTEGER, staff_role_4 INTEGER, staff_role_5 INTEGER, staff_role_6 INTEGER, staff_role_7 INTEGER, staff_role_8 INTEGER, staff_role_9 INTEGER, staff_role_10 INTEGER, urgent_at TEXT, urgent_by INTEGER, owner_role INTEGER, moderator_role INTEGER, admin_role INTEGER, co_owner_role INTEGER, head_admin_role INTEGER, anti_links_enabled INTEGER NOT NULL DEFAULT 0, anti_links_log_channel INTEGER, anti_links_action TEXT NOT NULL DEFAULT 'delete_warn', anti_links_whitelist_domains TEXT NOT NULL DEFAULT '[]', anti_links_bypass_roles TEXT NOT NULL DEFAULT '[]', anti_links_allowed_roles TEXT NOT NULL DEFAULT '[]')'''
+            )
+            db.execute(
+                '''CREATE TABLE IF NOT EXISTS guild_brand (guild_id INTEGER PRIMARY KEY, logo BLOB NOT NULL, filename TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL, updated_at TEXT NOT NULL, updated_by INTEGER)'''
+            )
+            db.execute(
+                '''CREATE TABLE IF NOT EXISTS tickets (ticket_id TEXT PRIMARY KEY, guild_id INTEGER NOT NULL, channel_id INTEGER UNIQUE NOT NULL, owner_id INTEGER NOT NULL, issue TEXT NOT NULL, region TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', claimed_by INTEGER, close_requested_by INTEGER, opened_at TEXT NOT NULL, last_activity_at TEXT NOT NULL, inactivity_notice_at TEXT, owner_left INTEGER NOT NULL DEFAULT 0, auto_close_at TEXT, auto_close_reason TEXT, closed_at TEXT, closed_by INTEGER, close_reason TEXT, transcript_filename TEXT, urgent_at TEXT, urgent_by INTEGER)'''
+            )
+            existing = {r[1] for r in db.execute('PRAGMA table_info(guild_config)')}
+            if 'panel_fingerprint' not in existing:
+                db.execute("ALTER TABLE guild_config ADD COLUMN panel_fingerprint TEXT")
+            cols = {
+                **{
+                    n: 'INTEGER'
+                    for n in (
+                        'report_channel',
+                        'verify_panel_channel',
+                        'verify_panel_message',
+                        'verify_role',
+                        *[f'staff_role_{x}' for x in range(1, 11)],
+                        'urgent_by',
+                        'owner_role',
+                        'moderator_role',
+                        'admin_role',
+                        'co_owner_role',
+                        'head_admin_role',
+                        'anti_links_enabled',
+                        'anti_links_log_channel',
+                        'wipe_channel',
+                        'wipe_ping_role',
+                        'wipe_announce_enabled',
+                        'suggestion_channel',
+                        'rules_channel',
+                        'rules_message',
+                    )
+                },
+                'urgent_at': 'TEXT',
+                'rules_emojis': 'TEXT',
+                'anti_links_action': "TEXT NOT NULL DEFAULT 'delete_warn'",
+                'anti_links_whitelist_domains': "TEXT NOT NULL DEFAULT '[]'",
+                'anti_links_bypass_roles': "TEXT NOT NULL DEFAULT '[]'",
+                'anti_links_allowed_roles': "TEXT NOT NULL DEFAULT '[]'",
+            }
+            for n, d in cols.items():
+                if n not in existing:
+                    db.execute(f'ALTER TABLE guild_config ADD COLUMN {n} {d}')
+            db.execute(
+                '''CREATE TABLE IF NOT EXISTS wipes (wipe_id TEXT PRIMARY KEY, guild_id INTEGER NOT NULL, region TEXT NOT NULL, title TEXT NOT NULL, scheduled_at TEXT NOT NULL, created_by INTEGER, created_at TEXT NOT NULL, announced_at TEXT, message_id INTEGER, channel_id INTEGER, status TEXT NOT NULL DEFAULT 'scheduled')'''
+            )
             db.execute("CREATE INDEX IF NOT EXISTS idx_wipes_guild ON wipes(guild_id, scheduled_at)")
-            db.execute('''CREATE TABLE IF NOT EXISTS suggestions (suggestion_id TEXT PRIMARY KEY, guild_id INTEGER NOT NULL, channel_id INTEGER, message_id INTEGER, author_id INTEGER NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open')''')
-            db.execute("CREATE INDEX IF NOT EXISTS idx_suggestions_guild ON suggestions(guild_id, created_at)")
-            db.execute('''CREATE TABLE IF NOT EXISTS suggestion_votes (suggestion_id TEXT NOT NULL, user_id INTEGER NOT NULL, value INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (suggestion_id, user_id))''')
-            db.execute('''CREATE TABLE IF NOT EXISTS guild_rules (guild_id INTEGER NOT NULL, section TEXT NOT NULL, body TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (guild_id, section))''')
-            existing={r[1] for r in db.execute('PRAGMA table_info(tickets)')}
-            for n,d in {'claimed_by':'INTEGER','close_requested_by':'INTEGER','inactivity_notice_at':'TEXT','owner_left':'INTEGER NOT NULL DEFAULT 0','auto_close_at':'TEXT','auto_close_reason':'TEXT','closed_at':'TEXT','closed_by':'INTEGER','close_reason':'TEXT','transcript_filename':'TEXT','urgent_at':'TEXT','urgent_by':'INTEGER','details':'TEXT','priority':f"TEXT NOT NULL DEFAULT '{DEFAULT_PRIORITY}'"}.items():
-                if n not in existing: db.execute(f'ALTER TABLE tickets ADD COLUMN {n} {d}')
+            db.execute(
+                '''CREATE TABLE IF NOT EXISTS suggestions (suggestion_id TEXT PRIMARY KEY, guild_id INTEGER NOT NULL, channel_id INTEGER, message_id INTEGER, author_id INTEGER NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open')'''
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_suggestions_guild ON suggestions(guild_id, created_at)"
+            )
+            db.execute(
+                '''CREATE TABLE IF NOT EXISTS suggestion_votes (suggestion_id TEXT NOT NULL, user_id INTEGER NOT NULL, value INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (suggestion_id, user_id))'''
+            )
+            db.execute(
+                '''CREATE TABLE IF NOT EXISTS guild_rules (guild_id INTEGER NOT NULL, section TEXT NOT NULL, body TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (guild_id, section))'''
+            )
+            existing = {r[1] for r in db.execute('PRAGMA table_info(tickets)')}
+            for n, d in {
+                'claimed_by': 'INTEGER',
+                'close_requested_by': 'INTEGER',
+                'inactivity_notice_at': 'TEXT',
+                'owner_left': 'INTEGER NOT NULL DEFAULT 0',
+                'auto_close_at': 'TEXT',
+                'auto_close_reason': 'TEXT',
+                'closed_at': 'TEXT',
+                'closed_by': 'INTEGER',
+                'close_reason': 'TEXT',
+                'transcript_filename': 'TEXT',
+                'urgent_at': 'TEXT',
+                'urgent_by': 'INTEGER',
+                'details': 'TEXT',
+                'priority': f"TEXT NOT NULL DEFAULT '{DEFAULT_PRIORITY}'",
+            }.items():
+                if n not in existing:
+                    db.execute(f'ALTER TABLE tickets ADD COLUMN {n} {d}')
             # Create audit_log before any index that references it.
-            db.execute('''CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER NOT NULL, ticket_id TEXT, actor_id INTEGER NOT NULL, action TEXT NOT NULL, metadata TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)''')
-            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS only_one_open_ticket ON tickets(guild_id, owner_id) WHERE status IN ('open','close_requested')")
-            db.execute("CREATE INDEX IF NOT EXISTS idx_tickets_guild_status_activity ON tickets(guild_id, status, last_activity_at)")
+            db.execute(
+                '''CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER NOT NULL, ticket_id TEXT, actor_id INTEGER NOT NULL, action TEXT NOT NULL, metadata TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)'''
+            )
+            db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS only_one_open_ticket ON tickets(guild_id, owner_id) WHERE status IN ('open','close_requested')"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_tickets_guild_status_activity ON tickets(guild_id, status, last_activity_at)"
+            )
             db.execute("CREATE INDEX IF NOT EXISTS idx_tickets_channel_status ON tickets(channel_id, status)")
-            db.execute("CREATE INDEX IF NOT EXISTS idx_tickets_owner_status ON tickets(guild_id, owner_id, status)")
-            db.execute("CREATE INDEX IF NOT EXISTS idx_config_panel ON guild_config(panel_channel, panel_message)")
-            db.execute("CREATE INDEX IF NOT EXISTS idx_audit_guild_created ON audit_log(guild_id, created_at)")
-            db.execute('''CREATE TABLE IF NOT EXISTS closed_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, guild INTEGER NOT NULL, region TEXT NOT NULL, issue TEXT NOT NULL, closed_by INTEGER NOT NULL, reason TEXT NOT NULL, closed_at TEXT NOT NULL)''')
-            db.execute('''CREATE TABLE IF NOT EXISTS ticket_feedback (ticket_id TEXT PRIMARY KEY, guild_id INTEGER NOT NULL, owner_id INTEGER NOT NULL, score INTEGER NOT NULL, created_at TEXT NOT NULL)''')
-            db.execute("CREATE INDEX IF NOT EXISTS idx_feedback_guild_created ON ticket_feedback(guild_id, created_at)")
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_tickets_owner_status ON tickets(guild_id, owner_id, status)"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_config_panel ON guild_config(panel_channel, panel_message)"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_audit_guild_created ON audit_log(guild_id, created_at)"
+            )
+            db.execute(
+                '''CREATE TABLE IF NOT EXISTS closed_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, guild INTEGER NOT NULL, region TEXT NOT NULL, issue TEXT NOT NULL, closed_by INTEGER NOT NULL, reason TEXT NOT NULL, closed_at TEXT NOT NULL)'''
+            )
+            db.execute(
+                '''CREATE TABLE IF NOT EXISTS ticket_feedback (ticket_id TEXT PRIMARY KEY, guild_id INTEGER NOT NULL, owner_id INTEGER NOT NULL, score INTEGER NOT NULL, created_at TEXT NOT NULL)'''
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_feedback_guild_created ON ticket_feedback(guild_id, created_at)"
+            )
             db.execute("""
                 CREATE TABLE IF NOT EXISTS poll_settings (
                     guild_id INTEGER PRIMARY KEY,
@@ -127,14 +218,27 @@ class Database:
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_giveaways_guild_status ON giveaways(guild_id, status)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_giveaways_due ON giveaways(status, ends_at)")
-            db.execute("CREATE INDEX IF NOT EXISTS idx_giveaway_entries_user ON giveaway_entries(giveaway_id, user_id)")
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_giveaway_entries_user ON giveaway_entries(giveaway_id, user_id)"
+            )
             db.execute("CREATE INDEX IF NOT EXISTS idx_polls_guild_status ON polls(guild_id, status)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_polls_due ON polls(status, ends_at)")
-            db.execute("CREATE INDEX IF NOT EXISTS idx_poll_votes_poll_option ON poll_votes(poll_id, option_index)")
-            db.execute("UPDATE guild_config SET anti_links_enabled=COALESCE(anti_links_enabled,0), anti_links_action=COALESCE(NULLIF(anti_links_action,''),'delete_warn'), anti_links_whitelist_domains=COALESCE(NULLIF(anti_links_whitelist_domains,''),'[]'), anti_links_bypass_roles=COALESCE(NULLIF(anti_links_bypass_roles,''),'[]'), anti_links_allowed_roles=COALESCE(NULLIF(anti_links_allowed_roles,''),'[]')")
-            db.execute('''CREATE TABLE IF NOT EXISTS ai_settings (guild_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, knowledge TEXT NOT NULL DEFAULT '', updated_at TEXT, updated_by INTEGER)''')
-            db.execute('''CREATE TABLE IF NOT EXISTS ticket_ai (ticket_id TEXT PRIMARY KEY, replies INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0, handed_off_at TEXT)''')
-            db.execute('INSERT OR IGNORE INTO schema_migrations VALUES (?,?)',(SCHEMA_VERSION,utcnow().isoformat()))
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_poll_votes_poll_option ON poll_votes(poll_id, option_index)"
+            )
+            db.execute(
+                "UPDATE guild_config SET anti_links_enabled=COALESCE(anti_links_enabled,0), anti_links_action=COALESCE(NULLIF(anti_links_action,''),'delete_warn'), anti_links_whitelist_domains=COALESCE(NULLIF(anti_links_whitelist_domains,''),'[]'), anti_links_bypass_roles=COALESCE(NULLIF(anti_links_bypass_roles,''),'[]'), anti_links_allowed_roles=COALESCE(NULLIF(anti_links_allowed_roles,''),'[]')"
+            )
+            db.execute(
+                '''CREATE TABLE IF NOT EXISTS ai_settings (guild_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, knowledge TEXT NOT NULL DEFAULT '', updated_at TEXT, updated_by INTEGER)'''
+            )
+            db.execute(
+                '''CREATE TABLE IF NOT EXISTS ticket_ai (ticket_id TEXT PRIMARY KEY, replies INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0, handed_off_at TEXT)'''
+            )
+            db.execute(
+                'INSERT OR IGNORE INTO schema_migrations VALUES (?,?)', (SCHEMA_VERSION, utcnow().isoformat())
+            )
+
     def backup(self, destination: Path) -> Path:
         """Create a consistent SQLite backup without altering the live database."""
         destination = Path(destination)
@@ -155,12 +259,31 @@ class Database:
 
     def startup_check(self) -> dict[str, object]:
         with self.connect() as db:
-            required = {"guild_config", "guild_brand", "tickets", "audit_log", "closed_tickets", "ticket_feedback", "poll_settings", "polls", "poll_votes", "giveaways", "giveaway_entries", "schema_migrations"}
+            required = {
+                "guild_config",
+                "guild_brand",
+                "tickets",
+                "audit_log",
+                "closed_tickets",
+                "ticket_feedback",
+                "poll_settings",
+                "polls",
+                "poll_votes",
+                "giveaways",
+                "giveaway_entries",
+                "schema_migrations",
+            }
             tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             missing = sorted(required - tables)
             integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
             version = db.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
-            return {"ok": not missing and integrity == "ok" and version == SCHEMA_VERSION, "missing": missing, "integrity": integrity, "schema_version": version, "expected_version": SCHEMA_VERSION}
+            return {
+                "ok": not missing and integrity == "ok" and version == SCHEMA_VERSION,
+                "missing": missing,
+                "integrity": integrity,
+                "schema_version": version,
+                "expected_version": SCHEMA_VERSION,
+            }
 
     def config(self, guild_id: int) -> sqlite3.Row | None:
         """Fetch one guild's persisted configuration, if it has been initialized."""
@@ -169,21 +292,53 @@ class Database:
                 "SELECT * FROM guild_config WHERE guild_id=?",
                 (guild_id,),
             ).fetchone()
+
     def upsert_config(self, guild_id: int, **values: Any) -> None:
         """Create/update one guild's config atomically, rejecting unknown columns."""
         allowed_fields = {
-            "panel_channel", "panel_message", "panel_fingerprint", "logs_channel",
-            "report_channel", "ticket_category", "inactivity_hours", "welcome_channel",
-            "verify_channel", "link_channel", "bot_commands_channel", "shop_channel",
-            "verify_panel_channel", "verify_panel_message", "verify_role", "staff_role_1",
-            "staff_role_2", "staff_role_3", "staff_role_4", "staff_role_5", "staff_role_6",
-            "staff_role_7", "staff_role_8", "staff_role_9", "staff_role_10",
-            "wipe_announce_enabled", "wipe_channel", "wipe_ping_role", "suggestion_channel",
-            "rules_channel", "rules_message", "rules_emojis",
-            "owner_role", "moderator_role",
-            "admin_role", "co_owner_role", "head_admin_role", "anti_links_enabled",
-            "anti_links_log_channel", "anti_links_action", "anti_links_whitelist_domains",
-            "anti_links_bypass_roles", "anti_links_allowed_roles",
+            "panel_channel",
+            "panel_message",
+            "panel_fingerprint",
+            "logs_channel",
+            "report_channel",
+            "ticket_category",
+            "inactivity_hours",
+            "welcome_channel",
+            "verify_channel",
+            "link_channel",
+            "bot_commands_channel",
+            "shop_channel",
+            "verify_panel_channel",
+            "verify_panel_message",
+            "verify_role",
+            "staff_role_1",
+            "staff_role_2",
+            "staff_role_3",
+            "staff_role_4",
+            "staff_role_5",
+            "staff_role_6",
+            "staff_role_7",
+            "staff_role_8",
+            "staff_role_9",
+            "staff_role_10",
+            "wipe_announce_enabled",
+            "wipe_channel",
+            "wipe_ping_role",
+            "suggestion_channel",
+            "rules_channel",
+            "rules_message",
+            "rules_emojis",
+            "owner_role",
+            "moderator_role",
+            "admin_role",
+            "co_owner_role",
+            "head_admin_role",
+            "anti_links_enabled",
+            "anti_links_log_channel",
+            "anti_links_action",
+            "anti_links_whitelist_domains",
+            "anti_links_bypass_roles",
+            "anti_links_allowed_roles",
         }
         unknown_fields = set(values) - allowed_fields
         if unknown_fields:
@@ -205,9 +360,12 @@ class Database:
             except Exception:
                 db.execute("ROLLBACK")
                 raise
+
     def open_ticket_for_owner(self, guild_id: int, owner_id: int) -> sqlite3.Row | None:
         """Return the owner's one active ticket, if present."""
-        query = "SELECT * FROM tickets WHERE guild_id=? AND owner_id=? AND status IN ('open','close_requested')"
+        query = (
+            "SELECT * FROM tickets WHERE guild_id=? AND owner_id=? AND status IN ('open','close_requested')"
+        )
         with self.connect() as db:
             return db.execute(query, (guild_id, owner_id)).fetchone()
 
@@ -230,6 +388,7 @@ class Database:
                 "SELECT * FROM tickets WHERE ticket_id=?",
                 (ticket_id,),
             ).fetchone()
+
     def create_ticket(
         self,
         *,
@@ -273,13 +432,25 @@ class Database:
             except Exception:
                 db.execute("ROLLBACK")
                 raise
+
     def update_ticket(self, ticket_id: str, **values: Any) -> None:
         """Update allowlisted ticket fields without interpolating caller-provided SQL."""
         allowed_fields = {
-            "status", "claimed_by", "close_requested_by", "last_activity_at",
-            "inactivity_notice_at", "owner_left", "auto_close_at", "auto_close_reason",
-            "closed_at", "closed_by", "close_reason", "transcript_filename",
-            "urgent_at", "urgent_by", "priority",
+            "status",
+            "claimed_by",
+            "close_requested_by",
+            "last_activity_at",
+            "inactivity_notice_at",
+            "owner_left",
+            "auto_close_at",
+            "auto_close_reason",
+            "closed_at",
+            "closed_by",
+            "close_reason",
+            "transcript_filename",
+            "urgent_at",
+            "urgent_by",
+            "priority",
         }
         unknown_fields = set(values) - allowed_fields
         if unknown_fields:
@@ -352,10 +523,17 @@ class Database:
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (guild_id, ticket_id, actor_id, action, metadata, utcnow().isoformat()),
             )
+
     def add_closed_ticket(self, *, guild_id, region, issue, closed_by, reason, closed_at):
         with self.connect() as db:
-            db.execute('INSERT INTO closed_tickets(guild,region,issue,closed_by,reason,closed_at) VALUES(?,?,?,?,?,?)', (guild_id, region, issue, closed_by, reason[:1000], closed_at))
-            db.execute('INSERT INTO audit_log(guild_id,actor_id,action,metadata,created_at) VALUES(?,?,?,?,?)', (guild_id, closed_by, 'closed', json.dumps({'region': region, 'issue': issue}), closed_at))
+            db.execute(
+                'INSERT INTO closed_tickets(guild,region,issue,closed_by,reason,closed_at) VALUES(?,?,?,?,?,?)',
+                (guild_id, region, issue, closed_by, reason[:1000], closed_at),
+            )
+            db.execute(
+                'INSERT INTO audit_log(guild_id,actor_id,action,metadata,created_at) VALUES(?,?,?,?,?)',
+                (guild_id, closed_by, 'closed', json.dumps({'region': region, 'issue': issue}), closed_at),
+            )
 
     def closed_count(self, guild_id: int, region: str | None = None) -> int:
         """Count archived tickets, optionally limited to a support region."""
@@ -393,7 +571,14 @@ class Database:
                 db.execute(
                     "INSERT INTO audit_log(guild_id, ticket_id, actor_id, action, metadata, created_at) "
                     "VALUES(?,?,?,?,?,?)",
-                    (guild_id, ticket_id, owner_id, "feedback_recorded", json.dumps({"score": score}), moment),
+                    (
+                        guild_id,
+                        ticket_id,
+                        owner_id,
+                        "feedback_recorded",
+                        json.dumps({"score": score}),
+                        moment,
+                    ),
                 )
                 db.execute("COMMIT")
             except Exception:
@@ -534,7 +719,17 @@ class Database:
                     "INSERT INTO polls "
                     "(poll_id, guild_id, channel_id, creator_id, question, description, options_json, created_at, ends_at) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (poll_id, guild_id, channel_id, creator_id, question, description, options_json, created_at, ends_at),
+                    (
+                        poll_id,
+                        guild_id,
+                        channel_id,
+                        creator_id,
+                        question,
+                        description,
+                        options_json,
+                        created_at,
+                        ends_at,
+                    ),
                 )
                 db.execute(
                     "INSERT INTO audit_log(guild_id, actor_id, action, metadata, created_at) "
@@ -574,8 +769,7 @@ class Database:
         """Return the newest active polls for a guild dashboard."""
         with self.connect() as db:
             return db.execute(
-                "SELECT * FROM polls WHERE guild_id=? AND status='open' "
-                "ORDER BY created_at DESC LIMIT ?",
+                "SELECT * FROM polls WHERE guild_id=? AND status='open' ORDER BY created_at DESC LIMIT ?",
                 (guild_id, max(1, min(int(limit), 25))),
             ).fetchall()
 
@@ -680,8 +874,7 @@ class Database:
                     db.execute("COMMIT")
                     return False
                 changed = db.execute(
-                    "UPDATE polls SET status='ended', ended_at=? "
-                    "WHERE poll_id=? AND status='open'",
+                    "UPDATE polls SET status='ended', ended_at=? WHERE poll_id=? AND status='open'",
                     (ended_at, poll_id),
                 ).rowcount
                 if changed:
@@ -714,7 +907,13 @@ class Database:
                     db.execute(
                         "INSERT INTO audit_log(guild_id, actor_id, action, metadata, created_at) "
                         "VALUES (?, ?, ?, ?, ?)",
-                        (row["guild_id"], removed_by, "poll_removed", json.dumps({"poll_id": poll_id}), utcnow().isoformat()),
+                        (
+                            row["guild_id"],
+                            removed_by,
+                            "poll_removed",
+                            json.dumps({"poll_id": poll_id}),
+                            utcnow().isoformat(),
+                        ),
                     )
                 db.execute("COMMIT")
                 return row
@@ -748,12 +947,28 @@ class Database:
                     "INSERT INTO giveaways "
                     "(giveaway_id, guild_id, channel_id, creator_id, reward_type, ping_role_id, winner_count, created_at, ends_at) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (giveaway_id, guild_id, channel_id, creator_id, reward_type, ping_role_id, int(winner_count), created_at, ends_at),
+                    (
+                        giveaway_id,
+                        guild_id,
+                        channel_id,
+                        creator_id,
+                        reward_type,
+                        ping_role_id,
+                        int(winner_count),
+                        created_at,
+                        ends_at,
+                    ),
                 )
                 db.execute(
                     "INSERT INTO audit_log(guild_id, actor_id, action, metadata, created_at) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (guild_id, creator_id, "giveaway_created", json.dumps({"giveaway_id": giveaway_id, "winner_count": int(winner_count)}), created_at),
+                    (
+                        guild_id,
+                        creator_id,
+                        "giveaway_created",
+                        json.dumps({"giveaway_id": giveaway_id, "winner_count": int(winner_count)}),
+                        created_at,
+                    ),
                 )
                 db.execute("COMMIT")
             except Exception:
@@ -800,7 +1015,17 @@ class Database:
                 "SELECT * FROM giveaways WHERE status='open' AND message_id IS NOT NULL"
             ).fetchall()
 
-    def create_wipe(self, *, wipe_id: str, guild_id: int, region: str, title: str, scheduled_at: str, created_by: int, created_at: str) -> None:
+    def create_wipe(
+        self,
+        *,
+        wipe_id: str,
+        guild_id: int,
+        region: str,
+        title: str,
+        scheduled_at: str,
+        created_by: int,
+        created_at: str,
+    ) -> None:
         """Save a scheduled wipe after validating its label, region, and time."""
         region = (region or "").strip().upper()
         title = " ".join((title or "").split())
@@ -820,7 +1045,13 @@ class Database:
                 )
                 db.execute(
                     "INSERT INTO audit_log(guild_id, actor_id, action, metadata, created_at) VALUES (?, ?, ?, ?, ?)",
-                    (guild_id, created_by, "wipe_scheduled", json.dumps({"wipe_id": wipe_id, "region": region, "scheduled_at": scheduled_at}), created_at),
+                    (
+                        guild_id,
+                        created_by,
+                        "wipe_scheduled",
+                        json.dumps({"wipe_id": wipe_id, "region": region, "scheduled_at": scheduled_at}),
+                        created_at,
+                    ),
                 )
                 db.execute("COMMIT")
             except Exception:
@@ -854,7 +1085,16 @@ class Database:
         with self.connect() as db:
             return db.execute(query, tuple(params)).fetchall()
 
-    def mark_wipe_announced(self, guild_id: int, wipe_id: str, *, channel_id: int | None, message_id: int | None, when: str, actor_id: int = 0) -> bool:
+    def mark_wipe_announced(
+        self,
+        guild_id: int,
+        wipe_id: str,
+        *,
+        channel_id: int | None,
+        message_id: int | None,
+        when: str,
+        actor_id: int = 0,
+    ) -> bool:
         """Record that a wipe was posted so it is never announced twice."""
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -867,7 +1107,13 @@ class Database:
                 if cursor.rowcount:
                     db.execute(
                         "INSERT INTO audit_log(guild_id, actor_id, action, metadata, created_at) VALUES (?, ?, ?, ?, ?)",
-                        (guild_id, int(actor_id or 0), "wipe_announced", json.dumps({"wipe_id": wipe_id, "message_id": message_id}), when),
+                        (
+                            guild_id,
+                            int(actor_id or 0),
+                            "wipe_announced",
+                            json.dumps({"wipe_id": wipe_id, "message_id": message_id}),
+                            when,
+                        ),
                     )
                 db.execute("COMMIT")
                 return bool(cursor.rowcount)
@@ -900,7 +1146,9 @@ class Database:
     def wipe_counts(self, guild_id: int) -> dict[str, int]:
         """How many wipes are upcoming, announced, or still waiting to be posted."""
         with self.connect() as db:
-            rows = db.execute("SELECT status, announced_at, scheduled_at FROM wipes WHERE guild_id=?", (guild_id,)).fetchall()
+            rows = db.execute(
+                "SELECT status, announced_at, scheduled_at FROM wipes WHERE guild_id=?", (guild_id,)
+            ).fetchall()
         now = utcnow().isoformat()
         counts = {"upcoming": 0, "announced": 0, "due": 0, "past": 0}
         for row in rows:
@@ -930,12 +1178,16 @@ class Database:
     def ai_settings(self, guild_id: int) -> dict[str, object]:
         """One server's ticket-assistant settings; servers that never set them get the defaults."""
         with self.connect() as db:
-            row = db.execute("SELECT enabled, knowledge FROM ai_settings WHERE guild_id=?", (guild_id,)).fetchone()
+            row = db.execute(
+                "SELECT enabled, knowledge FROM ai_settings WHERE guild_id=?", (guild_id,)
+            ).fetchone()
         if not row:
             return {"enabled": True, "knowledge": ""}
         return {"enabled": bool(row["enabled"]), "knowledge": str(row["knowledge"] or "")}
 
-    def set_ai_settings(self, guild_id: int, *, enabled: bool | None = None, knowledge: str | None = None, actor_id: int = 0) -> None:
+    def set_ai_settings(
+        self, guild_id: int, *, enabled: bool | None = None, knowledge: str | None = None, actor_id: int = 0
+    ) -> None:
         """Save the ticket-assistant switch and/or the server notes it answers from."""
         current = self.ai_settings(guild_id)
         new_enabled = current["enabled"] if enabled is None else bool(enabled)
@@ -951,10 +1203,16 @@ class Database:
     def ticket_ai(self, ticket_id: str) -> dict[str, object]:
         """How many assistant replies a ticket has had, and whether staff paused the assistant there."""
         with self.connect() as db:
-            row = db.execute("SELECT replies, paused, handed_off_at FROM ticket_ai WHERE ticket_id=?", (ticket_id,)).fetchone()
+            row = db.execute(
+                "SELECT replies, paused, handed_off_at FROM ticket_ai WHERE ticket_id=?", (ticket_id,)
+            ).fetchone()
         if not row:
             return {"replies": 0, "paused": False, "handed_off_at": None}
-        return {"replies": int(row["replies"]), "paused": bool(row["paused"]), "handed_off_at": row["handed_off_at"]}
+        return {
+            "replies": int(row["replies"]),
+            "paused": bool(row["paused"]),
+            "handed_off_at": row["handed_off_at"],
+        }
 
     def count_ticket_ai_reply(self, ticket_id: str) -> None:
         with self.connect() as db:
@@ -983,10 +1241,14 @@ class Database:
     def rules_texts(self, guild_id: int) -> dict[str, str]:
         """Every stored rule section for one guild."""
         with self.connect() as db:
-            rows = db.execute("SELECT section, body FROM guild_rules WHERE guild_id=?", (guild_id,)).fetchall()
+            rows = db.execute(
+                "SELECT section, body FROM guild_rules WHERE guild_id=?", (guild_id,)
+            ).fetchall()
         return {str(row["section"]): str(row["body"]) for row in rows}
 
-    def set_rule_text(self, guild_id: int, section: str, body: str, actor_id: int = 0, when: str | None = None) -> None:
+    def set_rule_text(
+        self, guild_id: int, section: str, body: str, actor_id: int = 0, when: str | None = None
+    ) -> None:
         """Replace one rule section, keeping the audit trail of who last changed it."""
         text = (body or "").strip()
         if not text:
@@ -995,10 +1257,18 @@ class Database:
             db.execute(
                 "INSERT INTO guild_rules(guild_id, section, body, updated_at, updated_by) VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT(guild_id, section) DO UPDATE SET body=excluded.body, updated_at=excluded.updated_at, updated_by=excluded.updated_by",
-                (guild_id, str(section).strip().lower(), text[:4000], (when or utcnow().isoformat()), int(actor_id or 0)),
+                (
+                    guild_id,
+                    str(section).strip().lower(),
+                    text[:4000],
+                    (when or utcnow().isoformat()),
+                    int(actor_id or 0),
+                ),
             )
 
-    def set_guild_logo(self, guild_id: int, data: bytes, filename: str, content_type: str, updated_by: int | None = None) -> None:
+    def set_guild_logo(
+        self, guild_id: int, data: bytes, filename: str, content_type: str, updated_by: int | None = None
+    ) -> None:
         """Store one server's uploaded logo so every panel keeps using it after a restart."""
         if not data:
             raise ValueError("Logo data cannot be empty.")
@@ -1007,7 +1277,15 @@ class Database:
                 "INSERT INTO guild_brand(guild_id, logo, filename, content_type, size, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(guild_id) DO UPDATE SET logo=excluded.logo, filename=excluded.filename, "
                 "content_type=excluded.content_type, size=excluded.size, updated_at=excluded.updated_at, updated_by=excluded.updated_by",
-                (int(guild_id), sqlite3.Binary(data), str(filename), str(content_type), len(data), utcnow().isoformat(), int(updated_by or 0)),
+                (
+                    int(guild_id),
+                    sqlite3.Binary(data),
+                    str(filename),
+                    str(content_type),
+                    len(data),
+                    utcnow().isoformat(),
+                    int(updated_by or 0),
+                ),
             )
 
     def guild_logo(self, guild_id: int) -> sqlite3.Row | None:
@@ -1064,7 +1342,9 @@ class Database:
                 "SELECT * FROM suggestions WHERE message_id IS NOT NULL ORDER BY created_at ASC"
             ).fetchall()
 
-    def create_suggestion(self, *, suggestion_id: str, guild_id: int, author_id: int, body: str, created_at: str) -> None:
+    def create_suggestion(
+        self, *, suggestion_id: str, guild_id: int, author_id: int, body: str, created_at: str
+    ) -> None:
         """Store a member suggestion before it is published."""
         text = " ".join((body or "").split())
         if len(text) < 3:
@@ -1113,7 +1393,10 @@ class Database:
                     (suggestion_id, user_id),
                 ).fetchone()
                 if existing and int(existing["value"]) == value:
-                    db.execute("DELETE FROM suggestion_votes WHERE suggestion_id=? AND user_id=?", (suggestion_id, user_id))
+                    db.execute(
+                        "DELETE FROM suggestion_votes WHERE suggestion_id=? AND user_id=?",
+                        (suggestion_id, user_id),
+                    )
                     stored = 0
                 else:
                     db.execute(
@@ -1145,7 +1428,9 @@ class Database:
 
     def suggestion_votes_many(self, suggestion_ids: list[str]) -> dict[str, dict[str, int]]:
         """Vote totals for several suggestions at once, for one listing pass."""
-        totals: dict[str, dict[str, int]] = {suggestion_id: {"up": 0, "down": 0} for suggestion_id in suggestion_ids}
+        totals: dict[str, dict[str, int]] = {
+            suggestion_id: {"up": 0, "down": 0} for suggestion_id in suggestion_ids
+        }
         if not totals:
             return totals
         marks = ",".join("?" for _ in totals)
@@ -1175,8 +1460,7 @@ class Database:
     def active_giveaways(self, guild_id: int, limit: int = 25) -> list[sqlite3.Row]:
         with self.connect() as db:
             return db.execute(
-                "SELECT * FROM giveaways WHERE guild_id=? AND status='open' "
-                "ORDER BY created_at DESC LIMIT ?",
+                "SELECT * FROM giveaways WHERE guild_id=? AND status='open' ORDER BY created_at DESC LIMIT ?",
                 (guild_id, max(1, min(int(limit), 25))),
             ).fetchall()
 
@@ -1262,10 +1546,14 @@ class Database:
                         (giveaway_id,),
                     ).fetchall()
                 ]
-                winners = secrets.SystemRandom().sample(
-                    entrants,
-                    min(int(row["winner_count"]), len(entrants)),
-                ) if entrants else []
+                winners = (
+                    secrets.SystemRandom().sample(
+                        entrants,
+                        min(int(row["winner_count"]), len(entrants)),
+                    )
+                    if entrants
+                    else []
+                )
                 db.execute(
                     "UPDATE giveaways SET status='ended', ended_at=?, winners_json=? "
                     "WHERE giveaway_id=? AND status='open'",
@@ -1275,7 +1563,13 @@ class Database:
                 db.execute(
                     "INSERT INTO audit_log(guild_id, actor_id, action, metadata, created_at) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (guild_id, ended_by, action, json.dumps({"giveaway_id": giveaway_id, "winners": winners}), ended_at),
+                    (
+                        guild_id,
+                        ended_by,
+                        action,
+                        json.dumps({"giveaway_id": giveaway_id, "winners": winners}),
+                        ended_at,
+                    ),
                 )
                 final_row = db.execute(
                     "SELECT * FROM giveaways WHERE giveaway_id=?",
@@ -1287,9 +1581,18 @@ class Database:
                 db.execute("ROLLBACK")
                 raise
 
-    def mark_owner_left(self,guild_id,owner_id):
+    def mark_owner_left(self, guild_id, owner_id):
         with self.connect() as db:
-            rows=db.execute("SELECT ticket_id FROM tickets WHERE guild_id=? AND owner_id=? AND status IN ('open','close_requested')",(guild_id,owner_id)).fetchall();db.execute("UPDATE tickets SET owner_left=1,auto_close_reason='owner_left' WHERE guild_id=? AND owner_id=? AND status IN ('open','close_requested')",(guild_id,owner_id));return [r['ticket_id'] for r in rows]
+            rows = db.execute(
+                "SELECT ticket_id FROM tickets WHERE guild_id=? AND owner_id=? AND status IN ('open','close_requested')",
+                (guild_id, owner_id),
+            ).fetchall()
+            db.execute(
+                "UPDATE tickets SET owner_left=1,auto_close_reason='owner_left' WHERE guild_id=? AND owner_id=? AND status IN ('open','close_requested')",
+                (guild_id, owner_id),
+            )
+            return [r['ticket_id'] for r in rows]
+
     def mark_activity(self, ticket_id: str) -> None:
         """Record activity and cancel any pending inactivity auto-close deadline."""
         self.update_ticket(
@@ -1346,22 +1649,50 @@ class Database:
                 (utcnow().isoformat(), ticket_id),
             ).rowcount
             return bool(changed)
-    def ticket_by_channel(self,channel_id):
-        with self.connect() as db:return db.execute("SELECT * FROM tickets WHERE channel_id=? AND status IN ('open','close_requested')",(channel_id,)).fetchone()
+
+    def ticket_by_channel(self, channel_id):
+        with self.connect() as db:
+            return db.execute(
+                "SELECT * FROM tickets WHERE channel_id=? AND status IN ('open','close_requested')",
+                (channel_id,),
+            ).fetchone()
+
     def mark_channel_missing(self, channel_id, reason='channel_missing'):
         with self.connect() as db:
-            row=db.execute("SELECT * FROM tickets WHERE channel_id=? AND status IN ('open','close_requested')",(channel_id,)).fetchone()
-            if not row:return None
-            now=utcnow().isoformat()
-            db.execute("UPDATE tickets SET status='closed', closed_at=?, close_reason=? WHERE ticket_id=?",(now,reason,row['ticket_id']))
-            db.execute("INSERT INTO audit_log(guild_id,ticket_id,actor_id,action,metadata,created_at) VALUES(?,?,?,?,?,?)",(row['guild_id'],row['ticket_id'],0,'channel_missing',json.dumps({'channel_id':channel_id}),now))
+            row = db.execute(
+                "SELECT * FROM tickets WHERE channel_id=? AND status IN ('open','close_requested')",
+                (channel_id,),
+            ).fetchone()
+            if not row:
+                return None
+            now = utcnow().isoformat()
+            db.execute(
+                "UPDATE tickets SET status='closed', closed_at=?, close_reason=? WHERE ticket_id=?",
+                (now, reason, row['ticket_id']),
+            )
+            db.execute(
+                "INSERT INTO audit_log(guild_id,ticket_id,actor_id,action,metadata,created_at) VALUES(?,?,?,?,?,?)",
+                (
+                    row['guild_id'],
+                    row['ticket_id'],
+                    0,
+                    'channel_missing',
+                    json.dumps({'channel_id': channel_id}),
+                    now,
+                ),
+            )
             return row['ticket_id']
-    def finalize_ticket_close(self, ticket_id, *, closed_by, reason, closed_at, region, issue, transcript_filename):
+
+    def finalize_ticket_close(
+        self, ticket_id, *, closed_by, reason, closed_at, region, issue, transcript_filename
+    ):
         """Atomically mark a ticket closed and record its archive/audit row."""
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             try:
-                row = db.execute("SELECT guild_id, status FROM tickets WHERE ticket_id=?", (ticket_id,)).fetchone()
+                row = db.execute(
+                    "SELECT guild_id, status FROM tickets WHERE ticket_id=?", (ticket_id,)
+                ).fetchone()
                 if not row or row['status'] not in ('open', 'close_requested'):
                     db.execute('COMMIT')
                     return False
@@ -1377,8 +1708,14 @@ class Database:
                     )
                     db.execute(
                         'INSERT INTO audit_log(guild_id,ticket_id,actor_id,action,metadata,created_at) VALUES(?,?,?,?,?,?)',
-                        (row['guild_id'], ticket_id, closed_by, 'closed',
-                         json.dumps({'region': region, 'issue': issue, 'reason': reason[:1000]}), closed_at),
+                        (
+                            row['guild_id'],
+                            ticket_id,
+                            closed_by,
+                            'closed',
+                            json.dumps({'region': region, 'issue': issue, 'reason': reason[:1000]}),
+                            closed_at,
+                        ),
                     )
                 db.execute('COMMIT')
                 return bool(changed)
@@ -1392,7 +1729,9 @@ class Database:
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             try:
-                row = db.execute("SELECT guild_id, channel_id, status FROM tickets WHERE ticket_id=?", (ticket_id,)).fetchone()
+                row = db.execute(
+                    "SELECT guild_id, channel_id, status FROM tickets WHERE ticket_id=?", (ticket_id,)
+                ).fetchone()
                 if not row or row['status'] not in ('open', 'close_requested'):
                     db.execute('COMMIT')
                     return False
@@ -1404,8 +1743,14 @@ class Database:
                 if changed:
                     db.execute(
                         'INSERT INTO audit_log(guild_id,ticket_id,actor_id,action,metadata,created_at) VALUES(?,?,?,?,?,?)',
-                        (row['guild_id'], ticket_id, 0, 'channel_missing_cleanup',
-                         json.dumps({'channel_id': row['channel_id']}), now),
+                        (
+                            row['guild_id'],
+                            ticket_id,
+                            0,
+                            'channel_missing_cleanup',
+                            json.dumps({'channel_id': row['channel_id']}),
+                            now,
+                        ),
                     )
                 db.execute('COMMIT')
                 return bool(changed)
@@ -1532,11 +1877,7 @@ class Database:
         row = self.config(guild_id)
         if not row:
             return []
-        return [
-            int(row[f"staff_role_{slot}"])
-            for slot in range(1, 11)
-            if row[f"staff_role_{slot}"]
-        ]
+        return [int(row[f"staff_role_{slot}"]) for slot in range(1, 11) if row[f"staff_role_{slot}"]]
 
     def add_staff_role(self, guild_id: int, role_id: int) -> bool:
         """Add a ticket-viewer role atomically, preserving concurrent selections."""
@@ -1552,9 +1893,7 @@ class Database:
                     (guild_id,),
                 ).fetchone()
                 current_roles = [
-                    int(row[f"staff_role_{slot}"])
-                    for slot in range(1, 11)
-                    if row[f"staff_role_{slot}"]
+                    int(row[f"staff_role_{slot}"]) for slot in range(1, 11) if row[f"staff_role_{slot}"]
                 ]
                 if role_id in current_roles:
                     db.execute("COMMIT")
@@ -1562,11 +1901,7 @@ class Database:
                 if len(current_roles) >= 10:
                     raise ValueError("You can configure up to 10 staff roles.")
 
-                free_slot = next(
-                    slot
-                    for slot in range(1, 11)
-                    if not row[f"staff_role_{slot}"]
-                )
+                free_slot = next(slot for slot in range(1, 11) if not row[f"staff_role_{slot}"])
                 db.execute(
                     f"UPDATE guild_config SET staff_role_{free_slot}=? WHERE guild_id=?",
                     (role_id, guild_id),
@@ -1588,16 +1923,23 @@ class Database:
                 self.upsert_config(guild_id, **{f"staff_role_{slot}": None})
                 return True
         return False
-    def anti_links_allowed_role_ids(self,guild_id):
-        row=self.config(guild_id);return safe_json_list(row['anti_links_allowed_roles'] if row else '[]',int)
-    def upsert_anti_links_allowed_role(self,guild_id,role_id,enabled):
-        roles=self.anti_links_allowed_role_ids(guild_id)
+
+    def anti_links_allowed_role_ids(self, guild_id):
+        row = self.config(guild_id)
+        return safe_json_list(row['anti_links_allowed_roles'] if row else '[]', int)
+
+    def upsert_anti_links_allowed_role(self, guild_id, role_id, enabled):
+        roles = self.anti_links_allowed_role_ids(guild_id)
         if enabled:
-            if role_id not in roles:roles.append(role_id)
-        else:roles=[v for v in roles if v!=role_id]
-        self.upsert_config(guild_id,anti_links_allowed_roles=json.dumps(roles[:100]));return role_id in roles
-    def configured_permission_role_ids(self,guild_id):
-        row=self.config(guild_id)
+            if role_id not in roles:
+                roles.append(role_id)
+        else:
+            roles = [v for v in roles if v != role_id]
+        self.upsert_config(guild_id, anti_links_allowed_roles=json.dumps(roles[:100]))
+        return role_id in roles
+
+    def configured_permission_role_ids(self, guild_id):
+        row = self.config(guild_id)
         return [int(row[n]) for n in self.PERMISSION_ROLE_FIELDS if row and row[n]]
 
     def configured_admin_role_ids(self, guild_id):
@@ -1616,4 +1958,6 @@ class Database:
 
     def ticket_access_role_ids(self, guild_id):
         """Role IDs allowed to view tickets, deduplicated in permission-first order."""
-        return list(dict.fromkeys(self.configured_permission_role_ids(guild_id) + self.staff_role_ids(guild_id)))
+        return list(
+            dict.fromkeys(self.configured_permission_role_ids(guild_id) + self.staff_role_ids(guild_id))
+        )

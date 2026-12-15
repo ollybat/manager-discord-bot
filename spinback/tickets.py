@@ -16,7 +16,6 @@ from .utils import (
     TICKET_REGIONS,
     is_ticket,
     parse_ticket_topic,
-    sanitize_channel_name,
     staff_member,
     ticket_channel_name,
     ticket_status_title,
@@ -46,7 +45,7 @@ def reimbursement_details(answers: dict[str, str]) -> str:
 class ReimburseModal(discord.ui.Modal, title="Reimbursement request"):
     """The four-question form that opens a reimbursement ticket."""
 
-    def __init__(self, service: "TicketService"):
+    def __init__(self, service: TicketService):
         super().__init__(timeout=900.0)
         self.service = service
         self.inputs: dict[str, discord.ui.TextInput] = {}
@@ -78,6 +77,7 @@ class ReimburseModal(discord.ui.Modal, title="Reimbursement request"):
             str(self.region_field.value or "EU"),
             reimbursement_details(answers),
         )
+
 
 log = logging.getLogger(__name__)
 
@@ -119,7 +119,9 @@ class TicketService:
         """After an AI reply: raise the priority for urgent reports, and hand over to staff when asked."""
         current = str(row["priority"] if "priority" in row.keys() and row["priority"] else "normal")
         rank = {"low": 0, "normal": 1, "high": 2, "urgent": 3}
-        if rank.get(answer.suggested_priority, 1) >= 2 and rank[answer.suggested_priority] > rank.get(current, 1):
+        if rank.get(answer.suggested_priority, 1) >= 2 and rank[answer.suggested_priority] > rank.get(
+            current, 1
+        ):
             if self.db.set_priority(row["ticket_id"], answer.suggested_priority, 0):
                 try:
                     await self.sync_channel_name(channel, row, answer.suggested_priority)
@@ -133,7 +135,10 @@ class TicketService:
         sent = await self.notify_staff(channel.guild, channel, row["ticket_id"], notice=notice)
         if sent and answer.staff_summary:
             try:
-                await channel.send(f"📝 **For staff:** {answer.staff_summary[:1500]}", allowed_mentions=discord.AllowedMentions.none())
+                await channel.send(
+                    f"📝 **For staff:** {answer.staff_summary[:1500]}",
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
             except discord.DiscordException:
                 log.warning("Could not post the assistant's staff summary in %s", channel.id)
 
@@ -192,8 +197,7 @@ class TicketService:
                     error,
                 )
                 await interaction.followup.send(
-                    "⏳ I could not verify your existing ticket right now. "
-                    "Please try again shortly.",
+                    "⏳ I could not verify your existing ticket right now. Please try again shortly.",
                     ephemeral=True,
                 )
                 return
@@ -230,9 +234,7 @@ class TicketService:
                 ("attach_files", "Attach Files"),
             )
             missing_permissions = [
-                label
-                for name, label in required_permissions
-                if not getattr(archive_permissions, name)
+                label for name, label in required_permissions if not getattr(archive_permissions, name)
             ]
             if missing_permissions:
                 missing = ", ".join(missing_permissions)
@@ -246,8 +248,7 @@ class TicketService:
         category = guild.get_channel(config["ticket_category"])
         if not isinstance(category, discord.CategoryChannel):
             await interaction.followup.send(
-                "❌ The configured ticket category is missing. "
-                "Ask an admin to update `/dashboard`.",
+                "❌ The configured ticket category is missing. Ask an admin to update `/dashboard`.",
                 ephemeral=True,
             )
             return
@@ -371,9 +372,7 @@ class TicketService:
                 "\n🤖 **Our AI helper replies in a moment** to sort quick questions and gather what staff "
                 "need. Just chat here — a real staff member still reviews every ticket."
             )
-        welcome.set_footer(
-            text=f"🆔 Ticket {ticket_id} • Keep replies in this private channel"
-        )
+        welcome.set_footer(text=f"🆔 Ticket {ticket_id} • Keep replies in this private channel")
 
         rce = getattr(self.assistant, "rce", None)
         if rce is not None and rce.configured:
@@ -403,9 +402,7 @@ class TicketService:
                 " — staff need to review the channel because I could not post its welcome controls."
             )
         elif not staff_notified:
-            confirmation += (
-                " — the staff ping could not be delivered; please contact staff directly."
-            )
+            confirmation += " — the staff ping could not be delivered; please contact staff directly."
 
         await interaction.followup.send(confirmation, ephemeral=True)
         if welcome_sent:
@@ -419,10 +416,7 @@ class TicketService:
         notice: str = "A support ticket needs attention",
     ) -> bool:
         """Ping configured permission roles without mentioning arbitrary members."""
-        roles = [
-            guild.get_role(role_id)
-            for role_id in self.db.configured_permission_role_ids(guild.id)
-        ]
+        roles = [guild.get_role(role_id) for role_id in self.db.configured_permission_role_ids(guild.id)]
         roles = [role for role in roles if role]
         if not roles:
             return False
@@ -443,10 +437,7 @@ class TicketService:
         """Render a complete, oldest-first plain-text transcript for a ticket."""
         from .transcript import render
 
-        messages = [
-            message
-            async for message in channel.history(limit=None, oldest_first=True)
-        ]
+        messages = [message async for message in channel.history(limit=None, oldest_first=True)]
 
         data = parse_ticket_topic(channel)
         ticket = self.db.ticket(data.get("id", str(channel.id)))
@@ -534,7 +525,9 @@ class TicketService:
         except discord.DiscordException:
             log.info("Could not refresh status for %s", row["ticket_id"], exc_info=True)
 
-    async def sync_channel_name(self, channel: discord.TextChannel, row=None, priority: str | None = None) -> bool:
+    async def sync_channel_name(
+        self, channel: discord.TextChannel, row=None, priority: str | None = None
+    ) -> bool:
         """Rename a ticket channel so its urgency marker matches the triage state."""
         row = row or self.db.ticket_by_channel(channel.id)
         if not row:
@@ -598,11 +591,7 @@ class TicketService:
 
         row = self.db.ticket(ticket_id)
         guild = interaction.client.get_guild(row["guild_id"]) if row else None
-        channel = (
-            await self.resolve_ticket_channel(guild, row["channel_id"])
-            if guild and row
-            else None
-        )
+        channel = await self.resolve_ticket_channel(guild, row["channel_id"]) if guild and row else None
         if not row or not guild or not isinstance(channel, discord.TextChannel):
             await _respond(
                 interaction,

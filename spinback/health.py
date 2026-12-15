@@ -7,14 +7,16 @@ uptime monitors and platform health checks see a 200. It reports only coarse run
 no tokens, IDs, guild names, ticket contents, or member data ever leave the process, and a
 failure to bind is logged and ignored so the bot itself keeps running.
 """
+
 from __future__ import annotations
 
 import json
 import logging
 import os
 import threading
+from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Callable, Mapping
+from typing import Any
 
 log = logging.getLogger("spinback-health")
 

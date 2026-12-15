@@ -1,0 +1,9 @@
+line-length = 110
+target-version = "py311"
+
+[lint]
+select = ["E", "F", "W", "B", "UP", "I"]
+ignore = ["E501", "UP007", "UP045", "B008"]
+
+[format]
+quote-style = "preserve"

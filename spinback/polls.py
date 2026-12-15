@@ -7,7 +7,7 @@ import json
 import logging
 import sqlite3
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import discord
 from discord import app_commands
@@ -15,8 +15,8 @@ from discord import app_commands
 from .database import Database
 from .embeds import NEON_PURPLE, embed
 from .guides import build_choices
-from .views import ConfirmView
 from .utils import safe_json_list, utcnow
+from .views import ConfirmView
 
 log = logging.getLogger(__name__)
 _POLL_MESSAGE_LOCKS: dict[str, asyncio.Lock] = {}
@@ -84,14 +84,10 @@ def poll_embed(
         inline=True,
     )
     try:
-        displayed_at = (
-            poll["ends_at"]
-            if is_open
-            else poll["ended_at"] or poll["ends_at"]
-        )
+        displayed_at = poll["ends_at"] if is_open else poll["ended_at"] or poll["ends_at"]
         closes_at = datetime.fromisoformat(displayed_at)
         if closes_at.tzinfo is None:
-            closes_at = closes_at.replace(tzinfo=timezone.utc)
+            closes_at = closes_at.replace(tzinfo=UTC)
         time_label = "⏰ Closes" if is_open else "🕒 Closed at"
         timestamp = int(closes_at.timestamp())
         result.add_field(
@@ -344,7 +340,9 @@ class PollService:
                 try:
                     await message.delete(reason="Poll setup did not complete")
                 except discord.DiscordException:
-                    log.exception("Could not remove unlinked poll message %s", getattr(message, "id", "unknown"))
+                    log.exception(
+                        "Could not remove unlinked poll message %s", getattr(message, "id", "unknown")
+                    )
             self.database.remove_poll(poll_id)
             raise
 
@@ -453,7 +451,9 @@ class PollService:
 class PollMetadataModal(discord.ui.Modal):
     """Gather the poll title and description shown in the reference screens."""
 
-    def __init__(self, database: Database, service: PollService, guild_id: int, user_id: int, fallback_channel_id: int):
+    def __init__(
+        self, database: Database, service: PollService, guild_id: int, user_id: int, fallback_channel_id: int
+    ):
         super().__init__(title="Poll Meta Data")
         self.database = database
         self.service = service
@@ -461,18 +461,33 @@ class PollMetadataModal(discord.ui.Modal):
         self.user_id = user_id
         self.fallback_channel_id = fallback_channel_id
         settings = database.poll_settings(guild_id)
-        default_duration = int(settings["default_duration_hours"] if settings else DEFAULT_POLL_DURATION_HOURS)
-        self.title_input = discord.ui.TextInput(label="Poll Title", max_length=MAX_POLL_QUESTION_LENGTH, required=True)
-        self.description_input = discord.ui.TextInput(label="Poll Description (Optional)", style=discord.TextStyle.paragraph, max_length=1000, required=False)
-        self.options_input = discord.ui.TextInput(label="Choices (separate with |)", placeholder="Island | Ragnarok", max_length=1000, required=True)
-        self.duration_input = discord.ui.TextInput(label="Duration in hours", default=str(default_duration), max_length=3, required=True)
+        default_duration = int(
+            settings["default_duration_hours"] if settings else DEFAULT_POLL_DURATION_HOURS
+        )
+        self.title_input = discord.ui.TextInput(
+            label="Poll Title", max_length=MAX_POLL_QUESTION_LENGTH, required=True
+        )
+        self.description_input = discord.ui.TextInput(
+            label="Poll Description (Optional)",
+            style=discord.TextStyle.paragraph,
+            max_length=1000,
+            required=False,
+        )
+        self.options_input = discord.ui.TextInput(
+            label="Choices (separate with |)", placeholder="Island | Ragnarok", max_length=1000, required=True
+        )
+        self.duration_input = discord.ui.TextInput(
+            label="Duration in hours", default=str(default_duration), max_length=3, required=True
+        )
         for item in (self.title_input, self.description_input, self.options_input, self.duration_input):
             self.add_item(item)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         guild = interaction.guild
         if guild is None or guild.id != self.guild_id or interaction.user.id != self.user_id:
-            return await interaction.response.send_message("🔒 This poll form belongs to a different user or server.", ephemeral=True)
+            return await interaction.response.send_message(
+                "🔒 This poll form belongs to a different user or server.", ephemeral=True
+            )
 
         question = str(self.title_input.value).strip()
         description = str(self.description_input.value or "").strip()
@@ -487,7 +502,9 @@ class PollMetadataModal(discord.ui.Modal):
             return await interaction.response.send_message(f"❌ {error}", ephemeral=True)
 
         settings = self.database.poll_settings(guild.id)
-        channel_id = settings["channel_id"] if settings and settings["channel_id"] else self.fallback_channel_id
+        channel_id = (
+            settings["channel_id"] if settings and settings["channel_id"] else self.fallback_channel_id
+        )
         channel = guild.get_channel(channel_id) if channel_id else None
         if channel is None and channel_id:
             try:
@@ -495,11 +512,17 @@ class PollMetadataModal(discord.ui.Modal):
             except discord.HTTPException:
                 channel = None
         if not isinstance(channel, discord.TextChannel):
-            return await interaction.response.send_message("⚠️ Choose a valid poll channel with `/poll config`, or reopen the dashboard from a text channel.", ephemeral=True)
+            return await interaction.response.send_message(
+                "⚠️ Choose a valid poll channel with `/poll config`, or reopen the dashboard from a text channel.",
+                ephemeral=True,
+            )
         if guild.me:
             permissions = channel.permissions_for(guild.me)
             if not permissions.view_channel or not permissions.send_messages or not permissions.embed_links:
-                return await interaction.response.send_message("⚠️ The bot needs View Channel, Send Messages, and Embed Links in the poll channel.", ephemeral=True)
+                return await interaction.response.send_message(
+                    "⚠️ The bot needs View Channel, Send Messages, and Embed Links in the poll channel.",
+                    ephemeral=True,
+                )
 
         await interaction.response.defer(ephemeral=True)
         try:
@@ -514,10 +537,15 @@ class PollMetadataModal(discord.ui.Modal):
             )
         except discord.DiscordException as error:
             log.exception("Dashboard poll creation failed in guild %s: %s", guild.id, error)
-            return await interaction.followup.send("❌ I couldn't publish that poll. Check the bot's channel permissions and try again.", ephemeral=True)
+            return await interaction.followup.send(
+                "❌ I couldn't publish that poll. Check the bot's channel permissions and try again.",
+                ephemeral=True,
+            )
         except Exception as error:
             log.exception("Dashboard poll creation failed in guild %s: %s", guild.id, error)
-            return await interaction.followup.send("❌ I couldn't save that poll. Please check the poll channel and try again.", ephemeral=True)
+            return await interaction.followup.send(
+                "❌ I couldn't save that poll. Please check the poll channel and try again.", ephemeral=True
+            )
 
         result = discord.Embed(
             title="✅ Poll created",
@@ -531,7 +559,11 @@ def poll_dashboard_embed(database: Database, guild: discord.Guild) -> discord.Em
     settings = database.poll_settings(guild.id)
     configured_channel_id = settings["channel_id"] if settings else None
     configured_channel = guild.get_channel(configured_channel_id) if configured_channel_id else None
-    channel_text = configured_channel.mention if configured_channel else (f"<#{configured_channel_id}>" if configured_channel_id else "Command channel")
+    channel_text = (
+        configured_channel.mention
+        if configured_channel
+        else (f"<#{configured_channel_id}>" if configured_channel_id else "Command channel")
+    )
     duration = int(settings["default_duration_hours"] if settings else DEFAULT_POLL_DURATION_HOURS)
     result = discord.Embed(
         title=f"📊 Poll Dashboard — {guild.name}",
@@ -566,7 +598,9 @@ def poll_settings_embed(database: Database, guild: discord.Guild) -> discord.Emb
 class PollSettingsView(discord.ui.View):
     """Private editor for defaults opened from the `/poll config` dashboard."""
 
-    def __init__(self, database: Database, service: PollService, guild_id: int, user_id: int, fallback_channel_id: int):
+    def __init__(
+        self, database: Database, service: PollService, guild_id: int, user_id: int, fallback_channel_id: int
+    ):
         super().__init__(timeout=600)
         self.database = database
         self.service = service
@@ -576,8 +610,14 @@ class PollSettingsView(discord.ui.View):
         self.add_item(PollDefaultChannelSelect(self))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.user_id or not interaction.guild or interaction.guild.id != self.guild_id:
-            await interaction.response.send_message("🔒 These poll settings belong to someone else.", ephemeral=True)
+        if (
+            interaction.user.id != self.user_id
+            or not interaction.guild
+            or interaction.guild.id != self.guild_id
+        ):
+            await interaction.response.send_message(
+                "🔒 These poll settings belong to someone else.", ephemeral=True
+            )
             return False
         return True
 
@@ -599,7 +639,9 @@ class PollSettingsView(discord.ui.View):
             self.database.clear_poll_channel(self.guild_id)
         except Exception:
             log.exception("Could not clear the default poll channel for guild %s", self.guild_id)
-            return await interaction.response.send_message("❌ I couldn't update the default poll channel. Try again.", ephemeral=True)
+            return await interaction.response.send_message(
+                "❌ I couldn't update the default poll channel. Try again.", ephemeral=True
+            )
         await interaction.response.edit_message(
             embed=poll_settings_embed(self.database, interaction.guild),
             view=self,
@@ -639,12 +681,16 @@ class PollDefaultChannelSelect(discord.ui.ChannelSelect):
             except discord.HTTPException:
                 channel = None
         if not isinstance(channel, discord.TextChannel):
-            return await interaction.response.send_message("⚠️ Choose a text channel the bot can access.", ephemeral=True)
+            return await interaction.response.send_message(
+                "⚠️ Choose a text channel the bot can access.", ephemeral=True
+            )
         try:
             self.settings_view.database.upsert_poll_settings(guild.id, channel_id=channel.id)
         except Exception:
             log.exception("Could not update the default poll channel for guild %s", guild.id)
-            return await interaction.response.send_message("❌ I couldn't save that default channel. Try again.", ephemeral=True)
+            return await interaction.response.send_message(
+                "❌ I couldn't save that default channel. Try again.", ephemeral=True
+            )
         await interaction.response.edit_message(
             embed=poll_settings_embed(self.settings_view.database, guild),
             view=self.settings_view,
@@ -652,7 +698,9 @@ class PollDefaultChannelSelect(discord.ui.ChannelSelect):
 
 
 class PollDefaultDurationModal(discord.ui.Modal):
-    def __init__(self, database: Database, service: PollService, guild_id: int, user_id: int, fallback_channel_id: int):
+    def __init__(
+        self, database: Database, service: PollService, guild_id: int, user_id: int, fallback_channel_id: int
+    ):
         super().__init__(title="Default Poll Duration")
         self.database = database
         self.service = service
@@ -670,8 +718,14 @@ class PollDefaultDurationModal(discord.ui.Modal):
         self.add_item(self.duration_input)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        if not interaction.guild or interaction.guild.id != self.guild_id or interaction.user.id != self.user_id:
-            return await interaction.response.send_message("🔒 These poll settings belong to someone else.", ephemeral=True)
+        if (
+            not interaction.guild
+            or interaction.guild.id != self.guild_id
+            or interaction.user.id != self.user_id
+        ):
+            return await interaction.response.send_message(
+                "🔒 These poll settings belong to someone else.", ephemeral=True
+            )
         try:
             duration = int(str(self.duration_input.value).strip())
             if not 1 <= duration <= MAX_POLL_DURATION_HOURS:
@@ -682,7 +736,9 @@ class PollDefaultDurationModal(discord.ui.Modal):
             self.database.upsert_poll_settings(self.guild_id, default_duration_hours=duration)
         except Exception:
             log.exception("Could not update poll duration for guild %s", self.guild_id)
-            return await interaction.response.send_message("❌ I couldn't save the poll duration. Try again.", ephemeral=True)
+            return await interaction.response.send_message(
+                "❌ I couldn't save the poll duration. Try again.", ephemeral=True
+            )
         await interaction.response.send_message(
             embed=poll_settings_embed(self.database, interaction.guild),
             view=PollSettingsView(
@@ -699,7 +755,9 @@ class PollDefaultDurationModal(discord.ui.Modal):
 class PollDashboardView(discord.ui.View):
     """Private poll dashboard with create and active-poll views."""
 
-    def __init__(self, database: Database, service: PollService, guild_id: int, user_id: int, fallback_channel_id: int):
+    def __init__(
+        self, database: Database, service: PollService, guild_id: int, user_id: int, fallback_channel_id: int
+    ):
         super().__init__(timeout=600)
         self.database = database
         self.service = service
@@ -708,8 +766,14 @@ class PollDashboardView(discord.ui.View):
         self.fallback_channel_id = fallback_channel_id
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.user_id or not interaction.guild or interaction.guild.id != self.guild_id:
-            await interaction.response.send_message("🔒 Open your own poll dashboard with `/poll config`.", ephemeral=True)
+        if (
+            interaction.user.id != self.user_id
+            or not interaction.guild
+            or interaction.guild.id != self.guild_id
+        ):
+            await interaction.response.send_message(
+                "🔒 Open your own poll dashboard with `/poll config`.", ephemeral=True
+            )
             return False
         return True
 
@@ -745,7 +809,7 @@ class PollDashboardView(discord.ui.View):
             try:
                 end_at = datetime.fromisoformat(poll["ends_at"])
                 if end_at.tzinfo is None:
-                    end_at = end_at.replace(tzinfo=timezone.utc)
+                    end_at = end_at.replace(tzinfo=UTC)
                 end_text = f"<t:{int(end_at.timestamp())}:R>"
             except (TypeError, ValueError, OverflowError):
                 end_text = "end time unavailable"
@@ -772,16 +836,12 @@ class PollDashboardView(discord.ui.View):
 
 def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
     """Attach the /poll command group to the shared command tree."""
+
     def _may_manage_poll(interaction: discord.Interaction, poll) -> bool:
         """Allow a poll creator or server-level manager to control that poll."""
         return bool(
-            interaction.guild
-            and (
-                interaction.user.id == poll["creator_id"]
-                or privileged(interaction)
-            )
+            interaction.guild and (interaction.user.id == poll["creator_id"] or privileged(interaction))
         )
-
 
     @poll_group.command(
         name="config",
@@ -793,9 +853,13 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
     async def poll_config(interaction: discord.Interaction) -> None:
         guild = interaction.guild
         if guild is None:
-            return await interaction.response.send_message("❌ Polls are only available inside a server.", ephemeral=True)
+            return await interaction.response.send_message(
+                "❌ Polls are only available inside a server.", ephemeral=True
+            )
         dashboard = poll_dashboard_embed(bot.database, guild)
-        fallback_channel_id = interaction.channel.id if isinstance(interaction.channel, discord.TextChannel) else 0
+        fallback_channel_id = (
+            interaction.channel.id if isinstance(interaction.channel, discord.TextChannel) else 0
+        )
         view = PollDashboardView(
             bot.database,
             bot.polls,
@@ -804,7 +868,6 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
             fallback_channel_id,
         )
         await interaction.response.send_message(embed=dashboard, view=view, ephemeral=True)
-
 
     @poll_group.command(
         name="create",
@@ -916,9 +979,7 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
             return
 
         configured_duration = (
-            int(settings_row["default_duration_hours"])
-            if settings_row
-            else DEFAULT_POLL_DURATION_HOURS
+            int(settings_row["default_duration_hours"]) if settings_row else DEFAULT_POLL_DURATION_HOURS
         )
         poll_duration = int(duration_hours) if duration_hours is not None else configured_duration
         await interaction.response.defer(ephemeral=True)
@@ -967,7 +1028,6 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
             ephemeral=True,
         )
 
-
     @poll_group.command(
         name="results",
         description="Show a poll's current results without ending it",
@@ -1012,7 +1072,6 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
             lead = "🔒 Final results — this poll has ended."
         standings.description = f"{lead}\n\n{standings.description}"
         await interaction.response.send_message(embed=standings, ephemeral=True)
-
 
     @poll_group.command(
         name="end",
@@ -1077,7 +1136,6 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
         result_embed.description = f"{summary}\n\n{result_embed.description}"
         await interaction.followup.send(embed=result_embed, ephemeral=True)
 
-
     @poll_end.autocomplete("poll_id")
     async def poll_end_autocomplete(
         interaction: discord.Interaction,
@@ -1096,7 +1154,6 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
                 current,
             )
         ]
-
 
     @poll_group.command(
         name="remove",
@@ -1188,7 +1245,6 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
             view.message = await interaction.original_response()
         except discord.HTTPException:
             log.debug("Could not capture the poll confirmation prompt for its timeout message")
-
 
     @poll_remove.autocomplete("poll_id")
     async def poll_remove_autocomplete(

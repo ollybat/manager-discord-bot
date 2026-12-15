@@ -1,4 +1,5 @@
 """Product branding and the starter rule texts used by the rules panel."""
+
 from __future__ import annotations
 
 BRAND_NAME = "SpinBack Manager"

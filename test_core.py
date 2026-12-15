@@ -1,4 +1,5 @@
 """Stdlib regression tests for the SQLite core and source safety checks."""
+
 from __future__ import annotations
 
 import ast
@@ -9,21 +10,30 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from datetime import UTC
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import discord
 from discord import app_commands
-from pathlib import Path
 
-from spinback.config import Settings, validate_runtime
-from spinback.database import Database, SCHEMA_VERSION
-from spinback.embeds import inactivity_indicator
-from spinback.utils import anti_link_config_updates, active_ticket_owner, detected_external_links, inactivity_custom_id, is_http_url, safe_json_list, sanitize_channel_name, ticket_status_title
 from spinback.commands import _validate_image
+from spinback.config import Settings, validate_runtime
+from spinback.database import SCHEMA_VERSION, Database
+from spinback.embeds import inactivity_indicator
 from spinback.polls import PollVoteView, parse_poll_options, poll_embed
+from spinback.utils import (
+    active_ticket_owner,
+    anti_link_config_updates,
+    detected_external_links,
+    inactivity_custom_id,
+    is_http_url,
+    safe_json_list,
+    sanitize_channel_name,
+    ticket_status_title,
+)
 from spinback.views import DashboardView, TicketControls
-
 
 ROOT = Path(__file__).parent
 
@@ -32,7 +42,12 @@ def _contains_emoji(text):
     """True when a description carries emoji or pictographs instead of plain words."""
     for character in text:
         point = ord(character)
-        if 0x1F000 <= point <= 0x1FAFF or 0x2600 <= point <= 0x27BF or 0x2B00 <= point <= 0x2BFF or point == 0xFE0F:
+        if (
+            0x1F000 <= point <= 0x1FAFF
+            or 0x2600 <= point <= 0x27BF
+            or 0x2B00 <= point <= 0x2BFF
+            or point == 0xFE0F
+        ):
             return True
     return False
 
@@ -69,7 +84,9 @@ def _described_options(node):
 
 class CoreTests(unittest.TestCase):
     def test_sanitize_channel_name_collapses_dashes(self):
-        self.assertEqual(sanitize_channel_name("EU", "Bug / Links", "A--User", "ABC123"), "eu-bug-links-a-user-abc123")
+        self.assertEqual(
+            sanitize_channel_name("EU", "Bug / Links", "A--User", "ABC123"), "eu-bug-links-a-user-abc123"
+        )
 
     def test_env_examples_do_not_ship_a_real_owner_id(self):
         for filename in (".env.example", ".env.owner.example"):
@@ -114,26 +131,56 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(safe_json_list('[1, true, "2", null, "bad"]', int), [1, 2])
 
     def test_railway_database_path_must_be_inside_the_attached_volume(self):
-        with patch.dict(os.environ, {"DISCORD_TOKEN": "token", "OWNER_ID": "1", "RAILWAY_VOLUME_MOUNT_PATH": "/data"}, clear=True):
+        with patch.dict(
+            os.environ,
+            {"DISCORD_TOKEN": "token", "OWNER_ID": "1", "RAILWAY_VOLUME_MOUNT_PATH": "/data"},
+            clear=True,
+        ):
             self.assertEqual(Settings.from_env().database_path, Path("/data/manager.sqlite3"))
         settings = Settings("token", "!", Path("/data/manager.sqlite3"), 1, "INFO")
         with patch.dict(os.environ, {"RAILWAY_SERVICE_ID": "service"}, clear=True):
             problems = validate_runtime(settings)
             self.assertTrue(any("persistent volume is not detected" in problem for problem in problems))
-        with patch.dict(os.environ, {"RAILWAY_SERVICE_ID": "service", "RAILWAY_VOLUME_MOUNT_PATH": "/data"}, clear=True):
-            self.assertFalse(any("Railway" in problem or "DATABASE_PATH" in problem for problem in validate_runtime(settings)))
+        with patch.dict(
+            os.environ, {"RAILWAY_SERVICE_ID": "service", "RAILWAY_VOLUME_MOUNT_PATH": "/data"}, clear=True
+        ):
+            self.assertFalse(
+                any(
+                    "Railway" in problem or "DATABASE_PATH" in problem
+                    for problem in validate_runtime(settings)
+                )
+            )
         wrong_path = Settings("token", "!", Path("/app/manager.sqlite3"), 1, "INFO")
-        with patch.dict(os.environ, {"RAILWAY_SERVICE_ID": "service", "RAILWAY_VOLUME_MOUNT_PATH": "/data"}, clear=True):
-            self.assertTrue(any("outside Railway's mounted volume" in problem for problem in validate_runtime(wrong_path)))
+        with patch.dict(
+            os.environ, {"RAILWAY_SERVICE_ID": "service", "RAILWAY_VOLUME_MOUNT_PATH": "/data"}, clear=True
+        ):
+            self.assertTrue(
+                any("outside Railway's mounted volume" in problem for problem in validate_runtime(wrong_path))
+            )
 
     def test_fresh_and_repeat_migration_preserve_ticket_and_config(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
-            database.upsert_config(42, owner_role=101, co_owner_role=102, head_admin_role=103, admin_role=104, moderator_role=105, report_channel=9900)
-            database.create_ticket(ticket_id="ABC123", guild_id=42, channel_id=9001, owner_id=7001,
-                                   issue="links", region="EU", opened_at="2024-01-01T00:00:00+00:00",
-                                   last_activity_at="2024-01-01T00:00:00+00:00")
+            database.upsert_config(
+                42,
+                owner_role=101,
+                co_owner_role=102,
+                head_admin_role=103,
+                admin_role=104,
+                moderator_role=105,
+                report_channel=9900,
+            )
+            database.create_ticket(
+                ticket_id="ABC123",
+                guild_id=42,
+                channel_id=9001,
+                owner_id=7001,
+                issue="links",
+                region="EU",
+                opened_at="2024-01-01T00:00:00+00:00",
+                last_activity_at="2024-01-01T00:00:00+00:00",
+            )
             database.migrate()
             self.assertEqual(SCHEMA_VERSION, 27)
             self.assertEqual(database.ticket("ABC123")["issue"], "links")
@@ -186,7 +233,9 @@ class CoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 database.set_guild_logo(42, b"", "spinback-logo.png", "image/png")
             self.assertEqual(logo.guild_logo(42, database), logo.bundled_logo())
-            database.set_guild_logo(42, b"\x89PNG\r\n\x1a\n" + b"mine-picture", "spinback-logo.png", "image/png", 7)
+            database.set_guild_logo(
+                42, b"\x89PNG\r\n\x1a\n" + b"mine-picture", "spinback-logo.png", "image/png", 7
+            )
             row = database.guild_logo(42)
             self.assertEqual(row["filename"], "spinback-logo.png")
             self.assertEqual(row["content_type"], "image/png")
@@ -239,9 +288,20 @@ class CoreTests(unittest.TestCase):
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
             with database.connect() as db:
-                db.execute("CREATE TRIGGER fail_audit_insert BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END")
+                db.execute(
+                    "CREATE TRIGGER fail_audit_insert BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END"
+                )
             with self.assertRaises(sqlite3.IntegrityError):
-                database.create_ticket(ticket_id="AUDITFAIL", guild_id=42, channel_id=9012, owner_id=7005, issue="general", region="EU", opened_at="now", last_activity_at="now")
+                database.create_ticket(
+                    ticket_id="AUDITFAIL",
+                    guild_id=42,
+                    channel_id=9012,
+                    owner_id=7005,
+                    issue="general",
+                    region="EU",
+                    opened_at="now",
+                    last_activity_at="now",
+                )
             self.assertIsNone(database.ticket("AUDITFAIL"))
 
     def test_config_upsert_rolls_back_partial_changes(self):
@@ -250,14 +310,17 @@ class CoreTests(unittest.TestCase):
             database.migrate()
             database.upsert_config(42)
             with database.connect() as db:
-                db.execute("CREATE TRIGGER fail_co_owner BEFORE UPDATE OF co_owner_role ON guild_config BEGIN SELECT RAISE(ABORT, 'synthetic config failure'); END")
+                db.execute(
+                    "CREATE TRIGGER fail_co_owner BEFORE UPDATE OF co_owner_role ON guild_config BEGIN SELECT RAISE(ABORT, 'synthetic config failure'); END"
+                )
             with self.assertRaises(sqlite3.IntegrityError):
                 database.upsert_config(42, owner_role=101, co_owner_role=102)
             self.assertIsNone(database.config(42)["owner_role"])
 
     def test_transcript_renders_plain_text_without_reading_attachments(self):
+        from datetime import datetime
+
         from spinback.transcript import render
-        from datetime import datetime, timezone
 
         read_called = False
 
@@ -273,7 +336,7 @@ class CoreTests(unittest.TestCase):
             url="https://cdn.example/screenshot.png",
             read=read_image,
         )
-        now = datetime(2026, 10, 24, 6, 23, 55, tzinfo=timezone.utc)
+        now = datetime(2026, 10, 24, 6, 23, 55, tzinfo=UTC)
         message = SimpleNamespace(
             author=SimpleNamespace(display_name="Player", bot=False),
             content="Here is the screenshot",
@@ -339,22 +402,56 @@ class CoreTests(unittest.TestCase):
         self.assertIn("Generated by SpinBack Manager • ", text)
 
     def test_build_stats_summarises_open_closed_and_claims(self):
+        from datetime import datetime
+
         from spinback.stats import build_stats, format_duration
-        from datetime import datetime, timezone
 
-        now = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
 
-        def ticket(ticket_id, status="open", region="EU", opened_at="2026-11-16T10:00:00+00:00", closed_at=None, claimed_by=None, priority="normal"):
-            return {"ticket_id": ticket_id, "status": status, "region": region, "opened_at": opened_at, "closed_at": closed_at, "claimed_by": claimed_by, "priority": priority}
+        def ticket(
+            ticket_id,
+            status="open",
+            region="EU",
+            opened_at="2026-11-16T10:00:00+00:00",
+            closed_at=None,
+            claimed_by=None,
+            priority="normal",
+        ):
+            return {
+                "ticket_id": ticket_id,
+                "status": status,
+                "region": region,
+                "opened_at": opened_at,
+                "closed_at": closed_at,
+                "claimed_by": claimed_by,
+                "priority": priority,
+            }
 
         def claim(ticket_id, created_at, assignee):
-            return {"ticket_id": ticket_id, "created_at": created_at, "actor_id": assignee, "metadata": json.dumps({"new_assignee": assignee})}
+            return {
+                "ticket_id": ticket_id,
+                "created_at": created_at,
+                "actor_id": assignee,
+                "metadata": json.dumps({"new_assignee": assignee}),
+            }
 
         tickets = [
             ticket("A", claimed_by=1, priority="high"),
             ticket("B", status="close_requested", region="NA"),
-            ticket("C", status="closed", opened_at="2026-11-10T10:00:00+00:00", closed_at="2026-11-10T11:00:00+00:00", claimed_by=2),
-            ticket("D", status="closed", opened_at="2026-10-01T10:00:00+00:00", closed_at="2026-10-01T10:30:00+00:00", claimed_by=2),
+            ticket(
+                "C",
+                status="closed",
+                opened_at="2026-11-10T10:00:00+00:00",
+                closed_at="2026-11-10T11:00:00+00:00",
+                claimed_by=2,
+            ),
+            ticket(
+                "D",
+                status="closed",
+                opened_at="2026-10-01T10:00:00+00:00",
+                closed_at="2026-10-01T10:30:00+00:00",
+                claimed_by=2,
+            ),
         ]
         claims = [
             claim("A", "2026-11-16T10:30:00+00:00", 1),
@@ -392,7 +489,9 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(empty_fields["🌍 Open by region"], "No open tickets right now.")
         self.assertEqual(empty_fields["🥇 Most claims"], "No claims recorded yet.")
         self.assertEqual(empty_fields["🚦 Open by priority"], "No open tickets right now.")
-        self.assertEqual(empty_fields["⭐ Feedback"], "No ratings yet. Owners are asked privately after closure.")
+        self.assertEqual(
+            empty_fields["⭐ Feedback"], "No ratings yet. Owners are asked privately after closure."
+        )
 
         busy = ticket_stats_embed(
             guild,
@@ -425,15 +524,25 @@ class CoreTests(unittest.TestCase):
         self.assertIn("Ratings: **8**", rated_fields["⭐ Feedback"])
 
     def test_collect_reads_ticket_workload_from_sqlite(self):
+        from datetime import datetime
+
         from spinback.stats import collect
-        from datetime import datetime, timezone
 
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
-            database.create_ticket(ticket_id="STAT1", guild_id=42, channel_id=9501, owner_id=8001, issue="general", region="EU", opened_at="2026-11-16T09:00:00+00:00", last_activity_at="2026-11-16T09:00:00+00:00")
+            database.create_ticket(
+                ticket_id="STAT1",
+                guild_id=42,
+                channel_id=9501,
+                owner_id=8001,
+                issue="general",
+                region="EU",
+                opened_at="2026-11-16T09:00:00+00:00",
+                last_activity_at="2026-11-16T09:00:00+00:00",
+            )
             database.assign_ticket("STAT1", 8002)
-            stats = collect(database, 42, now=datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc))
+            stats = collect(database, 42, now=datetime(2026, 11, 16, 12, 0, tzinfo=UTC))
             self.assertEqual((stats.open_total, stats.claimed, stats.unclaimed), (1, 1, 0))
             self.assertEqual([(assignee, count) for assignee, count, _ in stats.top_claimers], [(8002, 1)])
             self.assertEqual(stats.regions, (("EU", 1),))
@@ -447,14 +556,25 @@ class CoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
-            database.create_ticket(ticket_id="PRI1", guild_id=42, channel_id=9701, owner_id=8801, issue="general", region="EU", opened_at="2026-11-16T09:00:00+00:00", last_activity_at="2026-11-16T09:00:00+00:00")
+            database.create_ticket(
+                ticket_id="PRI1",
+                guild_id=42,
+                channel_id=9701,
+                owner_id=8801,
+                issue="general",
+                region="EU",
+                opened_at="2026-11-16T09:00:00+00:00",
+                last_activity_at="2026-11-16T09:00:00+00:00",
+            )
             self.assertEqual(database.ticket("PRI1")["priority"], "normal")
             self.assertEqual(database.priority_counts(42), {"normal": 1})
             self.assertTrue(database.set_priority("PRI1", "urgent", 8802))
             self.assertEqual(database.ticket("PRI1")["priority"], "urgent")
             self.assertEqual(database.priority_counts(42), {"urgent": 1})
             with database.connect() as db:
-                rows = db.execute("SELECT actor_id, metadata FROM audit_log WHERE ticket_id='PRI1' AND action='priority_changed'").fetchall()
+                rows = db.execute(
+                    "SELECT actor_id, metadata FROM audit_log WHERE ticket_id='PRI1' AND action='priority_changed'"
+                ).fetchall()
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["actor_id"], 8802)
             self.assertEqual(json.loads(rows[0]["metadata"]), {"from": "normal", "to": "urgent"})
@@ -462,7 +582,9 @@ class CoreTests(unittest.TestCase):
                 database.set_priority("PRI1", "extreme", 8802)
             with self.assertRaises(ValueError):
                 database.update_ticket("PRI1", priority="blocker")
-            database.update_ticket("PRI1", status="closed", closed_at="2026-11-16T10:00:00+00:00", closed_by=8802)
+            database.update_ticket(
+                "PRI1", status="closed", closed_at="2026-11-16T10:00:00+00:00", closed_by=8802
+            )
             self.assertFalse(database.set_priority("PRI1", "low", 8802))
             self.assertEqual(database.priority_counts(42), {})
 
@@ -475,9 +597,6 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(urgent.footer.text, "Set by Saturn Staff")
         self.assertIn("🟠 High", priority_embed("high", actor).title)
         self.assertIn("Priority", priority_embed("weird", actor).title)
-
-
-
 
     def test_new_moderation_and_listing_commands_are_registered(self):
         import spinback.bot as bot_module
@@ -516,10 +635,12 @@ class CoreTests(unittest.TestCase):
                 try:
                     return next(self._walk)
                 except StopIteration:
-                    raise StopAsyncIteration
+                    raise StopAsyncIteration from None
 
         pairs = [(FakeUser("Spammer", 11), 11), (FakeUser("Raider", 22), 22)]
-        guild = SimpleNamespace(bans=lambda limit: FakeBans([SimpleNamespace(user=user) for user, _ in pairs]))
+        guild = SimpleNamespace(
+            bans=lambda limit: FakeBans([SimpleNamespace(user=user) for user, _ in pairs])
+        )
         interaction = SimpleNamespace(guild=guild, user=SimpleNamespace(id=1))
         choices = asyncio.run(bot_module.moderation_unban_autocomplete(interaction, ""))
         self.assertEqual([choice.value for choice in choices], ["11", "22"])
@@ -528,7 +649,9 @@ class CoreTests(unittest.TestCase):
         self.assertEqual([choice.value for choice in filtered], ["22"])
         by_id = asyncio.run(bot_module.moderation_unban_autocomplete(interaction, "11"))
         self.assertEqual([choice.value for choice in by_id], ["11"])
-        self.assertEqual(asyncio.run(bot_module.moderation_unban_autocomplete(SimpleNamespace(guild=None), "")), [])
+        self.assertEqual(
+            asyncio.run(bot_module.moderation_unban_autocomplete(SimpleNamespace(guild=None), "")), []
+        )
 
         class BrokenBans:
             def __aiter__(self):
@@ -537,7 +660,9 @@ class CoreTests(unittest.TestCase):
             async def __anext__(self):
                 raise discord.HTTPException(SimpleNamespace(status=500, reason="boom"), "no")
 
-        broken = SimpleNamespace(guild=SimpleNamespace(bans=lambda limit: BrokenBans()), user=SimpleNamespace(id=1))
+        broken = SimpleNamespace(
+            guild=SimpleNamespace(bans=lambda limit: BrokenBans()), user=SimpleNamespace(id=1)
+        )
         self.assertEqual(asyncio.run(bot_module.moderation_unban_autocomplete(broken, "")), [])
 
     def test_moderation_commands_record_the_member_id_for_history(self):
@@ -572,7 +697,9 @@ class CoreTests(unittest.TestCase):
             self.assertNotIn("purge", actions)
 
         entries = catalog(bot_module.bot.tree)
-        rendered = "\n".join(value for _, value in render_guide(entries, list(ACCESS_LABELS), max_total=20000))
+        rendered = "\n".join(
+            value for _, value in render_guide(entries, list(ACCESS_LABELS), max_total=20000)
+        )
         for command in ("/unban", "/untimeout", "/purge", "/modlog", "/poll results", "/giveaway list"):
             self.assertIn(command, rendered)
         self.assertEqual(COMMAND_ACCESS["purge"], "manage_messages")
@@ -589,23 +716,20 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(timestamp_marker(None), "an unknown time")
         self.assertEqual(timestamp_marker("nonsense"), "an unknown time")
 
-
-
-
     def test_parse_wipe_time_reads_every_supported_format(self):
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
         from spinback.wipes import parse_wipe_time
 
-        now = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
         self.assertEqual(parse_wipe_time("+3h", now), now + timedelta(hours=3))
         self.assertEqual(parse_wipe_time("+2d", now), now + timedelta(days=2))
         self.assertEqual(parse_wipe_time("+90m", now), now + timedelta(minutes=90))
         self.assertEqual(parse_wipe_time(" +1w ", now), now + timedelta(weeks=1))
-        self.assertEqual(parse_wipe_time("2026-12-01 18:00", now), datetime(2026, 12, 1, 18, 0, tzinfo=timezone.utc))
-        self.assertEqual(parse_wipe_time("2026-12-01T07:05", now), datetime(2026, 12, 1, 7, 5, tzinfo=timezone.utc))
-        self.assertEqual(parse_wipe_time("<t:1796000000:R>", now), datetime.fromtimestamp(1796000000, tz=timezone.utc))
-        self.assertEqual(parse_wipe_time("1796000000", now), datetime.fromtimestamp(1796000000, tz=timezone.utc))
+        self.assertEqual(parse_wipe_time("2026-12-01 18:00", now), datetime(2026, 12, 1, 18, 0, tzinfo=UTC))
+        self.assertEqual(parse_wipe_time("2026-12-01T07:05", now), datetime(2026, 12, 1, 7, 5, tzinfo=UTC))
+        self.assertEqual(parse_wipe_time("<t:1796000000:R>", now), datetime.fromtimestamp(1796000000, tz=UTC))
+        self.assertEqual(parse_wipe_time("1796000000", now), datetime.fromtimestamp(1796000000, tz=UTC))
         for broken in ("", "soon", "+0m", "2026-13-01 18:00", "12", "tomorrow at 6"):
             with self.assertRaises(ValueError):
                 parse_wipe_time(broken, now)
@@ -624,24 +748,40 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(soon["region"], "EU")
             self.assertEqual(soon["title"], "Weekly wipe")
             self.assertNotEqual(soon["wipe_id"], later["wipe_id"])
-            self.assertEqual([row["wipe_id"] for row in service.listing(42)], [soon["wipe_id"], later["wipe_id"]])
+            self.assertEqual(
+                [row["wipe_id"] for row in service.listing(42)], [soon["wipe_id"], later["wipe_id"]]
+            )
             self.assertEqual(service.listing(99), [])
             self.assertEqual(service.cancel(99, soon["wipe_id"], 7), None)
             self.assertEqual(service.due(42), [])
 
-            for region, title, when in (("", "x", "+1h"), ("E" * 40, "x", "+1h"), ("EU", "   ", "+1h"), ("EU", "y" * 200, "+1h")):
+            for region, title, when in (
+                ("", "x", "+1h"),
+                ("E" * 40, "x", "+1h"),
+                ("EU", "   ", "+1h"),
+                ("EU", "y" * 200, "+1h"),
+            ):
                 with self.assertRaises(ValueError):
                     service.schedule(42, region=region, title=title, when_text=when, actor_id=7)
 
             forced = service.schedule(42, region="EU", title="Past wipe", when_text="+1m", actor_id=7)
             with database.connect() as connection:
-                connection.execute("UPDATE wipes SET scheduled_at=? WHERE wipe_id=?", ("2020-01-01T00:00:00+00:00", forced["wipe_id"]))
+                connection.execute(
+                    "UPDATE wipes SET scheduled_at=? WHERE wipe_id=?",
+                    ("2020-01-01T00:00:00+00:00", forced["wipe_id"]),
+                )
             due = service.due(42)
             self.assertEqual([row["wipe_id"] for row in due], [forced["wipe_id"]])
 
             when = "2026-11-16T12:00:00+00:00"
-            self.assertTrue(database.mark_wipe_announced(42, forced["wipe_id"], channel_id=555, message_id=999, when=when))
-            self.assertFalse(database.mark_wipe_announced(42, forced["wipe_id"], channel_id=555, message_id=1000, when=when))
+            self.assertTrue(
+                database.mark_wipe_announced(42, forced["wipe_id"], channel_id=555, message_id=999, when=when)
+            )
+            self.assertFalse(
+                database.mark_wipe_announced(
+                    42, forced["wipe_id"], channel_id=555, message_id=1000, when=when
+                )
+            )
             self.assertEqual(service.due(42), [])
             counts = database.wipe_counts(42)
             self.assertEqual(counts["announced"], 1)
@@ -653,17 +793,45 @@ class CoreTests(unittest.TestCase):
             self.assertIsNone(database.wipe(42, later["wipe_id"]))
             self.assertIsNone(database.wipe(99, soon["wipe_id"]))
             with database.connect() as connection:
-                actions = [row["action"] for row in connection.execute("SELECT action FROM audit_log WHERE guild_id=42")]
+                actions = [
+                    row["action"]
+                    for row in connection.execute("SELECT action FROM audit_log WHERE guild_id=42")
+                ]
             self.assertIn("wipe_scheduled", actions)
             self.assertIn("wipe_announced", actions)
             self.assertIn("wipe_removed", actions)
 
     def test_wipe_helpers_render_lines_embeds_and_sections(self):
-        from spinback.wipes import wipe_announcement, wipe_line, wipe_panel_embed, wipe_region_emoji, wipe_sections, wipe_state
+        from spinback.wipes import (
+            wipe_announcement,
+            wipe_line,
+            wipe_panel_embed,
+            wipe_region_emoji,
+            wipe_sections,
+            wipe_state,
+        )
 
-        upcoming = {"wipe_id": "AAA1", "region": "EU", "title": "Weekly wipe", "scheduled_at": "2999-01-01T00:00:00+00:00", "announced_at": None}
-        due = {"wipe_id": "BBB2", "region": "NA", "title": "Season start", "scheduled_at": "2000-01-01T00:00:00+00:00", "announced_at": None}
-        done = {"wipe_id": "CCC3", "region": "ZZ", "title": "Old wipe", "scheduled_at": "2000-01-01T00:00:00+00:00", "announced_at": "2000-01-02T00:00:00+00:00"}
+        upcoming = {
+            "wipe_id": "AAA1",
+            "region": "EU",
+            "title": "Weekly wipe",
+            "scheduled_at": "2999-01-01T00:00:00+00:00",
+            "announced_at": None,
+        }
+        due = {
+            "wipe_id": "BBB2",
+            "region": "NA",
+            "title": "Season start",
+            "scheduled_at": "2000-01-01T00:00:00+00:00",
+            "announced_at": None,
+        }
+        done = {
+            "wipe_id": "CCC3",
+            "region": "ZZ",
+            "title": "Old wipe",
+            "scheduled_at": "2000-01-01T00:00:00+00:00",
+            "announced_at": "2000-01-02T00:00:00+00:00",
+        }
         self.assertEqual(wipe_region_emoji("eu"), "🇪🇺")
         self.assertEqual(wipe_region_emoji("XX"), "🌍")
         self.assertEqual(wipe_state(upcoming), "🗓️ scheduled")
@@ -685,7 +853,11 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(announcement.fields[1].value, "AAA1")
         self.assertIsNone(wipe_announcement(upcoming)[0])
 
-        panel = wipe_panel_embed(SimpleNamespace(name="Test"), {"wipe_channel": 5, "wipe_ping_role": 6, "wipe_announce_enabled": 1}, [upcoming, due, done])
+        panel = wipe_panel_embed(
+            SimpleNamespace(name="Test"),
+            {"wipe_channel": 5, "wipe_ping_role": 6, "wipe_announce_enabled": 1},
+            [upcoming, due, done],
+        )
         values = "\n".join(field.value for field in panel.fields)
         self.assertIn("<#5>", values)
         self.assertIn("<@&6>", values)
@@ -695,12 +867,21 @@ class CoreTests(unittest.TestCase):
 
     def test_wipe_commands_replace_wipefeed_and_stay_guided(self):
         import spinback.bot as bot_module
-        from spinback.guides import ACCESS_LABELS, COMMAND_ACCESS, PREFIX_COMMANDS, catalog, prefix_guide_lines, render_guide
+        from spinback.guides import (
+            ACCESS_LABELS,
+            COMMAND_ACCESS,
+            PREFIX_COMMANDS,
+            catalog,
+            prefix_guide_lines,
+            render_guide,
+        )
 
         self.assertIsNone(bot_module.bot.tree.get_command("wipefeed"))
         wipe_group = bot_module.bot.tree.get_command("wipe")
         self.assertIsNotNone(wipe_group)
-        self.assertEqual({command.name for command in wipe_group.commands}, {"config", "add", "list", "remove", "announce"})
+        self.assertEqual(
+            {command.name for command in wipe_group.commands}, {"config", "add", "list", "remove", "announce"}
+        )
         self.assertIsNotNone(bot_module.wipe_remove_autocomplete)
         self.assertIsNotNone(bot_module.wipe_announce_autocomplete)
         self.assertIsNotNone(bot_module.bot.get_command("wipe"))
@@ -708,7 +889,9 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(bot_module.wipe_group.commands[0].checks)
 
         entries = catalog(bot_module.bot.tree)
-        rendered = "\n".join(value for _, value in render_guide(entries, list(ACCESS_LABELS), max_total=20000))
+        rendered = "\n".join(
+            value for _, value in render_guide(entries, list(ACCESS_LABELS), max_total=20000)
+        )
         for command in ("/wipe config", "/wipe add", "/wipe list", "/wipe remove", "/wipe announce"):
             self.assertIn(command, rendered)
         self.assertNotIn("wipefeed", rendered.lower())
@@ -717,7 +900,9 @@ class CoreTests(unittest.TestCase):
         self.assertIn("!wipe [limit]", "\n".join(prefix_guide_lines()))
         self.assertTrue(any(name == "wipe" for name, _, _ in PREFIX_COMMANDS))
 
-        section_chars = sum(len(name) + len(value) for name, value in render_guide(entries, list(ACCESS_LABELS)))
+        section_chars = sum(
+            len(name) + len(value) for name, value in render_guide(entries, list(ACCESS_LABELS))
+        )
         self.assertLessEqual(section_chars + len("\n".join(prefix_guide_lines())) + 400, 6000)
 
         for module in ("bot.py", "wipes.py", "guides.py", "dashboard_setup.py", "views.py", "database.py"):
@@ -739,7 +924,9 @@ class CoreTests(unittest.TestCase):
             person.id = member_id
             person.guild = SimpleNamespace(id=42, owner_id=member_id if owner else 1)
             person.roles = [SimpleNamespace(id=role_id) for role_id in roles]
-            person.guild_permissions = discord.Permissions.all() if administrator else discord.Permissions.none()
+            person.guild_permissions = (
+                discord.Permissions.all() if administrator else discord.Permissions.none()
+            )
             return person
 
         self.assertFalse(staff_member(member(7, administrator=True)))
@@ -765,22 +952,33 @@ class CoreTests(unittest.TestCase):
                 return [object()] * taken
 
         channel = FakeChannel(250)
-        self.assertEqual(asyncio.run(bot_module._clear_channel(channel, count=None, reason="test")), (250, False))
+        self.assertEqual(
+            asyncio.run(bot_module._clear_channel(channel, count=None, reason="test")), (250, False)
+        )
         self.assertEqual([limit for limit, _ in channel.calls], [100, 100, 100])
         self.assertEqual(channel.remaining, 0)
         self.assertIn("test", channel.calls[0][1])
 
         limited = FakeChannel(250)
-        self.assertEqual(asyncio.run(bot_module._clear_channel(limited, count=150, reason="test")), (150, False))
+        self.assertEqual(
+            asyncio.run(bot_module._clear_channel(limited, count=150, reason="test")), (150, False)
+        )
         self.assertEqual([limit for limit, _ in limited.calls], [100, 50])
         self.assertEqual(limited.remaining, 100)
 
         budget = FakeChannel(500)
-        self.assertEqual(asyncio.run(bot_module._clear_channel(budget, count=None, reason="test", seconds=0.0)), (100, True))
+        self.assertEqual(
+            asyncio.run(bot_module._clear_channel(budget, count=None, reason="test", seconds=0.0)),
+            (100, True),
+        )
         self.assertEqual(budget.remaining, 400)
 
-        self.assertEqual(asyncio.run(bot_module._clear_channel(FakeChannel(0), count=None, reason="test")), (0, False))
-        self.assertEqual(asyncio.run(bot_module._clear_channel(FakeChannel(9), count=0, reason="test")), (0, False))
+        self.assertEqual(
+            asyncio.run(bot_module._clear_channel(FakeChannel(0), count=None, reason="test")), (0, False)
+        )
+        self.assertEqual(
+            asyncio.run(bot_module._clear_channel(FakeChannel(9), count=0, reason="test")), (0, False)
+        )
 
     def test_clear_empties_the_channel_behind_a_confirmation(self):
         import spinback.bot as bot_module
@@ -811,18 +1009,21 @@ class CoreTests(unittest.TestCase):
             person = MagicMock(spec=discord.Member)
             person.id = member_id
             person.roles = [SimpleNamespace(id=role_id) for role_id in roles]
-            person.guild_permissions = discord.Permissions.all() if "admin" in owner_permissions else discord.Permissions.none()
+            person.guild_permissions = (
+                discord.Permissions.all() if "admin" in owner_permissions else discord.Permissions.none()
+            )
             return person
 
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
             guild = SimpleNamespace(id=4242, owner_id=1)
-            interaction = SimpleNamespace(guild=guild, user=member(7))
             admin_interaction = SimpleNamespace(guild=guild, user=member(8, owner_permissions=("admin",)))
             with patch.object(bot_module.bot, "database", database, create=True):
                 # nothing configured yet: even an Administrator is refused
-                self.assertEqual(database.missing_permission_roles(4242), list(database.PERMISSION_ROLE_FIELDS))
+                self.assertEqual(
+                    database.missing_permission_roles(4242), list(database.PERMISSION_ROLE_FIELDS)
+                )
                 self.assertFalse(database.permission_roles_ready(4242))
                 self.assertFalse(bot_module._privileged(admin_interaction, True))
                 self.assertFalse(bot_module._privileged(admin_interaction, False))
@@ -854,8 +1055,14 @@ class CoreTests(unittest.TestCase):
                 self.assertTrue(bot_module._privileged(head_admin, False))
 
                 self.assertTrue(bot_module._privileged(SimpleNamespace(guild=guild, user=member(1)), False))
-                self.assertTrue(bot_module._privileged(SimpleNamespace(guild=guild, user=member(bot_module.settings.owner_id)), False))
-                self.assertFalse(bot_module._privileged(SimpleNamespace(guild=None, user=member(7, roles=(10,))), False))
+                self.assertTrue(
+                    bot_module._privileged(
+                        SimpleNamespace(guild=guild, user=member(bot_module.settings.owner_id)), False
+                    )
+                )
+                self.assertFalse(
+                    bot_module._privileged(SimpleNamespace(guild=None, user=member(7, roles=(10,))), False)
+                )
 
     def test_staff_commands_refuse_with_the_setup_reason(self):
         import spinback.bot as bot_module
@@ -878,14 +1085,29 @@ class CoreTests(unittest.TestCase):
                 continue
             registered.add(command.name)
             self.assertIn(command.name, names, command.name)
-            self.assertTrue(command.help and command.help[0] not in "abcdefghijklmnopqrstuvwxyz", command.name)
+            self.assertTrue(
+                command.help and command.help[0] not in "abcdefghijklmnopqrstuvwxyz", command.name
+            )
         for name in names:
             self.assertIsNotNone(runtime_bot.get_command(name), name)
         self.assertLessEqual(len("\n".join(prefix_guide_lines())), 1024)
         for usage, access in ((usage, access) for _, usage, access in PREFIX_COMMANDS):
             self.assertTrue(usage.startswith("!"))
             self.assertIn(access, {"Everyone", "Staff role"})
-        for guarded in ("kick", "ban", "unban", "warn", "timeout", "untimeout", "modlog", "stats", "clear", "slowmode", "lock", "unlock"):
+        for guarded in (
+            "kick",
+            "ban",
+            "unban",
+            "warn",
+            "timeout",
+            "untimeout",
+            "modlog",
+            "stats",
+            "clear",
+            "slowmode",
+            "lock",
+            "unlock",
+        ):
             source = inspect.getsource(runtime_bot.get_command(guarded).callback)
             self.assertTrue("_require_staff_prefix" in source or "_prefix_privileged" in source, guarded)
 
@@ -909,9 +1131,27 @@ class CoreTests(unittest.TestCase):
         from spinback.stats import queue_overview, sort_open_queue
 
         rows = [
-            {"ticket_id": "LOW", "channel_id": 1, "priority": "low", "claimed_by": None, "opened_at": "2026-11-16T08:00:00+00:00"},
-            {"ticket_id": "URGENT", "channel_id": 2, "priority": "urgent", "claimed_by": 42, "opened_at": "2026-11-16T11:00:00+00:00"},
-            {"ticket_id": "LOW2", "channel_id": 3, "priority": "low", "claimed_by": 7, "opened_at": "2026-11-16T07:00:00+00:00"},
+            {
+                "ticket_id": "LOW",
+                "channel_id": 1,
+                "priority": "low",
+                "claimed_by": None,
+                "opened_at": "2026-11-16T08:00:00+00:00",
+            },
+            {
+                "ticket_id": "URGENT",
+                "channel_id": 2,
+                "priority": "urgent",
+                "claimed_by": 42,
+                "opened_at": "2026-11-16T11:00:00+00:00",
+            },
+            {
+                "ticket_id": "LOW2",
+                "channel_id": 3,
+                "priority": "low",
+                "claimed_by": 7,
+                "opened_at": "2026-11-16T07:00:00+00:00",
+            },
         ]
         self.assertEqual([row["ticket_id"] for row in sort_open_queue(rows)], ["URGENT", "LOW2", "LOW"])
         lines, hidden = queue_overview(rows, limit=2)
@@ -927,8 +1167,18 @@ class CoreTests(unittest.TestCase):
         from spinback.stats import history_detail, moderation_history_lines, note_lines
 
         rows = [
-            {"actor_id": 99, "action": "warn", "metadata": "member=12345; spamming chat", "created_at": "2026-11-16T11:00:00+00:00"},
-            {"actor_id": 98, "action": "ban", "metadata": "member=12345; raiding", "created_at": "2026-11-16T10:00:00+00:00"},
+            {
+                "actor_id": 99,
+                "action": "warn",
+                "metadata": "member=12345; spamming chat",
+                "created_at": "2026-11-16T11:00:00+00:00",
+            },
+            {
+                "actor_id": 98,
+                "action": "ban",
+                "metadata": "member=12345; raiding",
+                "created_at": "2026-11-16T10:00:00+00:00",
+            },
         ]
         lines = moderation_history_lines(rows)
         self.assertIn("**warn**", lines[0])
@@ -939,9 +1189,17 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(len(history_detail("x" * 400)), 140)
         notes = note_lines(
             [
-                {"actor_id": 5, "metadata": json.dumps({"note": "Refund approved"}), "created_at": "2026-11-16T11:00:00+00:00"},
+                {
+                    "actor_id": 5,
+                    "metadata": json.dumps({"note": "Refund approved"}),
+                    "created_at": "2026-11-16T11:00:00+00:00",
+                },
                 {"actor_id": 6, "metadata": "not json", "created_at": "2026-11-16T11:00:00+00:00"},
-                {"actor_id": 7, "metadata": json.dumps({"note": "   "}), "created_at": "2026-11-16T11:00:00+00:00"},
+                {
+                    "actor_id": 7,
+                    "metadata": json.dumps({"note": "   "}),
+                    "created_at": "2026-11-16T11:00:00+00:00",
+                },
             ]
         )
         self.assertEqual(len(notes), 1)
@@ -952,12 +1210,23 @@ class CoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
-            database.create_ticket(ticket_id="NOTE1", guild_id=42, channel_id=9801, owner_id=8801, issue="general", region="EU", opened_at="2026-11-16T09:00:00+00:00", last_activity_at="2026-11-16T09:00:00+00:00")
+            database.create_ticket(
+                ticket_id="NOTE1",
+                guild_id=42,
+                channel_id=9801,
+                owner_id=8801,
+                issue="general",
+                region="EU",
+                opened_at="2026-11-16T09:00:00+00:00",
+                last_activity_at="2026-11-16T09:00:00+00:00",
+            )
             stored = database.add_ticket_note("NOTE1", 42, 8802, "  Customer   asked for a refund  ")
             self.assertEqual(stored, "Customer asked for a refund")
             with self.assertRaises(ValueError):
                 database.add_ticket_note("NOTE1", 42, 8802, "   ")
-            self.assertEqual(len(database.add_ticket_note("NOTE1", 42, 8802, "second note")), len("second note"))
+            self.assertEqual(
+                len(database.add_ticket_note("NOTE1", 42, 8802, "second note")), len("second note")
+            )
             notes = database.ticket_notes(42, "NOTE1")
             self.assertEqual(len(notes), 2)
             self.assertEqual(notes[0]["actor_id"], 8802)
@@ -982,12 +1251,16 @@ class CoreTests(unittest.TestCase):
             self.assertIsNotNone(tickets.get_command(name), name)
         self.assertIsNotNone(bot_module.bot.tree.get_command("modlog"))
         entries = catalog(bot_module.bot.tree)
-        rendered = "\n".join(value for _, value in render_guide(entries, list(ACCESS_LABELS), max_total=20000))
+        rendered = "\n".join(
+            value for _, value in render_guide(entries, list(ACCESS_LABELS), max_total=20000)
+        )
         for command in ("/ticket list", "/ticket note", "/ticket notes", "/modlog"):
             self.assertIn(command, rendered)
             self.assertEqual(COMMAND_ACCESS[command.lstrip("/")], "staff")
         for flag in ("list", "note", "notes"):
-            self.assertIsNotNone(tickets.get_command(flag)._params["text"] if flag == "note" else tickets.get_command(flag))
+            self.assertIsNotNone(
+                tickets.get_command(flag)._params["text"] if flag == "note" else tickets.get_command(flag)
+            )
 
     def test_guide_catalog_covers_every_runtime_command(self):
         from spinback.bot import bot as runtime_bot
@@ -1057,7 +1330,9 @@ class CoreTests(unittest.TestCase):
 
         discord_perms = render_guide(
             entries,
-            viewer_access(fake_bot, member(7, administrator=True, manage_guild=True, manage_channels=True), guild),
+            viewer_access(
+                fake_bot, member(7, administrator=True, manage_guild=True, manage_channels=True), guild
+            ),
             max_total=6000,
         )
         discord_values = "\n".join(value for _, value in discord_perms)
@@ -1070,7 +1345,7 @@ class CoreTests(unittest.TestCase):
 
         full = render_guide(entries, viewer_access(fake_bot, member(999), guild), max_total=6000)
         self.assertLessEqual(sum(len(name) + len(value) for name, value in full), 6000)
-        for name, value in full:
+        for _name, value in full:
             self.assertLessEqual(len(value), 1024)
 
     def test_guide_autocomplete_and_detail_helpers(self):
@@ -1096,7 +1371,10 @@ class CoreTests(unittest.TestCase):
         labelled = build_choices(rows, ("question", "poll_id", "status"), "poll_id", "")
         self.assertEqual(labelled[0], ("Which map? • POLL1 • open", "POLL1"))
         self.assertEqual(len(labelled), 2)
-        self.assertEqual(build_choices(rows, ("question", "poll_id"), "poll_id", "mode"), [("Which mode? • POLL2", "POLL2")])
+        self.assertEqual(
+            build_choices(rows, ("question", "poll_id"), "poll_id", "mode"),
+            [("Which mode? • POLL2", "POLL2")],
+        )
         self.assertEqual(build_choices(rows, ("question", "poll_id"), "poll_id", "missing"), [])
         long_labels = build_choices(
             [{"question": "x" * 400, "poll_id": "P" * 40}], ("question", "poll_id"), "poll_id", ""
@@ -1105,8 +1383,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(len(rows), 3)
 
     def test_error_helper_text_and_command_paths(self):
-        from spinback.bot import _wait_text, command_path
-        from spinback.bot import ticket_group
+        from spinback.bot import _wait_text, command_path, ticket_group
 
         self.assertEqual(_wait_text(0), "1s")
         self.assertEqual(_wait_text(45.4), "45s")
@@ -1119,18 +1396,33 @@ class CoreTests(unittest.TestCase):
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
             database.create_poll(
-                poll_id="POLLOLD", guild_id=42, channel_id=9200, creator_id=7001, question="Which map?",
-                options_json='["Island", "Ragnarok"]', created_at="2026-01-01T00:00:00+00:00",
+                poll_id="POLLOLD",
+                guild_id=42,
+                channel_id=9200,
+                creator_id=7001,
+                question="Which map?",
+                options_json='["Island", "Ragnarok"]',
+                created_at="2026-01-01T00:00:00+00:00",
                 ends_at="2026-01-02T00:00:00+00:00",
             )
             database.create_poll(
-                poll_id="POLLNEW", guild_id=42, channel_id=9200, creator_id=7001, question="Which mode?",
-                options_json='["Casual", "Hardcore"]', created_at="2026-02-01T00:00:00+00:00",
+                poll_id="POLLNEW",
+                guild_id=42,
+                channel_id=9200,
+                creator_id=7001,
+                question="Which mode?",
+                options_json='["Casual", "Hardcore"]',
+                created_at="2026-02-01T00:00:00+00:00",
                 ends_at="2026-02-02T00:00:00+00:00",
             )
             database.create_poll(
-                poll_id="POLLOTHER", guild_id=99, channel_id=9201, creator_id=7001, question="Other server",
-                options_json='["A", "B"]', created_at="2026-03-01T00:00:00+00:00",
+                poll_id="POLLOTHER",
+                guild_id=99,
+                channel_id=9201,
+                creator_id=7001,
+                question="Other server",
+                options_json='["A", "B"]',
+                created_at="2026-03-01T00:00:00+00:00",
                 ends_at="2026-03-02T00:00:00+00:00",
             )
             database.end_poll("POLLOLD", 7001, "2026-01-03T00:00:00+00:00")
@@ -1139,7 +1431,6 @@ class CoreTests(unittest.TestCase):
             self.assertEqual({row["status"] for row in polls}, {"open", "ended"})
             self.assertEqual(database.guild_polls(42, limit=1)[0]["poll_id"], "POLLNEW")
             self.assertEqual([row["poll_id"] for row in database.active_polls(42)], ["POLLNEW"])
-
 
     def test_identifier_commands_offer_live_autocomplete(self):
         import asyncio
@@ -1169,6 +1460,7 @@ class CoreTests(unittest.TestCase):
             asyncio.run(poll_remove._params["poll_id"].autocomplete(SimpleNamespace(guild_id=None), "")),
             [],
         )
+
     def test_error_handler_answers_with_one_clear_ephemeral_message(self):
         import asyncio
         from types import SimpleNamespace
@@ -1225,6 +1517,7 @@ class CoreTests(unittest.TestCase):
     def test_status_endpoint_serves_a_compact_health_document(self):
         import urllib.error
         import urllib.request
+
         from spinback.health import DEFAULT_PORT, HealthServer, health_enabled, resolve_port
 
         self.assertEqual(resolve_port({}), DEFAULT_PORT)
@@ -1267,6 +1560,7 @@ class CoreTests(unittest.TestCase):
     def test_status_endpoint_degrades_when_the_report_fails(self):
         import urllib.error
         import urllib.request
+
         from spinback.health import HealthServer
 
         def broken():
@@ -1302,14 +1596,25 @@ class CoreTests(unittest.TestCase):
         self.assertFalse(runtime_bot.health_server.running)
 
     def test_feedback_round_trip_replaces_rating_and_audits_it(self):
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
-            database.create_ticket(ticket_id="FB1", guild_id=42, channel_id=9601, owner_id=8801, issue="general", region="EU", opened_at="2026-11-16T09:00:00+00:00", last_activity_at="2026-11-16T09:00:00+00:00")
-            database.update_ticket("FB1", status="closed", closed_at="2026-11-16T10:00:00+00:00", closed_by=8802)
-            noon = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
+            database.create_ticket(
+                ticket_id="FB1",
+                guild_id=42,
+                channel_id=9601,
+                owner_id=8801,
+                issue="general",
+                region="EU",
+                opened_at="2026-11-16T09:00:00+00:00",
+                last_activity_at="2026-11-16T09:00:00+00:00",
+            )
+            database.update_ticket(
+                "FB1", status="closed", closed_at="2026-11-16T10:00:00+00:00", closed_by=8802
+            )
+            noon = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
             self.assertIsNone(database.feedback_for("FB1"))
             self.assertEqual(database.feedback_pending(now=noon), ["FB1"])
 
@@ -1319,10 +1624,12 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(database.feedback_scores(42), [4])
             self.assertEqual(database.feedback_for("FB1")["score"], 4)
             self.assertEqual(database.feedback_pending(now=noon), [])
-            self.assertEqual(database.feedback_pending(now=datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)), [])
+            self.assertEqual(database.feedback_pending(now=datetime(2026, 11, 30, 12, 0, tzinfo=UTC)), [])
             self.assertEqual(database.feedback_summary(99), (None, 0))
             with database.connect() as db:
-                audit = db.execute("SELECT * FROM audit_log WHERE ticket_id='FB1' AND action='feedback_recorded'").fetchall()
+                audit = db.execute(
+                    "SELECT * FROM audit_log WHERE ticket_id='FB1' AND action='feedback_recorded'"
+                ).fetchall()
             self.assertEqual(len(audit), 2)
             with self.assertRaises(ValueError):
                 database.save_feedback("FB1", 42, 8801, 9)
@@ -1341,24 +1648,39 @@ class CoreTests(unittest.TestCase):
             def __init__(self):
                 self.messages = []
                 self.deferred = False
+
             def is_done(self):
                 return False
+
             async def send_message(self, message, ephemeral=False):
                 self.messages.append(message)
+
             async def defer(self, ephemeral=False):
                 self.deferred = True
 
         class Followup:
             def __init__(self):
                 self.messages = []
+
             async def send(self, message, ephemeral=False):
                 self.messages.append(message)
 
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
-            database.create_ticket(ticket_id="FB1", guild_id=42, channel_id=9601, owner_id=8801, issue="general", region="EU", opened_at="2026-11-16T09:00:00+00:00", last_activity_at="2026-11-16T09:00:00+00:00")
-            database.update_ticket("FB1", status="closed", closed_at="2026-11-16T10:00:00+00:00", closed_by=8802)
+            database.create_ticket(
+                ticket_id="FB1",
+                guild_id=42,
+                channel_id=9601,
+                owner_id=8801,
+                issue="general",
+                region="EU",
+                opened_at="2026-11-16T09:00:00+00:00",
+                last_activity_at="2026-11-16T09:00:00+00:00",
+            )
+            database.update_ticket(
+                "FB1", status="closed", closed_at="2026-11-16T10:00:00+00:00", closed_by=8802
+            )
             service = SimpleNamespace(db=database)
             view = TicketFeedbackView(service, "FB1")
             self.assertEqual(
@@ -1366,7 +1688,9 @@ class CoreTests(unittest.TestCase):
                 [f"spinback:feedback:FB1:{score}" for score in (1, 2, 3, 4, 5)],
             )
 
-            stranger = SimpleNamespace(user=SimpleNamespace(id=9999), response=Response(), followup=Followup())
+            stranger = SimpleNamespace(
+                user=SimpleNamespace(id=9999), response=Response(), followup=Followup()
+            )
             asyncio.run(view._rate(stranger, 5))
             self.assertIn("Only the ticket owner", stranger.response.messages[0])
             self.assertIsNone(database.feedback_for("FB1"))
@@ -1386,7 +1710,16 @@ class CoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
-            database.create_ticket(ticket_id="REQCLOSE", guild_id=42, channel_id=9011, owner_id=7004, issue="general", region="EU", opened_at="now", last_activity_at="now")
+            database.create_ticket(
+                ticket_id="REQCLOSE",
+                guild_id=42,
+                channel_id=9011,
+                owner_id=7004,
+                issue="general",
+                region="EU",
+                opened_at="now",
+                last_activity_at="now",
+            )
             self.assertTrue(database.request_ticket_close("REQCLOSE", 7004))
             self.assertFalse(database.request_ticket_close("REQCLOSE", 7004))
             self.assertEqual(database.ticket("REQCLOSE")["status"], "close_requested")
@@ -1397,8 +1730,24 @@ class CoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
-            database.create_ticket(ticket_id="KEEP", guild_id=42, channel_id=9010, owner_id=7003, issue="general", region="EU", opened_at="now", last_activity_at="old")
-            database.update_ticket("KEEP", status="close_requested", close_requested_by=7003, inactivity_notice_at="old", auto_close_at="later", auto_close_reason="owner_left")
+            database.create_ticket(
+                ticket_id="KEEP",
+                guild_id=42,
+                channel_id=9010,
+                owner_id=7003,
+                issue="general",
+                region="EU",
+                opened_at="now",
+                last_activity_at="old",
+            )
+            database.update_ticket(
+                "KEEP",
+                status="close_requested",
+                close_requested_by=7003,
+                inactivity_notice_at="old",
+                auto_close_at="later",
+                auto_close_reason="owner_left",
+            )
             self.assertTrue(database.keep_ticket_open("KEEP"))
             row = database.ticket("KEEP")
             self.assertEqual(row["status"], "open")
@@ -1434,10 +1783,13 @@ class CoreTests(unittest.TestCase):
                 audits = db.execute(
                     "SELECT actor_id, action FROM audit_log WHERE ticket_id='CLAIM1' AND action LIKE 'ticket_%' ORDER BY id"
                 ).fetchall()
-            self.assertEqual([(row["actor_id"], row["action"]) for row in audits], [
-                (7101, "ticket_claimed"),
-                (7103, "ticket_reassigned"),
-            ])
+            self.assertEqual(
+                [(row["actor_id"], row["action"]) for row in audits],
+                [
+                    (7101, "ticket_claimed"),
+                    (7103, "ticket_reassigned"),
+                ],
+            )
 
     def test_inactivity_dm_failure_is_recorded_once_without_auto_close(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1471,7 +1823,14 @@ class CoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
-            values = dict(guild_id=42, owner_id=7001, issue="first", region="EU", opened_at="now", last_activity_at="now")
+            values = dict(
+                guild_id=42,
+                owner_id=7001,
+                issue="first",
+                region="EU",
+                opened_at="now",
+                last_activity_at="now",
+            )
             database.create_ticket(ticket_id="ONE", channel_id=1, **values)
             with self.assertRaises(sqlite3.IntegrityError):
                 database.create_ticket(ticket_id="TWO", channel_id=2, **values)
@@ -1482,25 +1841,49 @@ class CoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
-            database.create_ticket(ticket_id="ORPHAN", guild_id=42, channel_id=9002, owner_id=7002,
-                                   issue="missing channel", region="EU", opened_at="now", last_activity_at="now")
+            database.create_ticket(
+                ticket_id="ORPHAN",
+                guild_id=42,
+                channel_id=9002,
+                owner_id=7002,
+                issue="missing channel",
+                region="EU",
+                opened_at="now",
+                last_activity_at="now",
+            )
             self.assertTrue(database.close_orphaned_ticket("ORPHAN"))
             self.assertFalse(database.close_orphaned_ticket("ORPHAN"))
             row = database.ticket("ORPHAN")
             self.assertEqual(row["status"], "closed")
             self.assertEqual(row["close_reason"], "Channel missing (auto-cleaned)")
             with database.connect() as db:
-                audit = db.execute("SELECT action FROM audit_log WHERE ticket_id='ORPHAN' AND action='channel_missing_cleanup'").fetchone()
+                audit = db.execute(
+                    "SELECT action FROM audit_log WHERE ticket_id='ORPHAN' AND action='channel_missing_cleanup'"
+                ).fetchone()
             self.assertEqual(audit["action"], "channel_missing_cleanup")
 
     def test_ticket_close_is_atomic_and_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
-            database.create_ticket(ticket_id="CLOSE1", guild_id=42, channel_id=9003, owner_id=7003,
-                                   issue="general", region="EU", opened_at="now", last_activity_at="now")
-            values = dict(closed_by=7004, reason="Resolved", closed_at="2025-01-01T00:00:00+00:00",
-                          region="EU", issue="general", transcript_filename="CLOSE1.html")
+            database.create_ticket(
+                ticket_id="CLOSE1",
+                guild_id=42,
+                channel_id=9003,
+                owner_id=7003,
+                issue="general",
+                region="EU",
+                opened_at="now",
+                last_activity_at="now",
+            )
+            values = dict(
+                closed_by=7004,
+                reason="Resolved",
+                closed_at="2025-01-01T00:00:00+00:00",
+                region="EU",
+                issue="general",
+                transcript_filename="CLOSE1.html",
+            )
             self.assertTrue(database.finalize_ticket_close("CLOSE1", **values))
             self.assertFalse(database.finalize_ticket_close("CLOSE1", **values))
             row = database.ticket("CLOSE1")
@@ -1508,7 +1891,9 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(row["transcript_filename"], "CLOSE1.html")
             self.assertEqual(database.closed_count(42, "EU"), 1)
             with database.connect() as db:
-                audit_count = db.execute("SELECT COUNT(*) FROM audit_log WHERE ticket_id='CLOSE1' AND action='closed'").fetchone()[0]
+                audit_count = db.execute(
+                    "SELECT COUNT(*) FROM audit_log WHERE ticket_id='CLOSE1' AND action='closed'"
+                ).fetchone()[0]
             self.assertEqual(audit_count, 1)
 
     def test_migration_adds_poll_metadata_and_giveaway_tables_to_legacy_database(self):
@@ -1524,7 +1909,16 @@ class CoreTests(unittest.TestCase):
             legacy.execute(
                 "INSERT INTO polls(poll_id,guild_id,channel_id,creator_id,question,options_json,created_at,ends_at) "
                 "VALUES(?,?,?,?,?,?,?,?)",
-                ("OLDPOLL", 42, 9200, 7001, "Legacy question", json.dumps(["Yes", "No"]), "2026-01-01T00:00:00+00:00", "2026-01-02T00:00:00+00:00"),
+                (
+                    "OLDPOLL",
+                    42,
+                    9200,
+                    7001,
+                    "Legacy question",
+                    json.dumps(["Yes", "No"]),
+                    "2026-01-01T00:00:00+00:00",
+                    "2026-01-02T00:00:00+00:00",
+                ),
             )
             legacy.commit()
             legacy.close()
@@ -1557,26 +1951,57 @@ class CoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 database.upsert_poll_settings(42, default_duration_hours=0)
 
-            database.create_poll(poll_id="POLL1234", guild_id=42, channel_id=9200, creator_id=7001, question="Which map?", description="Choose the next community map.", options_json='["Island", "Ragnarok"]', created_at="2026-01-01T00:00:00+00:00", ends_at="2026-01-02T00:00:00+00:00")
-            self.assertEqual(database.poll_for_guild(42, "POLL1234")["description"], "Choose the next community map.")
+            database.create_poll(
+                poll_id="POLL1234",
+                guild_id=42,
+                channel_id=9200,
+                creator_id=7001,
+                question="Which map?",
+                description="Choose the next community map.",
+                options_json='["Island", "Ragnarok"]',
+                created_at="2026-01-01T00:00:00+00:00",
+                ends_at="2026-01-02T00:00:00+00:00",
+            )
+            self.assertEqual(
+                database.poll_for_guild(42, "POLL1234")["description"], "Choose the next community map."
+            )
             self.assertIsNone(database.poll_for_guild(99, "POLL1234"))
             self.assertEqual(database.poll_options("POLL1234"), ["Island", "Ragnarok"])
             self.assertTrue(database.set_poll_message_id("POLL1234", 98765))
             self.assertEqual(database.polls_with_messages_all()[0]["message_id"], 98765)
-            self.assertEqual(database.cast_poll_vote("POLL1234", 7002, 0, "2026-01-01T01:00:00+00:00"), "recorded")
-            self.assertEqual(database.cast_poll_vote("POLL1234", 7002, 1, "2026-01-01T02:00:00+00:00"), "recorded")
+            self.assertEqual(
+                database.cast_poll_vote("POLL1234", 7002, 0, "2026-01-01T01:00:00+00:00"), "recorded"
+            )
+            self.assertEqual(
+                database.cast_poll_vote("POLL1234", 7002, 1, "2026-01-01T02:00:00+00:00"), "recorded"
+            )
             self.assertEqual(database.poll_results("POLL1234"), {1: 1})
-            self.assertEqual(database.cast_poll_vote("POLL1234", 7003, 4, "2026-01-01T03:00:00+00:00"), "invalid_option")
+            self.assertEqual(
+                database.cast_poll_vote("POLL1234", 7003, 4, "2026-01-01T03:00:00+00:00"), "invalid_option"
+            )
             self.assertTrue(database.end_poll("POLL1234", 7001, "2026-01-01T04:00:00+00:00"))
-            self.assertEqual(database.cast_poll_vote("POLL1234", 7003, 0, "2026-01-01T05:00:00+00:00"), "closed")
+            self.assertEqual(
+                database.cast_poll_vote("POLL1234", 7003, 0, "2026-01-01T05:00:00+00:00"), "closed"
+            )
             self.assertEqual(database.polls_with_messages_all()[0]["status"], "ended")
             removed = database.remove_poll("POLL1234", removed_by=7001)
             self.assertEqual(removed["question"], "Which map?")
             self.assertEqual(database.poll_results("POLL1234"), {})
             self.assertIsNone(database.poll_for_guild(42, "POLL1234"))
 
-            database.create_poll(poll_id="EXPIRED1", guild_id=42, channel_id=9200, creator_id=7001, question="Expired?", options_json='["Yes", "No"]', created_at="2026-01-01T00:00:00+00:00", ends_at="2026-01-01T01:00:00+00:00")
-            self.assertEqual(database.cast_poll_vote("EXPIRED1", 7002, 0, "2026-01-01T01:00:00+00:00"), "expired")
+            database.create_poll(
+                poll_id="EXPIRED1",
+                guild_id=42,
+                channel_id=9200,
+                creator_id=7001,
+                question="Expired?",
+                options_json='["Yes", "No"]',
+                created_at="2026-01-01T00:00:00+00:00",
+                ends_at="2026-01-01T01:00:00+00:00",
+            )
+            self.assertEqual(
+                database.cast_poll_vote("EXPIRED1", 7002, 0, "2026-01-01T01:00:00+00:00"), "expired"
+            )
             self.assertEqual(database.poll_for_guild(42, "EXPIRED1")["status"], "ended")
 
     def test_giveaway_entries_and_winner_draw_persist_safely(self):
@@ -1596,19 +2021,29 @@ class CoreTests(unittest.TestCase):
             )
             self.assertTrue(database.set_giveaway_message_id("GIVEAWAY1", 55501))
             self.assertEqual(len(database.active_giveaways(42)), 1)
-            self.assertEqual(database.enter_giveaway(42, "GIVEAWAY1", 7002, "2026-01-01T01:00:00+00:00"), "entered")
-            self.assertEqual(database.enter_giveaway(42, "GIVEAWAY1", 7002, "2026-01-01T01:01:00+00:00"), "already_entered")
-            self.assertEqual(database.enter_giveaway(99, "GIVEAWAY1", 7003, "2026-01-01T02:00:00+00:00"), "missing")
+            self.assertEqual(
+                database.enter_giveaway(42, "GIVEAWAY1", 7002, "2026-01-01T01:00:00+00:00"), "entered"
+            )
+            self.assertEqual(
+                database.enter_giveaway(42, "GIVEAWAY1", 7002, "2026-01-01T01:01:00+00:00"), "already_entered"
+            )
+            self.assertEqual(
+                database.enter_giveaway(99, "GIVEAWAY1", 7003, "2026-01-01T02:00:00+00:00"), "missing"
+            )
             self.assertEqual(database.giveaway_entry_count("GIVEAWAY1"), 1)
             row, winners, state = database.finalize_giveaway(42, "GIVEAWAY1", "2026-01-01T12:00:00+00:00")
             self.assertEqual(state, "not_due")
             self.assertEqual(row["status"], "open")
             self.assertEqual(winners, [])
-            row, winners, state = database.finalize_giveaway(42, "GIVEAWAY1", "2026-01-01T12:00:00+00:00", ended_by=7001, force=True)
+            row, winners, state = database.finalize_giveaway(
+                42, "GIVEAWAY1", "2026-01-01T12:00:00+00:00", ended_by=7001, force=True
+            )
             self.assertEqual(state, "ended")
             self.assertEqual(row["status"], "ended")
             self.assertEqual(winners, [7002])
-            row, winners_again, state = database.finalize_giveaway(42, "GIVEAWAY1", "2026-01-01T13:00:00+00:00", ended_by=7001, force=True)
+            row, winners_again, state = database.finalize_giveaway(
+                42, "GIVEAWAY1", "2026-01-01T13:00:00+00:00", ended_by=7001, force=True
+            )
             self.assertEqual(state, "already_ended")
             self.assertEqual(winners_again, winners)
             self.assertEqual(database.active_giveaways(42), [])
@@ -1629,8 +2064,7 @@ class CoreTests(unittest.TestCase):
                         continue
                     command_factory = decorator.func
                     if not (
-                        isinstance(command_factory.value, ast.Name)
-                        and command_factory.value.id == group
+                        isinstance(command_factory.value, ast.Name) and command_factory.value.id == group
                     ):
                         continue
                     command_name = next(
@@ -1643,8 +2077,13 @@ class CoreTests(unittest.TestCase):
         source = (ROOT / "spinback" / "bot.py").read_text(encoding="utf-8")
         self.assertIn("register_poll_commands(bot, poll_group", source)
         self.assertIn("register_giveaway_commands(bot, giveaway_group", source)
-        self.assertIn("def register_poll_commands", (ROOT / "spinback" / "polls.py").read_text(encoding="utf-8"))
-        self.assertIn("def register_giveaway_commands", (ROOT / "spinback" / "giveaways.py").read_text(encoding="utf-8"))
+        self.assertIn(
+            "def register_poll_commands", (ROOT / "spinback" / "polls.py").read_text(encoding="utf-8")
+        )
+        self.assertIn(
+            "def register_giveaway_commands", (ROOT / "spinback" / "giveaways.py").read_text(encoding="utf-8")
+        )
+
     def test_poll_and_giveaway_dashboards_expose_the_expected_controls(self):
         from spinback.giveaways import GiveawayDashboardView, GiveawayEntryView, GiveawayService
         from spinback.polls import PollDashboardView, PollService, PollSettingsView
@@ -1658,12 +2097,20 @@ class CoreTests(unittest.TestCase):
             giveaway_service = GiveawayService(database)
             giveaway_view = GiveawayDashboardView(giveaway_service, 42, 7001)
             entry_view = GiveawayEntryView(giveaway_service, "GIVEAWAY1")
-        self.assertEqual({item.label for item in poll_view.children}, {"Create Poll", "View Active", "Poll Settings"})
+        self.assertEqual(
+            {item.label for item in poll_view.children}, {"Create Poll", "View Active", "Poll Settings"}
+        )
         self.assertTrue(
             {"Set Default Duration", "Use Command Channel", "Back to Poll Config"}
-            <= {getattr(item, "label", None) for item in poll_settings_view.children if getattr(item, "label", None)}
+            <= {
+                getattr(item, "label", None)
+                for item in poll_settings_view.children
+                if getattr(item, "label", None)
+            }
         )
-        self.assertEqual({item.label for item in giveaway_view.children}, {"Configure Giveaway", "View Active"})
+        self.assertEqual(
+            {item.label for item in giveaway_view.children}, {"Configure Giveaway", "View Active"}
+        )
         self.assertIsNone(entry_view.timeout)
         self.assertEqual(entry_view.children[0].custom_id, "spinback:giveaway:GIVEAWAY1:enter")
 
@@ -1748,7 +2195,9 @@ class CoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
-            database.upsert_config(42, owner_role=11, co_owner_role=12, head_admin_role=13, admin_role=14, moderator_role=15)
+            database.upsert_config(
+                42, owner_role=11, co_owner_role=12, head_admin_role=13, admin_role=14, moderator_role=15
+            )
             database.add_staff_role(42, 15)
             database.add_staff_role(42, 16)
             self.assertEqual(database.ticket_access_role_ids(42), [11, 12, 13, 14, 15, 16])
@@ -1763,8 +2212,9 @@ class CoreTests(unittest.TestCase):
             inactivity_custom_id("unknown", "A1B2C3D4")
 
     def test_inactivity_indicator_accepts_legacy_naive_timestamps(self):
-        from datetime import datetime, timezone
-        naive_now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+        from datetime import datetime
+
+        naive_now = datetime.now(UTC).replace(tzinfo=None).isoformat()
         indicator, duration = inactivity_indicator(naive_now, 24)
         self.assertEqual(indicator, "🟢")
         self.assertTrue(duration.endswith("m"))
@@ -1781,8 +2231,19 @@ class CoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
-            database.upsert_config(42, owner_role=11, co_owner_role=12, head_admin_role=13, admin_role=14, moderator_role=15)
-            database.create_ticket(ticket_id="URGENT", guild_id=42, channel_id=3, owner_id=9, issue="x", region="EU", opened_at="now", last_activity_at="now")
+            database.upsert_config(
+                42, owner_role=11, co_owner_role=12, head_admin_role=13, admin_role=14, moderator_role=15
+            )
+            database.create_ticket(
+                ticket_id="URGENT",
+                guild_id=42,
+                channel_id=3,
+                owner_id=9,
+                issue="x",
+                region="EU",
+                opened_at="now",
+                last_activity_at="now",
+            )
             database.update_ticket("URGENT", urgent_at="now", urgent_by=99)
             config_columns = {row[1] for row in database.connect().execute("PRAGMA table_info(guild_config)")}
             ticket_columns = {row[1] for row in database.connect().execute("PRAGMA table_info(tickets)")}
@@ -1810,16 +2271,27 @@ class CoreTests(unittest.TestCase):
                 yield child
                 pending.extend(ast.iter_child_nodes(child))
 
-        for path in (ROOT / "spinback" / "bot.py", ROOT / "spinback" / "views.py", ROOT / "spinback" / "dashboard_setup.py", ROOT / "spinback" / "tickets.py", ROOT / "spinback" / "commands.py"):
+        for path in (
+            ROOT / "spinback" / "bot.py",
+            ROOT / "spinback" / "views.py",
+            ROOT / "spinback" / "dashboard_setup.py",
+            ROOT / "spinback" / "tickets.py",
+            ROOT / "spinback" / "commands.py",
+        ):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
                 if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     continue
                 calls = [child for child in scoped_nodes(node) if isinstance(child, ast.Call)]
                 defer_lines = [call.lineno for call in calls if call_path(call).endswith("response.defer")]
-                response_lines = [call.lineno for call in calls if call_path(call).endswith("response.send_message")]
+                response_lines = [
+                    call.lineno for call in calls if call_path(call).endswith("response.send_message")
+                ]
                 for defer_line in defer_lines:
-                    self.assertFalse(any(line > defer_line for line in response_lines), f"{path}:{node.name} sends an initial response after deferring")
+                    self.assertFalse(
+                        any(line > defer_line for line in response_lines),
+                        f"{path}:{node.name} sends an initial response after deferring",
+                    )
 
     def test_report_proof_urls_require_absolute_http_or_https(self):
         self.assertTrue(is_http_url("https://evidence.example/report/123"))
@@ -1916,7 +2388,9 @@ class CoreTests(unittest.TestCase):
 
     def test_stale_guild_command_cleanup_runs_after_ready(self):
         source = (ROOT / "spinback" / "bot.py").read_text(encoding="utf-8")
-        setup_hook = source.split("async def setup_hook", 1)[1].split("async def clear_stale_guild_command_copies", 1)[0]
+        setup_hook = source.split("async def setup_hook", 1)[1].split(
+            "async def clear_stale_guild_command_copies", 1
+        )[0]
         self.assertNotIn("for existing_guild in self.guilds", setup_hook)
         self.assertIn("async def clear_stale_guild_command_copies", source)
         self.assertIn("async def on_ready():\n    await bot.clear_stale_guild_command_copies()", source)
@@ -1931,15 +2405,24 @@ class CoreTests(unittest.TestCase):
         views = (ROOT / "spinback" / "views.py").read_text(encoding="utf-8")
         command_access = bot_source.split("def _dashboard_access", 1)[1].split("def dashboard_access", 1)[0]
         view_access = views.split("def authorized", 1)[1].split("async def interaction_check", 1)[0]
-        self.assertLess(command_access.index("interaction.user.id == interaction.guild.owner_id"), command_access.index("config = bot.database.config"))
-        self.assertLess(view_access.index("member.id == guild.owner_id"), view_access.index("config = self.database.config"))
+        self.assertLess(
+            command_access.index("interaction.user.id == interaction.guild.owner_id"),
+            command_access.index("config = bot.database.config"),
+        )
+        self.assertLess(
+            view_access.index("member.id == guild.owner_id"),
+            view_access.index("config = self.database.config"),
+        )
 
     def test_dashboard_is_simple_and_configure_button_follows_selection(self):
         view = DashboardView(object(), None)
         selectors = [item for item in view.children if isinstance(item, discord.ui.Select)]
         buttons = [item for item in view.children if isinstance(item, discord.ui.Button)]
         self.assertEqual(len(selectors), 1)
-        self.assertEqual({item.custom_id for item in buttons}, {"spinback:dashboard:configure", "spinback:dashboard:home", "spinback:dashboard:close"})
+        self.assertEqual(
+            {item.custom_id for item in buttons},
+            {"spinback:dashboard:configure", "spinback:dashboard:home", "spinback:dashboard:close"},
+        )
         configure = next(item for item in buttons if item.custom_id == "spinback:dashboard:configure")
         self.assertTrue(configure.disabled)
         self.assertEqual(configure.label, "Choose an area")
@@ -2021,7 +2504,14 @@ class CoreTests(unittest.TestCase):
     def test_postgres_baseline_includes_closed_ticket_archive_table(self):
         source = (ROOT / "spinback" / "postgres.py").read_text(encoding="utf-8")
         self.assertIn("CREATE TABLE IF NOT EXISTS closed_tickets", source)
-        for column in ("guild BIGINT", "region TEXT", "issue TEXT", "closed_by BIGINT", "reason TEXT", "closed_at TEXT"):
+        for column in (
+            "guild BIGINT",
+            "region TEXT",
+            "issue TEXT",
+            "closed_by BIGINT",
+            "reason TEXT",
+            "closed_at TEXT",
+        ):
             self.assertIn(column, source)
 
     def test_ticket_controls_require_active_records_and_offer_owner_closure_request(self):
@@ -2097,7 +2587,11 @@ class CoreTests(unittest.TestCase):
                 if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.decorator_list:
                     continue
                 command_decorator = next(
-                    (item for item in node.decorator_list if _is_command_decorator(item) and _is_slash_command(item)),
+                    (
+                        item
+                        for item in node.decorator_list
+                        if _is_command_decorator(item) and _is_slash_command(item)
+                    ),
                     None,
                 )
                 if command_decorator is None:
@@ -2109,11 +2603,7 @@ class CoreTests(unittest.TestCase):
                 )
                 if expected is None:
                     continue
-                declared = [
-                    name
-                    for name, _ in tiers
-                    if "default_permissions(%s=True)" % name in source
-                ]
+                declared = [name for name, _ in tiers if f"default_permissions({name}=True)" in source]
                 self.assertIn(
                     expected,
                     declared,
@@ -2140,7 +2630,9 @@ class CoreTests(unittest.TestCase):
                         continue
                     keywords = {keyword.arg: keyword.value for keyword in decorator.keywords if keyword.arg}
                     help_text = keywords.get("description") or keywords.get("help")
-                    self.assertIsInstance(help_text, ast.Constant, f"{path}:{node.name} needs a visible command description")
+                    self.assertIsInstance(
+                        help_text, ast.Constant, f"{path}:{node.name} needs a visible command description"
+                    )
                     self.assertFalse(
                         _contains_emoji(help_text.value),
                         f"{path}:{node.name} description should be plain words, without emoji",
@@ -2155,6 +2647,7 @@ class CoreTests(unittest.TestCase):
                                 f"{path}:{node.name} needs a description for every slash option",
                             )
         self.assertGreater(checked, 60)
+
     def test_every_slash_command_documents_its_options(self):
         files = (
             ROOT / "spinback" / "bot.py",
@@ -2181,6 +2674,7 @@ class CoreTests(unittest.TestCase):
                     )
                     checked += 1
         self.assertGreater(checked, 40)
+
     def test_help_lists_every_section_and_command_from_the_live_tree(self):
         from spinback.bot import bot as runtime_bot
         from spinback.guides import ACCESS_LABELS, SECTIONS, catalog, render_guide
@@ -2192,7 +2686,24 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(len(titles), len(SECTIONS))
         for title in titles:
             self.assertTrue(any(title in name for name, _ in fields), title)
-        for command in ("/help", "/report", "/dashboard", "/info server", "/setup tickets", "/setup welcomer", "/ticket transfer", "/ticket close", "/ticket priority", "/ticket stats", "/poll config", "/giveaway config", "/giveaway end", "/anti-links", "/embed-edit", "/sync"):
+        for command in (
+            "/help",
+            "/report",
+            "/dashboard",
+            "/info server",
+            "/setup tickets",
+            "/setup welcomer",
+            "/ticket transfer",
+            "/ticket close",
+            "/ticket priority",
+            "/ticket stats",
+            "/poll config",
+            "/giveaway config",
+            "/giveaway end",
+            "/anti-links",
+            "/embed-edit",
+            "/sync",
+        ):
             self.assertIn(command, rendered)
         for command in ("/info user", "/info bot", "/avatar", "/slowmode", "/modstats"):
             self.assertIn(command, rendered)

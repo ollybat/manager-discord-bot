@@ -14,6 +14,7 @@ The assistant is optional. Without ANTHROPIC_API_KEY the bot runs exactly as bef
 
 It never grants refunds, items, unbans or anything else only staff can do.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -32,7 +33,13 @@ log = logging.getLogger("spinback-ai")
 DEFAULT_MODEL = "claude-opus-5-5"
 # Models that support server-side refusal fallbacks: if a safety check declines a reply, the API
 # retries it on a suitable model inside the same call instead of leaving the player unanswered.
-FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-fable-5-2", "claude-sonnet-5-5"}
+FALLBACK_MODELS = {
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-fable-5-1",
+    "claude-fable-5-2",
+    "claude-sonnet-5-5",
+}
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 ASSISTANT_NAME = "SpinBack Assistant"
 HISTORY_LIMIT = 40
@@ -116,7 +123,10 @@ REPLY_SCHEMA: dict[str, Any] = {
     "properties": {
         "reply": {"type": "string", "description": "Message posted to the player in the ticket."},
         "needs_staff": {"type": "boolean"},
-        "staff_summary": {"type": "string", "description": "One or two lines for staff; empty when not handing over."},
+        "staff_summary": {
+            "type": "string",
+            "description": "One or two lines for staff; empty when not handing over.",
+        },
         "suggested_priority": {"type": "string", "enum": ["low", "normal", "high", "urgent"]},
     },
     "required": ["reply", "needs_staff", "staff_summary", "suggested_priority"],
@@ -147,7 +157,7 @@ class AssistantSettings:
     reply_delay: float = 4.0
 
     @classmethod
-    def from_env(cls) -> "AssistantSettings":
+    def from_env(cls) -> AssistantSettings:
         try:
             max_replies = int(os.getenv("AI_MAX_REPLIES", "8"))
         except ValueError:
@@ -206,10 +216,17 @@ def is_readable_image(attachment: Any) -> bool:
     content_type = str(getattr(attachment, "content_type", "") or "").split(";")[0].strip().lower()
     if not content_type:
         name = str(getattr(attachment, "filename", "")).lower()
-        content_type = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif",
-                        "webp": "image/webp"}.get(name.rsplit(".", 1)[-1], "")
+        content_type = {
+            "png": "image/png",
+            "jpg": "image/jpeg",
+            "jpeg": "image/jpeg",
+            "gif": "image/gif",
+            "webp": "image/webp",
+        }.get(name.rsplit(".", 1)[-1], "")
     size = int(getattr(attachment, "size", 0) or 0)
-    return content_type in IMAGE_TYPES and 0 < size <= MAX_IMAGE_BYTES and bool(getattr(attachment, "url", ""))
+    return (
+        content_type in IMAGE_TYPES and 0 < size <= MAX_IMAGE_BYTES and bool(getattr(attachment, "url", ""))
+    )
 
 
 def embed_text(item: Any) -> str:
@@ -234,8 +251,12 @@ def format_history(messages: list[Any], owner_id: int, bot_id: int | None) -> Ti
                 text = (text + "\n" + embed_text(item)).strip()
         attachments = getattr(message, "attachments", []) or []
         if attachments:
-            text = (text + f"\n[{len(attachments)} attachment(s): "
-                    + ", ".join(getattr(a, "filename", "file") for a in attachments) + "]").strip()
+            text = (
+                text
+                + f"\n[{len(attachments)} attachment(s): "
+                + ", ".join(getattr(a, "filename", "file") for a in attachments)
+                + "]"
+            ).strip()
             if author_id == owner_id:
                 images.extend(a.url for a in attachments if is_readable_image(a))
         if not text:
@@ -269,15 +290,18 @@ def server_context(database: Any, guild: Any, settings: AssistantSettings, rules
     except Exception:  # wipes are a nice-to-have; never block a reply on them
         wipes = []
     if wipes:
-        parts.append("Scheduled wipes (UTC):\n" + "\n".join(
-            f"- {row['region']}: {row['title']} at {row['scheduled_at']}" for row in wipes[:5]
-        ))
+        parts.append(
+            "Scheduled wipes (UTC):\n"
+            + "\n".join(f"- {row['region']}: {row['title']} at {row['scheduled_at']}" for row in wipes[:5])
+        )
     return "\n\n".join(parts)
 
 
 def user_content(prompt: str, images: list[str]) -> list[dict[str, Any]]:
     """The user turn: screenshots first, then the text that refers to them."""
-    blocks: list[dict[str, Any]] = [{"type": "image", "source": {"type": "url", "url": url}} for url in images]
+    blocks: list[dict[str, Any]] = [
+        {"type": "image", "source": {"type": "url", "url": url}} for url in images
+    ]
     blocks.append({"type": "text", "text": prompt})
     return blocks
 
@@ -305,11 +329,15 @@ class AssistantReplyView(discord.ui.View):
             await interaction.response.send_message("⚠️ This ticket is no longer active.", ephemeral=True)
             return None
         if int(row["owner_id"]) != interaction.user.id:
-            await interaction.response.send_message("🔒 Only the player who opened this ticket can use these buttons.", ephemeral=True)
+            await interaction.response.send_message(
+                "🔒 Only the player who opened this ticket can use these buttons.", ephemeral=True
+            )
             return None
         return row
 
-    @discord.ui.button(label="That fixed it", emoji="✅", style=discord.ButtonStyle.success, custom_id=SOLVED_ID)
+    @discord.ui.button(
+        label="That fixed it", emoji="✅", style=discord.ButtonStyle.success, custom_id=SOLVED_ID
+    )
     async def solved(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         row = await self._owner_row(interaction)
         if row is None:
@@ -320,19 +348,27 @@ class AssistantReplyView(discord.ui.View):
         if row["status"] == "open" and db.request_ticket_close(row["ticket_id"], interaction.user.id):
             db.audit(row["guild_id"], row["ticket_id"], interaction.user.id, "ai_solved")
             await self.tickets.notify_staff(
-                interaction.guild, interaction.channel, row["ticket_id"],
+                interaction.guild,
+                interaction.channel,
+                row["ticket_id"],
                 notice="The player says the AI helper solved it — this ticket is ready to close",
             )
-        await interaction.followup.send("🎉 Glad that sorted it! Staff will close this ticket shortly.", ephemeral=True)
+        await interaction.followup.send(
+            "🎉 Glad that sorted it! Staff will close this ticket shortly.", ephemeral=True
+        )
 
-    @discord.ui.button(label="Talk to staff", emoji="🙋", style=discord.ButtonStyle.secondary, custom_id=STAFF_ID)
+    @discord.ui.button(
+        label="Talk to staff", emoji="🙋", style=discord.ButtonStyle.secondary, custom_id=STAFF_ID
+    )
     async def staff(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         row = await self._owner_row(interaction)
         if row is None:
             return
         db = self.tickets.db
         if db.ticket_ai(row["ticket_id"])["handed_off_at"]:
-            return await interaction.response.send_message("🙋 Staff already know you need them — they will reply here.", ephemeral=True)
+            return await interaction.response.send_message(
+                "🙋 Staff already know you need them — they will reply here.", ephemeral=True
+            )
         await interaction.response.defer(ephemeral=True)
         db.mark_ticket_ai_handed_off(row["ticket_id"])
         db.audit(row["guild_id"], row["ticket_id"], interaction.user.id, "ai_staff_requested")
@@ -344,23 +380,33 @@ class AssistantReplyView(discord.ui.View):
             except Exception:
                 log.warning("Could not summarise ticket %s for the staff hand-over", row["ticket_id"])
         await self.tickets.notify_staff(
-            interaction.guild, interaction.channel, row["ticket_id"], notice="The player asked to talk to staff",
+            interaction.guild,
+            interaction.channel,
+            row["ticket_id"],
+            notice="The player asked to talk to staff",
         )
         if summary:
             try:
                 await interaction.channel.send(
-                    embed=discord.Embed(title="📝 For staff", description=summary[:4000], colour=discord.Colour.teal()),
+                    embed=discord.Embed(
+                        title="📝 For staff", description=summary[:4000], colour=discord.Colour.teal()
+                    ),
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
             except discord.DiscordException:
                 log.warning("Could not post the hand-over summary in %s", interaction.channel.id)
-        await interaction.followup.send("🙋 Staff have been notified and will reply here. You can keep adding details meanwhile.", ephemeral=True)
+        await interaction.followup.send(
+            "🙋 Staff have been notified and will reply here. You can keep adding details meanwhile.",
+            ephemeral=True,
+        )
 
 
 class TicketAssistant:
     """Talks to Claude for ticket replies, staff summaries and staff drafts."""
 
-    def __init__(self, database: Any, rules_text=None, settings: AssistantSettings | None = None, rce: Any = None) -> None:
+    def __init__(
+        self, database: Any, rules_text=None, settings: AssistantSettings | None = None, rce: Any = None
+    ) -> None:
         self.db = database
         self.rce = rce
         self.rules_text = rules_text
@@ -387,10 +433,14 @@ class TicketAssistant:
 
     async def _create(self, params: dict[str, Any]):
         if self.settings.model in FALLBACK_MODELS:
-            return await self.client().beta.messages.create(betas=[FALLBACK_BETA], fallbacks="default", **params)
+            return await self.client().beta.messages.create(
+                betas=[FALLBACK_BETA], fallbacks="default", **params
+            )
         return await self.client().messages.create(**params)
 
-    async def _ask(self, system: str, prompt: str, *, images: list[str] | None = None, structured: bool) -> str:
+    async def _ask(
+        self, system: str, prompt: str, *, images: list[str] | None = None, structured: bool
+    ) -> str:
         import anthropic
 
         params: dict[str, Any] = {
@@ -433,11 +483,25 @@ class TicketAssistant:
         if row["status"] != "open" or row["claimed_by"]:
             return False
         state = self.db.ticket_ai(row["ticket_id"])
-        return not state["paused"] and not state["handed_off_at"] and state["replies"] < self.settings.max_replies
+        return (
+            not state["paused"]
+            and not state["handed_off_at"]
+            and state["replies"] < self.settings.max_replies
+        )
 
-    def _prompt(self, guild: Any, row: Any, history: TicketHistory, ask: str, *, with_context: bool = True) -> str:
-        context = f"<server_information>\n{server_context(self.db, guild, self.settings, self.rules_text)}\n</server_information>\n\n" if with_context else ""
-        pictures = f" The player attached {len(history.images)} screenshot(s), shown above." if history.images else ""
+    def _prompt(
+        self, guild: Any, row: Any, history: TicketHistory, ask: str, *, with_context: bool = True
+    ) -> str:
+        context = (
+            f"<server_information>\n{server_context(self.db, guild, self.settings, self.rules_text)}\n</server_information>\n\n"
+            if with_context
+            else ""
+        )
+        pictures = (
+            f" The player attached {len(history.images)} screenshot(s), shown above."
+            if history.images
+            else ""
+        )
         if history.profile:
             context += f"<player_profile source=\"RCE bot\">\n{history.profile}\n</player_profile>\n\n"
         return (
@@ -472,7 +536,9 @@ class TicketAssistant:
                 history.profile = profile.for_ai()
         return history
 
-    def schedule(self, channel: discord.TextChannel, row: Any, on_answer=None, *, delay: float | None = None) -> asyncio.Task | None:
+    def schedule(
+        self, channel: discord.TextChannel, row: Any, on_answer=None, *, delay: float | None = None
+    ) -> asyncio.Task | None:
         """Reply after a short pause, so a player who sends several quick messages gets one answer."""
         if not self.can_reply(row):
             return None
@@ -496,7 +562,9 @@ class TicketAssistant:
         self._waiting[channel.id] = task
         return task
 
-    async def respond(self, channel: discord.TextChannel, row: Any, on_answer=None, view_factory=None) -> bool:
+    async def respond(
+        self, channel: discord.TextChannel, row: Any, on_answer=None, view_factory=None
+    ) -> bool:
         """Post one assistant reply in a ticket. Returns True when something was posted."""
         if not self.can_reply(row):
             return False
@@ -539,10 +607,19 @@ class TicketAssistant:
         except discord.DiscordException:
             log.exception("Could not post the assistant reply in channel %s", channel.id)
             return False
-        self.db.audit(row["guild_id"], row["ticket_id"], 0, "ai_reply", json.dumps({
-            "needs_staff": answer.needs_staff, "suggested_priority": answer.suggested_priority,
-            "images": len(history.images),
-        }))
+        self.db.audit(
+            row["guild_id"],
+            row["ticket_id"],
+            0,
+            "ai_reply",
+            json.dumps(
+                {
+                    "needs_staff": answer.needs_staff,
+                    "suggested_priority": answer.suggested_priority,
+                    "images": len(history.images),
+                }
+            ),
+        )
         if on_answer is not None:
             try:
                 await on_answer(channel, row, answer)

@@ -4,6 +4,7 @@ The picture is stored as base64 text so the whole project stays plain text: it s
 copy-paste, diffs, and any tooling that only carries text. bundled_logo_bytes() decodes it
 once and caches the result, so every message reuses a single copy of the bytes.
 """
+
 from __future__ import annotations
 
 import base64

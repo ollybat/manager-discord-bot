@@ -4,6 +4,7 @@ This module is intentionally not selected by the bot runtime. It provides a
 small, explicit connection factory for operators who want to port the schema;
 SQLite remains the production default and DATABASE_PATH is never changed.
 """
+
 from __future__ import annotations
 
 import os
@@ -43,4 +44,8 @@ CREATE TABLE IF NOT EXISTS poll_votes (poll_id TEXT NOT NULL REFERENCES polls(po
 
 def migration_plan() -> list[str]:
     """Describe, without executing, the safe migration boundary."""
-    return ["create missing PostgreSQL tables", "copy only known rows in a transaction", "never modify or delete the SQLite source"]
+    return [
+        "create missing PostgreSQL tables",
+        "copy only known rows in a transaction",
+        "never modify or delete the SQLite source",
+    ]

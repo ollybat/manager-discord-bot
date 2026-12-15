@@ -20,7 +20,9 @@ from spinback.utils import legacy_custom_id, parse_ticket_topic, ticket_topic, u
 
 
 def settings(**overrides):
-    base = dict(api_key_present=True, model="claude-opus-5-5", max_replies=3, server_info="EU 2x wipes Thursday")
+    base = dict(
+        api_key_present=True, model="claude-opus-5-5", max_replies=3, server_info="EU 2x wipes Thursday"
+    )
     base.update(overrides)
     return AssistantSettings(**base)
 
@@ -34,8 +36,15 @@ def make_db(tmp):
 def open_ticket(database, ticket_id="AB12CD34", claimed_by=None, owner_id=7):
     now = utcnow().isoformat()
     database.create_ticket(
-        ticket_id=ticket_id, guild_id=1, channel_id=abs(hash(ticket_id)) % 10**9, owner_id=owner_id, issue="base", region="EU",
-        opened_at=now, last_activity_at=now, details="raided",
+        ticket_id=ticket_id,
+        guild_id=1,
+        channel_id=abs(hash(ticket_id)) % 10**9,
+        owner_id=owner_id,
+        issue="base",
+        region="EU",
+        opened_at=now,
+        last_activity_at=now,
+        details="raided",
     )
     if claimed_by:
         database.update_ticket(ticket_id, claimed_by=claimed_by)
@@ -53,6 +62,7 @@ class FakeChannel:
         async def gen():
             for message in reversed(self._messages[-limit:]):
                 yield message
+
         return gen()
 
     def typing(self):
@@ -62,6 +72,7 @@ class FakeChannel:
 
             async def __aexit__(self_inner, *args):
                 return False
+
         return _Typing()
 
     async def send(self, content=None, **kwargs):
@@ -69,19 +80,34 @@ class FakeChannel:
 
 
 def msg(author_id, text, name="someone"):
-    return SimpleNamespace(author=SimpleNamespace(id=author_id, display_name=name), content=text, embeds=[], attachments=[])
+    return SimpleNamespace(
+        author=SimpleNamespace(id=author_id, display_name=name), content=text, embeds=[], attachments=[]
+    )
 
 
 class AiHelperTests(unittest.TestCase):
     def test_parse_reply_reads_json_and_tolerates_plain_text(self):
-        answer = parse_reply(json.dumps({"reply": "Hi!", "needs_staff": True, "staff_summary": "raid", "suggested_priority": "URGENT"}))
-        self.assertEqual((answer.reply, answer.needs_staff, answer.suggested_priority), ("Hi!", True, "urgent"))
+        answer = parse_reply(
+            json.dumps(
+                {"reply": "Hi!", "needs_staff": True, "staff_summary": "raid", "suggested_priority": "URGENT"}
+            )
+        )
+        self.assertEqual(
+            (answer.reply, answer.needs_staff, answer.suggested_priority), ("Hi!", True, "urgent")
+        )
         self.assertEqual(parse_reply("just text").reply, "just text")
-        self.assertEqual(parse_reply(json.dumps({"reply": "x", "suggested_priority": "weird"})).suggested_priority, "normal")
+        self.assertEqual(
+            parse_reply(json.dumps({"reply": "x", "suggested_priority": "weird"})).suggested_priority,
+            "normal",
+        )
 
     def test_history_labels_player_staff_and_bot(self):
-        history = format_history([msg(7, "my base got wiped"), msg(5, "on it", "Mod"), msg(99, "hello")], owner_id=7, bot_id=99)
-        self.assertEqual(history.text.splitlines(), ["Player: my base got wiped", "Staff (Mod): on it", "Bot: hello"])
+        history = format_history(
+            [msg(7, "my base got wiped"), msg(5, "on it", "Mod"), msg(99, "hello")], owner_id=7, bot_id=99
+        )
+        self.assertEqual(
+            history.text.splitlines(), ["Player: my base got wiped", "Staff (Mod): on it", "Bot: hello"]
+        )
         self.assertEqual(history.images, [])
 
     def test_settings_and_ticket_state_persist(self):
@@ -90,8 +116,11 @@ class AiHelperTests(unittest.TestCase):
             self.assertEqual(database.ai_settings(1), {"enabled": True, "knowledge": ""})
             database.set_ai_settings(1, knowledge="Wipes Thursday 7pm UK")
             database.set_ai_settings(1, enabled=False)
-            self.assertEqual(database.ai_settings(1), {"enabled": False, "knowledge": "Wipes Thursday 7pm UK"})
-            database.count_ticket_ai_reply("T1"); database.count_ticket_ai_reply("T1")
+            self.assertEqual(
+                database.ai_settings(1), {"enabled": False, "knowledge": "Wipes Thursday 7pm UK"}
+            )
+            database.count_ticket_ai_reply("T1")
+            database.count_ticket_ai_reply("T1")
             database.set_ticket_ai_paused("T1", True)
             self.assertEqual(database.ticket_ai("T1")["replies"], 2)
             self.assertTrue(database.ticket_ai("T1")["paused"])
@@ -100,8 +129,15 @@ class AiHelperTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             database = make_db(tmp)
             database.set_ai_settings(1, knowledge="Store: spinback.example")
-            context = server_context(database, SimpleNamespace(id=1, name="SpinBack EU"), settings(), lambda g, s: f"{s} rule text")
-            for needle in ("SpinBack EU", "EU 2x wipes Thursday", "Store: spinback.example", "Game rules:\ngame rule text"):
+            context = server_context(
+                database, SimpleNamespace(id=1, name="SpinBack EU"), settings(), lambda g, s: f"{s} rule text"
+            )
+            for needle in (
+                "SpinBack EU",
+                "EU 2x wipes Thursday",
+                "Store: spinback.example",
+                "Game rules:\ngame rule text",
+            ):
                 self.assertIn(needle, context)
 
     def test_assistant_only_answers_open_unclaimed_tickets_within_limit(self):
@@ -110,7 +146,9 @@ class AiHelperTests(unittest.TestCase):
             row = open_ticket(database)
             assistant = TicketAssistant(database, settings=settings())
             self.assertTrue(assistant.can_reply(row))
-            self.assertFalse(TicketAssistant(database, settings=settings(api_key_present=False)).can_reply(row))
+            self.assertFalse(
+                TicketAssistant(database, settings=settings(api_key_present=False)).can_reply(row)
+            )
             for _ in range(3):
                 database.count_ticket_ai_reply(row["ticket_id"])
             self.assertFalse(assistant.can_reply(row))
@@ -128,8 +166,17 @@ class AiHelperTests(unittest.TestCase):
 
             async def fake_reply(guild, ticket_row, history):
                 seen["history"] = history.text
-                return parse_reply(json.dumps({"reply": "Staff are on the way.", "needs_staff": True,
-                                               "staff_summary": "Raid at G12", "suggested_priority": "high"}))
+                return parse_reply(
+                    json.dumps(
+                        {
+                            "reply": "Staff are on the way.",
+                            "needs_staff": True,
+                            "staff_summary": "Raid at G12",
+                            "suggested_priority": "high",
+                        }
+                    )
+                )
+
             assistant.reply_for = fake_reply
             handed = []
 
@@ -157,6 +204,7 @@ class AiHelperTests(unittest.TestCase):
 
             async def boom(*args):
                 raise RuntimeError("api down")
+
             assistant.reply_for = boom
             channel = FakeChannel([msg(7, "help")])
             self.assertFalse(asyncio.run(assistant.respond(channel, row)))
@@ -170,8 +218,11 @@ def picture(name="shot.png", content_type="image/png", size=1000, url="https://c
 class AiUpgradeTests(unittest.TestCase):
     def test_player_screenshots_are_passed_on_and_other_files_are_not(self):
         player = msg(7, "look")
-        player.attachments = [picture(), picture("clip.mp4", "video/mp4", url="https://cdn.example/clip.mp4"),
-                              picture("huge.png", size=50 * 1024 * 1024, url="https://cdn.example/huge.png")]
+        player.attachments = [
+            picture(),
+            picture("clip.mp4", "video/mp4", url="https://cdn.example/clip.mp4"),
+            picture("huge.png", size=50 * 1024 * 1024, url="https://cdn.example/huge.png"),
+        ]
         staff = msg(5, "staff pic", "Mod")
         staff.attachments = [picture(url="https://cdn.example/staff.png")]
         history = format_history([player, staff], owner_id=7, bot_id=99)
@@ -184,7 +235,9 @@ class AiUpgradeTests(unittest.TestCase):
     def test_bot_form_embeds_are_readable(self):
         form = discord.Embed(title="Ticket", description="Opened by Olly")
         form.add_field(name="Grid Location", value="G12")
-        bot_message = SimpleNamespace(author=SimpleNamespace(id=99), content="", embeds=[form], attachments=[])
+        bot_message = SimpleNamespace(
+            author=SimpleNamespace(id=99), content="", embeds=[form], attachments=[]
+        )
         self.assertIn("Grid Location: G12", format_history([bot_message], 7, 99).text)
 
     def test_unreadable_screenshot_retries_without_pictures(self):
@@ -199,10 +252,17 @@ class AiUpgradeTests(unittest.TestCase):
                 calls.append(params["messages"][0]["content"])
                 if len(calls) == 1:
                     request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-                    raise anthropic.BadRequestError("bad image", response=httpx.Response(400, request=request), body=None)
-                return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="ok")])
+                    raise anthropic.BadRequestError(
+                        "bad image", response=httpx.Response(400, request=request), body=None
+                    )
+                return SimpleNamespace(
+                    stop_reason="end_turn", content=[SimpleNamespace(type="text", text="ok")]
+                )
+
             assistant._create = fake_create
-            text = asyncio.run(assistant._ask("sys", "hi", images=["https://cdn.example/x.png"], structured=False))
+            text = asyncio.run(
+                assistant._ask("sys", "hi", images=["https://cdn.example/x.png"], structured=False)
+            )
             self.assertEqual(text, "ok")
             self.assertEqual(calls[0][0]["type"], "image")
             self.assertEqual([block["type"] for block in calls[1]], ["text"])
@@ -217,6 +277,7 @@ class AiUpgradeTests(unittest.TestCase):
             async def fake_respond(channel, ticket_row, on_answer=None, view_factory=None):
                 replies.append(ticket_row["ticket_id"])
                 return True
+
             assistant.respond = fake_respond
             channel = SimpleNamespace(id=row["channel_id"])
 
@@ -225,6 +286,7 @@ class AiUpgradeTests(unittest.TestCase):
                     assistant.schedule(channel, row)
                     await asyncio.sleep(0.01)
                 await asyncio.sleep(0.15)
+
             asyncio.run(burst())
             self.assertEqual(replies, [row["ticket_id"]])
 
@@ -234,13 +296,26 @@ class AiUpgradeTests(unittest.TestCase):
             row = open_ticket(database)
             assistant = TicketAssistant(database, settings=settings())
             assistant.view_factory = lambda: "VIEW"
-            answers = iter([
-                {"reply": "Try relogging.", "needs_staff": False, "staff_summary": "", "suggested_priority": "low"},
-                {"reply": "Staff are coming.", "needs_staff": True, "staff_summary": "x", "suggested_priority": "normal"},
-            ])
+            answers = iter(
+                [
+                    {
+                        "reply": "Try relogging.",
+                        "needs_staff": False,
+                        "staff_summary": "",
+                        "suggested_priority": "low",
+                    },
+                    {
+                        "reply": "Staff are coming.",
+                        "needs_staff": True,
+                        "staff_summary": "x",
+                        "suggested_priority": "normal",
+                    },
+                ]
+            )
 
             async def fake_reply(guild, ticket_row, history):
                 return parse_reply(json.dumps(next(answers)))
+
             assistant.reply_for = fake_reply
             channel = FakeChannel([msg(7, "lag")])
             channel.id = row["channel_id"]
@@ -257,7 +332,17 @@ class AiUpgradeTests(unittest.TestCase):
 
             async def slow_reply(guild, ticket_row, history):
                 database.update_ticket(ticket_row["ticket_id"], claimed_by=5)
-                return parse_reply(json.dumps({"reply": "hi", "needs_staff": False, "staff_summary": "", "suggested_priority": "low"}))
+                return parse_reply(
+                    json.dumps(
+                        {
+                            "reply": "hi",
+                            "needs_staff": False,
+                            "staff_summary": "",
+                            "suggested_priority": "low",
+                        }
+                    )
+                )
+
             assistant.reply_for = slow_reply
             channel = FakeChannel([msg(7, "hello")])
             channel.id = row["channel_id"]
@@ -265,8 +350,8 @@ class AiUpgradeTests(unittest.TestCase):
             self.assertEqual(channel.sent, [])
 
     def test_urgent_reports_raise_priority_and_hand_over(self):
-        from spinback.tickets import TicketService
         from spinback.ai import AssistantReply
+        from spinback.tickets import TicketService
 
         with tempfile.TemporaryDirectory() as tmp:
             database = make_db(tmp)
@@ -281,16 +366,25 @@ class AiUpgradeTests(unittest.TestCase):
             async def rename(channel, ticket_row=None, priority=None):
                 renamed.append(priority)
                 return True
+
             service.notify_staff = notify
             service.sync_channel_name = rename
             channel = FakeChannel([])
-            asyncio.run(service.on_assistant_answer(channel, row, AssistantReply("on it", True, "Raid now at G12", "urgent")))
+            asyncio.run(
+                service.on_assistant_answer(
+                    channel, row, AssistantReply("on it", True, "Raid now at G12", "urgent")
+                )
+            )
             self.assertEqual(database.ticket(row["ticket_id"])["priority"], "urgent")
             self.assertEqual(renamed, ["urgent"])
             self.assertIn("urgent priority", pings[0])
             self.assertIn("Raid now at G12", channel.sent[0][0])
             # A lower suggestion never downgrades what staff or the player set.
-            asyncio.run(service.on_assistant_answer(channel, database.ticket(row["ticket_id"]), AssistantReply("ok", False, "", "high")))
+            asyncio.run(
+                service.on_assistant_answer(
+                    channel, database.ticket(row["ticket_id"]), AssistantReply("ok", False, "", "high")
+                )
+            )
             self.assertEqual(database.ticket(row["ticket_id"])["priority"], "urgent")
 
     def test_reply_buttons_are_owner_only_and_solved_requests_closure(self):
@@ -304,6 +398,7 @@ class AiUpgradeTests(unittest.TestCase):
 
             async def notify(*args, **kwargs):
                 return True
+
             service.notify_staff = notify
 
             class Response:
@@ -324,18 +419,26 @@ class AiUpgradeTests(unittest.TestCase):
                     self.messages.append(text)
 
             def interaction(user_id):
-                return SimpleNamespace(channel=SimpleNamespace(id=row["channel_id"]), guild=SimpleNamespace(id=1),
-                                       user=SimpleNamespace(id=user_id), response=Response(), followup=Followup())
+                return SimpleNamespace(
+                    channel=SimpleNamespace(id=row["channel_id"]),
+                    guild=SimpleNamespace(id=1),
+                    user=SimpleNamespace(id=user_id),
+                    response=Response(),
+                    followup=Followup(),
+                )
 
             async def run():
                 view = AssistantReplyView(service)
-                self.assertEqual({item.custom_id for item in view.children}, {"spinback:ai:solved", "spinback:ai:staff"})
+                self.assertEqual(
+                    {item.custom_id for item in view.children}, {"spinback:ai:solved", "spinback:ai:staff"}
+                )
                 stranger = interaction(123)
                 await view.solved.callback(stranger)
                 self.assertIn("Only the player", stranger.response.messages[0])
                 owner = interaction(7)
                 await view.solved.callback(owner)
                 self.assertIn("Glad that sorted it", owner.followup.messages[0])
+
             asyncio.run(run())
             self.assertEqual(database.ticket(row["ticket_id"])["status"], "close_requested")
             self.assertIsNotNone(database.ticket_ai(row["ticket_id"])["handed_off_at"])
