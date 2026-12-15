@@ -582,6 +582,7 @@ def register_giveaway_commands(bot, giveaway_group, *, admin) -> None:
         description="List this server's active giveaways with entry counts",
     )
     @app_commands.guild_only()
+    @app_commands.default_permissions(manage_guild=True)
     @admin()
     @app_commands.describe(limit="How many giveaways to show (1–25)")
     async def giveaway_list(
@@ -632,6 +633,7 @@ def register_giveaway_commands(bot, giveaway_group, *, admin) -> None:
         name="config",
         description="Open the private giveaway setup and active list",
     )
+    @app_commands.default_permissions(manage_guild=True)
     @app_commands.guild_only()
     @admin()
     async def giveaway_config(interaction: discord.Interaction) -> None:
@@ -655,6 +657,7 @@ def register_giveaway_commands(bot, giveaway_group, *, admin) -> None:
         description="End an active giveaway and draw its winners now",
     )
     @app_commands.guild_only()
+    @app_commands.default_permissions(manage_guild=True)
     @admin()
     @app_commands.describe(giveaway_id="Start typing to pick an active giveaway, or paste its ID")
     async def giveaway_end(interaction: discord.Interaction, giveaway_id: str) -> None:
