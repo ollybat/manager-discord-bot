@@ -676,7 +676,8 @@ class SpinBackFeatureTests(unittest.TestCase):
             self.assertEqual(database.rules_emojis(3), {})
 
     def test_ticket_panel_follows_the_support_design(self):
-        from spinback.embeds import PANEL_COLOUR, TICKET_PANEL_CATEGORIES, support_panel
+        from spinback.embeds import TICKET_PANEL_CATEGORIES, support_panel
+        from spinback.theme import NEON_CYAN
         from spinback.utils import utcnow
 
         class FakeEmoji:
@@ -691,12 +692,15 @@ class SpinBackFeatureTests(unittest.TestCase):
 
             guild = SimpleNamespace(id=3, name="SpinBack 5X [EU]", emojis=[FakeEmoji()])
             panel = support_panel(guild, database)
-            self.assertEqual(panel.title, "📩 SpinBack - Support")
-            self.assertEqual(panel.colour, PANEL_COLOUR)
-            self.assertEqual(
-                panel.footer.text,
-                f"<:spinback:9> Support - SpinBack 5X [EU] • {utcnow().year}",
-            )
+            # Matches the approved design screenshot exactly.
+            self.assertEqual(panel.title, "📩 Spinback - Support")
+            self.assertEqual(panel.colour.value, 0x00FFFF)
+            self.assertEqual(panel.colour, NEON_CYAN)
+            self.assertEqual(panel.footer.text, f"Support - SpinBack 5X [EU] • {utcnow().year}")
+            self.assertEqual(panel.footer.icon_url, "attachment://spinback-logo.jpg")
+            self.assertIsNone(panel.image.url)
+            self.assertIn("**🏡 Ticket Base**", panel.description)
+            self.assertIn("For any bug/glich found in-game or with ours bots", panel.description)
             for emoji, heading, details in TICKET_PANEL_CATEGORIES:
                 self.assertIn(f"**{emoji} {heading}**\n{details}", panel.description)
             self.assertIn("plz select one of the following choices", panel.description)
@@ -706,7 +710,7 @@ class SpinBackFeatureTests(unittest.TestCase):
             plain = support_panel(SimpleNamespace(id=4, name="Other Server", emojis=[]), database)
             self.assertEqual(
                 plain.footer.text,
-                f"🏓 Support - Other Server • {utcnow().year}",
+                f"Support - Other Server • {utcnow().year}",
             )
 
     def test_panels_and_messages_carry_the_server_logo(self):
@@ -718,7 +722,7 @@ class SpinBackFeatureTests(unittest.TestCase):
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
             guild = SimpleNamespace(id=8, name="SpinBack 5X [EU]", emojis=[], member_count=3)
-            self.assertEqual(support_panel(guild, database).image.url, "attachment://spinback-logo.jpg")
+            self.assertEqual(support_panel(guild, database).footer.icon_url, "attachment://spinback-logo.jpg")
             ticket = ticket_embed("general", "NA", "Gamertag: Oll", guild_id=8, database=database)
             self.assertEqual(ticket.thumbnail.url, "attachment://spinback-logo.jpg")
             member = SimpleNamespace(mention="<@1>", display_name="Oll")
@@ -735,7 +739,7 @@ class SpinBackFeatureTests(unittest.TestCase):
                 8, b"\x89PNG\r\n\x1a\n" + b"mine-picture", "spinback-logo.png", "image/png"
             )
             uploaded = support_panel(guild, database)
-            self.assertEqual(uploaded.image.url, "attachment://spinback-logo.png")
+            self.assertEqual(uploaded.footer.icon_url, "attachment://spinback-logo.png")
             self.assertEqual(logo.logo_file(8, database).filename, "spinback-logo.png")
             uploaded_ticket = ticket_embed("general", "EU", "Detail: x", guild_id=8, database=database)
             self.assertEqual(uploaded_ticket.thumbnail.url, "attachment://spinback-logo.png")

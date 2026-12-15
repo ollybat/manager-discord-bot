@@ -2480,7 +2480,7 @@ class CoreTests(unittest.TestCase):
         ):
             self.assertIn(detail, embeds)
         self.assertIn("TICKET_PANEL_CATEGORIES", panel)
-        self.assertIn("PANEL_COLOUR", panel)
+        self.assertIn("NEON_CYAN", panel)
         self.assertNotIn("Support Status", panel)
         self.assertNotIn("inline=True", panel)
         self.assertIn("class TicketTypeSelect", views)

@@ -452,7 +452,7 @@ class TicketTypeSelect(discord.ui.Select):
             discord.SelectOption(label=f"Ticket {k.title()}", value=k, emoji=e, description=d)
             for k, e, d in [
                 ("general", "📄", "Requests and questions not covered by another category"),
-                ("base", "🏠", "Questions or problems about your base or area"),
+                ("base", "🏡", "Questions or problems about your base or area"),
                 ("clan", "👥", "Clan requests or specific clan-related problems"),
                 ("shop", "💎", "Questions about the store, products, or purchases"),
                 ("raid", "⚠️", "Bounty raids and other raid-related issues"),

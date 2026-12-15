@@ -8,7 +8,7 @@ from . import logo
 from .brand import BRAND_NAME, BRAND_SHORT, RULES_EMBLEM_NAMES
 from .database import Database
 from .stats import MONTH_WINDOW_DAYS, RECENT_WINDOW_DAYS, TicketStats, format_duration
-from .theme import AZURE, BLUE, CYAN, ICE, MUTED, NAVY, SKY, STEEL
+from .theme import AZURE, BLUE, CYAN, ICE, MUTED, NAVY, NEON_CYAN, SKY, STEEL
 from .utils import PRIORITY_LABELS, region_display, server_emoji, utcnow
 
 PANEL_COLOUR = SKY
@@ -28,7 +28,7 @@ def embed(title: str, description: str, colour: discord.Colour = BLUE) -> discor
     return discord.Embed(title=title, description=description, colour=colour)
 
 
-TICKET_PANEL_TITLE = "📩 SpinBack - Support"
+TICKET_PANEL_TITLE = "📩 Spinback - Support"
 TICKET_PANEL_INTRO = (
     "For any issue you encounter or questions you have plz select one of the following choices."
 )
@@ -39,14 +39,14 @@ TICKET_PANEL_HELP = (
 TICKET_PANEL_CATEGORIES: tuple[tuple[str, str, str], ...] = (
     ("📄", "Ticket General", "For any request or question that is not specified in the following categories"),
     (
-        "🏠",
+        "🏡",
         "Ticket Base",
         "Any questions or problems related to your base or your area can be discussed in this ticket",
     ),
     ("👥", "Ticket Clan", "Ticket made to respond to clan requests or possible specific problems"),
     ("💎", "Ticket Shop", "Information about our online store or any product"),
     ("⚠️", "Ticket Raid", "Ticket made for bounty raid or raid related problems"),
-    ("🐛", "Ticket Bug", "For any bug/glitch found in-game or with ours bots"),
+    ("🐛", "Ticket Bug", "For any bug/glich found in-game or with ours bots"),
 )
 """The public ticket panel's category lines: emoji, bold heading, and the line under it."""
 
@@ -64,10 +64,12 @@ def support_panel(guild: discord.Guild, database: Database) -> discord.Embed:
     for emoji, heading, details in TICKET_PANEL_CATEGORIES:
         lines.append(f"**{emoji} {heading}**")
         lines.append(details)
-    result = embed(TICKET_PANEL_TITLE, "\n".join(lines), PANEL_COLOUR)
+    result = embed(TICKET_PANEL_TITLE, "\n".join(lines), NEON_CYAN)
     name = guild.name if guild is not None else BRAND_SHORT
-    result.set_footer(text=f"{ticket_panel_emblem(guild)} Support - {name} • {year}")
-    result.set_image(url=logo.guild_logo_url(getattr(guild, "id", 0), database))
+    # As in the approved design: the server logo sits small in the footer, with no big image.
+    result.set_footer(
+        text=f"Support - {name} • {year}", icon_url=logo.guild_logo_url(getattr(guild, "id", 0), database)
+    )
     return result
 
 
