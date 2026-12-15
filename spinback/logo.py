@@ -14,7 +14,7 @@ import discord
 
 from .brand_logo import LOGO_CONTENT_TYPE, LOGO_FILENAME, LOGO_HEIGHT, LOGO_WIDTH, bundled_logo_bytes
 
-log = logging.getLogger("grid-a1-logo")
+log = logging.getLogger("spinback-logo")
 
 MAX_LOGO_BYTES = 512 * 1024
 MAX_LOGO_KB = MAX_LOGO_BYTES // 1024

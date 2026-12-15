@@ -63,7 +63,7 @@ class DashboardSelect(discord.ui.Select):
         super().__init__(
             placeholder="Choose an area to view or set up…",
             options=[discord.SelectOption(label=label, value=value, description=description, emoji=emoji) for value, label, description, emoji in self.OPTIONS],
-            custom_id="grid-a1:dashboard:module",
+            custom_id="spinback:dashboard:module",
             row=0,
         )
 
@@ -97,7 +97,7 @@ class DashboardView(discord.ui.View):
             enabled = False
             label = "Server owner only"
         for item in self.children:
-            if isinstance(item, discord.ui.Button) and item.custom_id == "grid-a1:dashboard:configure":
+            if isinstance(item, discord.ui.Button) and item.custom_id == "spinback:dashboard:configure":
                 item.label = label
                 item.disabled = not enabled
 
@@ -222,20 +222,20 @@ class DashboardView(discord.ui.View):
         wizard = wizard_cls(self, interaction.guild)
         await interaction.response.edit_message(embed=wizard.progress_embed(), view=wizard)
 
-    @discord.ui.button(label="Set up section", style=discord.ButtonStyle.primary, emoji="⚙️", row=1, custom_id="grid-a1:dashboard:configure", disabled=True)
+    @discord.ui.button(label="Set up section", style=discord.ButtonStyle.primary, emoji="⚙️", row=1, custom_id="spinback:dashboard:configure", disabled=True)
     async def configure_selected(self, interaction: discord.Interaction, button: discord.ui.Button):
         wizard_name = self.CONFIG_WIZARDS.get(self.selected_module)
         if not wizard_name:
             return await interaction.response.send_message("👆 Choose a setup area from the dropdown first.", ephemeral=True)
         await self._configure(interaction, wizard_name)
 
-    @discord.ui.button(label="Home / refresh", style=discord.ButtonStyle.secondary, emoji="🏠", row=1, custom_id="grid-a1:dashboard:home")
+    @discord.ui.button(label="Home / refresh", style=discord.ButtonStyle.secondary, emoji="🏠", row=1, custom_id="spinback:dashboard:home")
     async def home(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.selected_module = None
         self._sync_configure_button()
         await interaction.response.edit_message(embed=self.dashboard_embed(interaction.guild), view=self)
 
-    @discord.ui.button(label="Close", style=discord.ButtonStyle.secondary, emoji="✖️", row=1, custom_id="grid-a1:dashboard:close")
+    @discord.ui.button(label="Close", style=discord.ButtonStyle.secondary, emoji="✖️", row=1, custom_id="spinback:dashboard:close")
     async def close(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.edit_message(content="💜 Dashboard closed.", embed=None, view=None)
 
@@ -250,7 +250,7 @@ class RegionSelect(discord.ui.Select):
         super().__init__(
             placeholder="Choose your region …",
             options=options,
-            custom_id="grid-a1:ticket:region",
+            custom_id="spinback:ticket:region",
         )
     async def callback(self, interaction: discord.Interaction): await interaction.response.send_modal(DetailsModal(self.service, self.issue, self.label, self.values[0]))
 
@@ -261,7 +261,7 @@ class TicketTypeSelect(discord.ui.Select):
     def __init__(self, service: TicketService):
         self.service = service
         options = [discord.SelectOption(label=f"Ticket {k.title()}", value=k, emoji=e, description=d) for k,e,d in [("general","📄","Requests and questions not covered by another category"),("base","🏠","Questions or problems about your base or area"),("clan","👥","Clan requests or specific clan-related problems"),("shop","💎","Questions about the store, products, or purchases"),("raid","⚠️","Bounty raids and other raid-related issues"),("bug","🐛","Bugs or glitches in-game or with our bots"),("reimburse","🧾","Reimbursement for items, progress, or in-game losses")]]
-        super().__init__(placeholder="Select your issue type ...", options=options, custom_id="grid-a1:ticket:type")
+        super().__init__(placeholder="Select your issue type ...", options=options, custom_id="spinback:ticket:type")
     async def callback(self, interaction: discord.Interaction):
         option = next(x for x in self.options if x.value == self.values[0])
         prompt = embed(
@@ -288,7 +288,7 @@ class VerifyPanel(discord.ui.View):
     """Persistent neon-purple verification panel."""
     def __init__(self, database):
         super().__init__(timeout=None); self.database = database
-    @discord.ui.button(label="Start verification", style=discord.ButtonStyle.primary, emoji="💜", custom_id="grid-a1:verify:start")
+    @discord.ui.button(label="Start verification", style=discord.ButtonStyle.primary, emoji="💜", custom_id="spinback:verify:start")
     async def verify(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer(ephemeral=True)
         if not interaction.guild or not isinstance(interaction.user, discord.Member): return await interaction.followup.send("❌ Verification is only available inside the server.", ephemeral=True)
@@ -365,7 +365,7 @@ class OwnerInactivityView(discord.ui.View):
         if not active_ticket_owner(row, interaction.user.id):
             await interaction.response.send_message("⏰ This inactivity action is no longer available.", ephemeral=True); return False
         return True
-    @discord.ui.button(label="Keep ticket open", style=discord.ButtonStyle.success, emoji="🟢", custom_id="grid-a1:inactive:keep")
+    @discord.ui.button(label="Keep ticket open", style=discord.ButtonStyle.success, emoji="🟢", custom_id="spinback:inactive:keep")
     async def keep(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._owner_check(interaction): return
         if not interaction.response.is_done(): await interaction.response.defer(ephemeral=True)
@@ -387,7 +387,7 @@ class OwnerInactivityView(discord.ui.View):
             )
         message = '✅ The ticket will stay open.' + (' Staff were notified.' if notified else ' I could not notify staff; please message them in the ticket if you need help.')
         await interaction.followup.send(message, ephemeral=True)
-    @discord.ui.button(label="Request another staff member", style=discord.ButtonStyle.secondary, emoji="🙋", custom_id="grid-a1:inactive:staff")
+    @discord.ui.button(label="Request another staff member", style=discord.ButtonStyle.secondary, emoji="🙋", custom_id="spinback:inactive:staff")
     async def staff(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._owner_check(interaction): return
         if not interaction.response.is_done(): await interaction.response.defer(ephemeral=True)
@@ -409,7 +409,7 @@ class OwnerInactivityView(discord.ui.View):
             )
         message = '✅ Your request was recorded.' + (' Staff were notified in the ticket.' if notified else ' The request was recorded, but I could not notify staff; please try again or contact them directly.')
         await interaction.followup.send(message, ephemeral=True)
-    @discord.ui.button(label="Close ticket", style=discord.ButtonStyle.danger, emoji="🔒", custom_id="grid-a1:inactive:close")
+    @discord.ui.button(label="Close ticket", style=discord.ButtonStyle.danger, emoji="🔒", custom_id="spinback:inactive:close")
     async def close(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._owner_check(interaction): return
         await self.service.close_owner_from_dm(interaction, self.ticket_id, "Closed by ticket owner from inactivity notice")
@@ -433,19 +433,19 @@ class TicketFeedbackView(discord.ui.View):
             log.exception("Could not record feedback for ticket %s", self.ticket_id)
             return await interaction.followup.send("⚠️ I could not save your rating. Please try again later.", ephemeral=True)
         await interaction.followup.send(f"{'⭐' * score} Thanks — your rating of **{score}/5** was recorded. Tap another star to change it.", ephemeral=True)
-    @discord.ui.button(label="1", emoji="⭐", style=discord.ButtonStyle.danger, custom_id="grid-a1:feedback:1")
+    @discord.ui.button(label="1", emoji="⭐", style=discord.ButtonStyle.danger, custom_id="spinback:feedback:1")
     async def rate_one(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._rate(interaction, 1)
-    @discord.ui.button(label="2", emoji="⭐", style=discord.ButtonStyle.secondary, custom_id="grid-a1:feedback:2")
+    @discord.ui.button(label="2", emoji="⭐", style=discord.ButtonStyle.secondary, custom_id="spinback:feedback:2")
     async def rate_two(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._rate(interaction, 2)
-    @discord.ui.button(label="3", emoji="⭐", style=discord.ButtonStyle.secondary, custom_id="grid-a1:feedback:3")
+    @discord.ui.button(label="3", emoji="⭐", style=discord.ButtonStyle.secondary, custom_id="spinback:feedback:3")
     async def rate_three(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._rate(interaction, 3)
-    @discord.ui.button(label="4", emoji="⭐", style=discord.ButtonStyle.success, custom_id="grid-a1:feedback:4")
+    @discord.ui.button(label="4", emoji="⭐", style=discord.ButtonStyle.success, custom_id="spinback:feedback:4")
     async def rate_four(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._rate(interaction, 4)
-    @discord.ui.button(label="5", emoji="⭐", style=discord.ButtonStyle.success, custom_id="grid-a1:feedback:5")
+    @discord.ui.button(label="5", emoji="⭐", style=discord.ButtonStyle.success, custom_id="spinback:feedback:5")
     async def rate_five(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._rate(interaction, 5)
 
@@ -459,9 +459,9 @@ class TicketControls(discord.ui.View):
         if not row:
             await interaction.response.send_message('⚠️ This ticket is already closed or unavailable.', ephemeral=True); return False
         return True
-    @discord.ui.button(label="Staff claim", style=discord.ButtonStyle.primary, emoji="🙋", row=0, custom_id="grid-a1:ticket:claim")
+    @discord.ui.button(label="Staff claim", style=discord.ButtonStyle.primary, emoji="🙋", row=0, custom_id="spinback:ticket:claim")
     async def claim_button(self, interaction: discord.Interaction, button: discord.ui.Button): await claim(interaction, self.service)
-    @discord.ui.button(label="Urgent help", style=discord.ButtonStyle.danger, emoji="🚨", row=0, custom_id="grid-a1:ticket:urgent")
+    @discord.ui.button(label="Urgent help", style=discord.ButtonStyle.danger, emoji="🚨", row=0, custom_id="spinback:ticket:urgent")
     async def urgent_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         row = self.service.db.ticket_by_channel(interaction.channel.id)
         if not row: return await interaction.response.send_message("⚠️ This ticket is no longer active.", ephemeral=True)
@@ -487,7 +487,7 @@ class TicketControls(discord.ui.View):
             return await interaction.followup.send("⚠️ I could not notify the configured staff roles. Please contact staff directly.", ephemeral=True)
         self.service.db.update_ticket(row["ticket_id"], urgent_at=now.isoformat(), urgent_by=interaction.user.id)
         await interaction.followup.send("🚨 Staff were notified. Please stay available in this ticket.", ephemeral=True)
-    @discord.ui.button(label="Check in", style=discord.ButtonStyle.success, emoji="🟢", row=0, custom_id="grid-a1:ticket:keep-open")
+    @discord.ui.button(label="Check in", style=discord.ButtonStyle.success, emoji="🟢", row=0, custom_id="spinback:ticket:keep-open")
     async def keep_open(self, interaction: discord.Interaction, button: discord.ui.Button):
         row = self.service.db.ticket_by_channel(interaction.channel.id)
         if not row:
@@ -498,7 +498,7 @@ class TicketControls(discord.ui.View):
             return await interaction.response.send_message('⚠️ This ticket is no longer active.', ephemeral=True)
         self.service.db.audit(row['guild_id'], row['ticket_id'], interaction.user.id, 'ticket_kept_open')
         await interaction.response.send_message('✅ Your ticket will stay open. Thanks for checking in!', ephemeral=True)
-    @discord.ui.button(label="Request staff", style=discord.ButtonStyle.secondary, emoji="🙋", row=1, custom_id="grid-a1:ticket:request-staff")
+    @discord.ui.button(label="Request staff", style=discord.ButtonStyle.secondary, emoji="🙋", row=1, custom_id="spinback:ticket:request-staff")
     async def request_staff(self, interaction: discord.Interaction, button: discord.ui.Button):
         row=self.service.db.ticket_by_channel(interaction.channel.id)
         if not row: return await interaction.response.send_message('⚠️ This ticket is no longer active.', ephemeral=True)
@@ -516,7 +516,7 @@ class TicketControls(discord.ui.View):
         )
         message='✅ Your request was recorded and the current claim was cleared.' + (' Staff were alerted.' if notified else ' The staff ping could not be delivered; please contact staff directly.')
         await interaction.followup.send(message, ephemeral=True)
-    @discord.ui.button(label="Request closure", style=discord.ButtonStyle.secondary, emoji="🔒", row=1, custom_id="grid-a1:ticket:request-close")
+    @discord.ui.button(label="Request closure", style=discord.ButtonStyle.secondary, emoji="🔒", row=1, custom_id="spinback:ticket:request-close")
     async def request_close(self, interaction: discord.Interaction, button: discord.ui.Button):
         row = self.service.db.ticket_by_channel(interaction.channel.id)
         if not row: return await interaction.response.send_message("⚠️ This ticket is no longer active.", ephemeral=True)
@@ -534,7 +534,7 @@ class TicketControls(discord.ui.View):
         )
         message = '✅ Your closure request was recorded.' + (' Staff were notified.' if notified else ' I could not ping staff; please message them in the ticket.')
         await interaction.followup.send(message, ephemeral=True)
-    @discord.ui.button(label="Staff close", style=discord.ButtonStyle.danger, emoji="🔒", row=1, custom_id="grid-a1:ticket:close")
+    @discord.ui.button(label="Staff close", style=discord.ButtonStyle.danger, emoji="🔒", row=1, custom_id="spinback:ticket:close")
     async def close_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not isinstance(interaction.user, discord.Member) or not staff_member(interaction.user, self.service.db): return await interaction.response.send_message("🔒 Only ticket staff can close tickets.", ephemeral=True)
         await interaction.response.send_modal(CloseModal(self.service))

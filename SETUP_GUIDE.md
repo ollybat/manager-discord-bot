@@ -14,7 +14,7 @@ Use `/setup roles owner_role: ... co_owner_role: ... head_admin_role: ... admin_
 
 ## Name the Discord application
 
-The name members see above every message (for example `Spinback | Manager`) is the Discord application's username, set in the Developer Portal under **General Information → App name**. Every panel, embed, footer, and transcript the bot sends already says **SpinBack Manager**; the portal name is the only part code cannot change for you.
+The name members see above every message (for example `SpinBack | Manager`) is the Discord application's username, set in the Developer Portal under **General Information → App name**. Every panel, embed, footer, and transcript the bot sends already says **SpinBack Manager**; the portal name is the only part code cannot change for you.
 
 ## Publish the rules panel
 
@@ -22,7 +22,7 @@ The name members see above every message (for example `Spinback | Manager`) is t
 
 ## The support panel
 
-`/setup tickets` posts the public ticket panel: the heading 📩 Spinback - Support, the guidance lines, one bold line per issue type with its description, and a footer reading `Support - <your server name> • <year>`. The **Select your issue type ...** menu below it starts the ticket flow: pick the region (🇪🇺 EU or 🇺🇸 NA), then answer the short form. Ticket channels carry the region in their name, for example `🔵-eu-general-olly-a1b2c3d4`. The panel's main picture is your server logo (see below), and the footer mark comes from your server: name an emoji `spinback`, `s`, `support`, or `ticket` and it is used; otherwise the panel shows 🏓.
+`/setup tickets` posts the public ticket panel: the heading 📩 SpinBack - Support, the guidance lines, one bold line per issue type with its description, and a footer reading `Support - <your server name> • <year>`. The **Select your issue type ...** menu below it starts the ticket flow: pick the region (🇪🇺 EU or 🇺🇸 NA), then answer the short form. Ticket channels carry the region in their name, for example `🔵-eu-general-olly-a1b2c3d4`. The panel's main picture is your server logo (see below), and the footer mark comes from your server: name an emoji `spinback`, `s`, `support`, or `ticket` and it is used; otherwise the panel shows 🏓.
 
 ## Your own logo
 
@@ -59,10 +59,22 @@ The bot talks out to Discord and normally never listens on a port, so if Railway
 Two clean options:
 
 1. **Remove the public domain** in Railway (service → Settings → Networking → delete the generated domain). A gateway-only bot has nothing to serve, so this is the simplest fix and needs no code change.
-2. **Keep the domain and serve a status page.** The bot already includes a small read-only endpoint (`grid_a1/health.py`). It binds the port Railway injects (`PORT`, falling back to 8080) and answers the domain root, `/health`, `/healthz`, and `/status` with a compact JSON document:
+2. **Keep the domain and serve a status page.** The bot already includes a small read-only endpoint (`spinback/health.py`). It binds the port Railway injects (`PORT`, falling back to 8080) and answers the domain root, `/health`, `/healthz`, and `/status` with a compact JSON document:
    ```json
    {"checked_at": "2026-11-16T15:12:42+00:00", "connected_servers": 1, "gateway_latency_ms": 42, "schema_version": 26, "service": "spinback-manager", "status": "ok", "uptime_seconds": 5400}
    ```
    It exposes no tokens, IDs, guild names, ticket contents, or member data. Unknown paths answer 404, anything other than GET/HEAD answers 405, and a failing status report answers 503 so the bot's own uptime monitor can detect it. `HEALTH_DISABLED=1` turns the endpoint off; `HEALTH_PORT` and `HEALTH_HOST` override the port and bind address. Use this when you want Railway health checks or an external uptime monitor to see a 200.
 
 Keep the bot token, database, transcripts, and logs private. Test role hierarchy and permissions in a test server before production.
+
+## Turn on the AI ticket helper
+
+1. Get an API key at console.anthropic.com.
+2. In Railway, open the bot service → **Variables** and add `ANTHROPIC_API_KEY` with that key. Redeploy.
+3. In Discord, run `/ai status` to check it is ready, then `/ai info` to tell it about your servers (regions, wipe days, group limits, store link, how players link their account with the RCE bot, common fixes).
+
+New tickets now get an instant reply from the SpinBack Assistant, which keeps helping the player until staff claim the ticket. Players get ✅ *That fixed it* and 🙋 *Talk to staff* buttons under every reply. Staff can run `/ticket summary` or `/ticket draft` in any ticket and `/ticket assistant enabled: False` to quiet it in one ticket; `/ai setup enabled: False` turns it off for the whole server. Optional variables: `AI_MODEL`, `AI_MAX_REPLIES` (default 8), `AI_REPLY_DELAY` (default 4 seconds), `AI_SERVER_INFO`, `AI_DISABLED=1`.
+
+## Link with the SpinBack RCE bot
+
+In the same Railway project, give both services one shared key: `PARTNER_API_KEY` on the RCE bot, `RCE_API_KEY` on this bot, plus `RCE_API_URL=http://rust-console-discord-bot.railway.internal:8080` on this bot. New tickets then show the player's gamer tag, platform, clan and online state, and the AI helper stops asking for them.

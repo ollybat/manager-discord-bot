@@ -2,7 +2,7 @@ from pathlib import Path
 import ast
 
 root = Path(__file__).parent
-paths = [root / 'bot.py', *sorted((root / 'grid_a1').glob('*.py'))]
+paths = [root / 'bot.py', *sorted((root / 'spinback').glob('*.py'))]
 for path in paths:
     text = path.read_text(encoding='utf-8')
     lowered = text.lower()

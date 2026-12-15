@@ -136,7 +136,7 @@ class PollVoteSelect(discord.ui.Select):
             min_values=1,
             max_values=1,
             options=select_options,
-            custom_id=f"grid-a1:poll:{poll_id}:vote",
+            custom_id=f"spinback:poll:{poll_id}:vote",
             disabled=disabled,
         )
 
@@ -787,6 +787,7 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
         name="config",
         description="Open the private poll configuration dashboard",
     )
+    @app_commands.default_permissions(manage_guild=True)
     @app_commands.guild_only()
     @admin()
     async def poll_config(interaction: discord.Interaction) -> None:
@@ -810,6 +811,7 @@ def register_poll_commands(bot, poll_group, *, admin, privileged) -> None:
         description="Create a poll members can vote on and change their vote",
     )
     @app_commands.guild_only()
+    @app_commands.default_permissions(manage_guild=True)
     @admin()
     @app_commands.describe(
         question="The question shown on the poll panel (up to 256 characters)",

@@ -19,7 +19,7 @@ def embed(title: str, description: str, colour: discord.Colour = NEON_PURPLE) ->
     return discord.Embed(title=title, description=description, colour=colour)
 
 
-TICKET_PANEL_TITLE = "📩 Spinback - Support"
+TICKET_PANEL_TITLE = "📩 SpinBack - Support"
 TICKET_PANEL_INTRO = "For any issue you encounter or questions you have plz select one of the following choices."
 TICKET_PANEL_HELP = (
     "If you are looking for the commands list|how they work do `/help` this will provide you the full list of "
