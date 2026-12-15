@@ -13,7 +13,7 @@ from .database import SCHEMA_VERSION, Database
 from . import logo
 from .embeds import embed, support_panel, inactivity_indicator, priority_embed, ticket_stats_embed
 from .tickets import ReimburseModal, TicketService, claim
-from .ai import TicketAssistant
+from .ai import AssistantReplyView, TicketAssistant
 from .giveaways import (
     GiveawayDashboardView,
     GiveawayEntryView,
@@ -68,6 +68,7 @@ class SpinBackBot(commands.Bot):
         super().__init__(command_prefix=settings.prefix, intents=intents, help_command=None)
         self.database = Database(settings.database_path); self.tickets = TicketService(self.database); self.polls = PollService(self.database); self.giveaways = GiveawayService(self.database); self.wipes = WipeService(self.database); self.suggestions = SuggestionService(self.database); self.rules = RulesService(self.database)
         self.assistant = TicketAssistant(self.database, rules_text=self.rules.text); self.tickets.assistant = self.assistant
+        self.assistant.view_factory = lambda: AssistantReplyView(self.tickets)
         self._global_sync_last_at = 0.0
         self.settings_owner_id = settings.owner_id
         self.started_at = time.time()
@@ -121,6 +122,7 @@ class SpinBackBot(commands.Bot):
         self.health_server.start()
         self.add_persistent_view(lambda: TicketPanel(self.tickets))
         self.add_persistent_view(lambda: TicketControls(self.tickets))
+        self.add_view(AssistantReplyView(self.tickets))
         self.add_persistent_view(lambda: VerifyPanel(self.database))
         for row in self.database.open_tickets_all():
             self.add_persistent_view(lambda row=row: OwnerInactivityView(self.tickets, row["ticket_id"]))
@@ -1433,6 +1435,23 @@ async def ticket_summary(i: discord.Interaction):
         return await i.followup.send("⚠️ The AI helper could not summarise this ticket right now. Please try again shortly.", ephemeral=True)
     if not text: return await i.followup.send("⚠️ The AI helper had nothing to summarise yet.", ephemeral=True)
     await i.followup.send(embed=embed(f"🤖 Ticket {row['ticket_id']} summary", text[:4000]), ephemeral=True)
+
+
+@ticket_group.command(name="draft", description="AI-suggested reply to the player")
+@app_commands.default_permissions(manage_messages=True)
+@staff()
+@app_commands.checks.cooldown(5, 60.0, key=lambda i: (i.guild_id, i.user.id))
+async def ticket_draft(i: discord.Interaction):
+    row = bot.database.ticket_by_channel(i.channel.id) if isinstance(i.channel, discord.TextChannel) else None
+    if not row or not is_ticket(i.channel): return await i.response.send_message("❌ This command only works inside an active ticket.", ephemeral=True)
+    if not bot.assistant.available: return await i.response.send_message("⚠️ The AI helper is not set up on this bot. The host needs to add `ANTHROPIC_API_KEY` in Railway variables.", ephemeral=True)
+    await i.response.defer(ephemeral=True)
+    try: text = await bot.assistant.draft(i.channel, row)
+    except Exception:
+        log.exception("AI draft failed for ticket %s", row["ticket_id"])
+        return await i.followup.send("⚠️ The AI helper could not draft a reply right now. Please try again shortly.", ephemeral=True)
+    if not text: return await i.followup.send("⚠️ The AI helper had nothing to draft yet.", ephemeral=True)
+    await i.followup.send(f"✏️ **Suggested reply** — copy, edit and send it yourself:\n```\n{text[:1800]}\n```", ephemeral=True)
 
 
 @ticket_group.command(name="assistant", description="AI helper on/off here")

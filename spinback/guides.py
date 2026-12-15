@@ -112,7 +112,7 @@ SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "embed-edit",
         ),
     ),
-    ("🤖 AI helper", ("ticket summary", "ticket assistant", "ai setup", "ai info", "ai status")),
+    ("🤖 AI helper", ("ticket summary", "ticket draft", "ticket assistant", "ai setup", "ai info", "ai status")),
     ("🔧 Bot owner", ("ping", "sync")),
 )
 OTHER_SECTION = "🧩 Other commands"
@@ -171,6 +171,7 @@ COMMAND_ACCESS: dict[str, str] = {
     "ticket stats": STAFF,
     "ticket transcript": STAFF,
     "ticket summary": STAFF,
+    "ticket draft": STAFF,
     "ticket assistant": STAFF,
     "ai setup": ADMIN,
     "ai info": ADMIN,

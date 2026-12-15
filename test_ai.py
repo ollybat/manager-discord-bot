@@ -80,8 +80,9 @@ class AiHelperTests(unittest.TestCase):
         self.assertEqual(parse_reply(json.dumps({"reply": "x", "suggested_priority": "weird"})).suggested_priority, "normal")
 
     def test_history_labels_player_staff_and_bot(self):
-        text = format_history([msg(7, "my base got wiped"), msg(5, "on it", "Mod"), msg(99, "hello")], owner_id=7, bot_id=99)
-        self.assertEqual(text.splitlines(), ["Player: my base got wiped", "Staff (Mod): on it", "Assistant/Bot: hello"])
+        history = format_history([msg(7, "my base got wiped"), msg(5, "on it", "Mod"), msg(99, "hello")], owner_id=7, bot_id=99)
+        self.assertEqual(history.text.splitlines(), ["Player: my base got wiped", "Staff (Mod): on it", "Bot: hello"])
+        self.assertEqual(history.images, [])
 
     def test_settings_and_ticket_state_persist(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -125,8 +126,8 @@ class AiHelperTests(unittest.TestCase):
             assistant = TicketAssistant(database, settings=settings())
             seen = {}
 
-            async def fake_reply(guild, ticket_row, history_text):
-                seen["history"] = history_text
+            async def fake_reply(guild, ticket_row, history):
+                seen["history"] = history.text
                 return parse_reply(json.dumps({"reply": "Staff are on the way.", "needs_staff": True,
                                                "staff_summary": "Raid at G12", "suggested_priority": "high"}))
             assistant.reply_for = fake_reply
@@ -136,7 +137,7 @@ class AiHelperTests(unittest.TestCase):
                 handed.append(answer.staff_summary)
 
             channel = FakeChannel([msg(7, "I got raided by cheaters at G12")])
-            posted = asyncio.run(assistant.respond(channel, row, notify_staff=notify))
+            posted = asyncio.run(assistant.respond(channel, row, on_answer=notify))
             self.assertTrue(posted)
             self.assertIn("Player: I got raided", seen["history"])
             embed = channel.sent[0][1]["embed"]
@@ -160,6 +161,184 @@ class AiHelperTests(unittest.TestCase):
             channel = FakeChannel([msg(7, "help")])
             self.assertFalse(asyncio.run(assistant.respond(channel, row)))
             self.assertEqual(channel.sent, [])
+
+
+def picture(name="shot.png", content_type="image/png", size=1000, url="https://cdn.example/shot.png"):
+    return SimpleNamespace(filename=name, content_type=content_type, size=size, url=url)
+
+
+class AiUpgradeTests(unittest.TestCase):
+    def test_player_screenshots_are_passed_on_and_other_files_are_not(self):
+        player = msg(7, "look")
+        player.attachments = [picture(), picture("clip.mp4", "video/mp4", url="https://cdn.example/clip.mp4"),
+                              picture("huge.png", size=50 * 1024 * 1024, url="https://cdn.example/huge.png")]
+        staff = msg(5, "staff pic", "Mod")
+        staff.attachments = [picture(url="https://cdn.example/staff.png")]
+        history = format_history([player, staff], owner_id=7, bot_id=99)
+        self.assertEqual(history.images, ["https://cdn.example/shot.png"])
+        self.assertIn("[3 attachment(s): shot.png, clip.mp4, huge.png]", history.text)
+        many = msg(7, "")
+        many.attachments = [picture(url=f"https://cdn.example/{n}.png") for n in range(6)]
+        self.assertEqual(len(format_history([many], 7, 99).images), 4)
+
+    def test_bot_form_embeds_are_readable(self):
+        form = discord.Embed(title="Ticket", description="Opened by Olly")
+        form.add_field(name="Grid Location", value="G12")
+        bot_message = SimpleNamespace(author=SimpleNamespace(id=99), content="", embeds=[form], attachments=[])
+        self.assertIn("Grid Location: G12", format_history([bot_message], 7, 99).text)
+
+    def test_unreadable_screenshot_retries_without_pictures(self):
+        import anthropic
+        import httpx2 as httpx
+
+        with tempfile.TemporaryDirectory() as tmp:
+            assistant = TicketAssistant(make_db(tmp), settings=settings())
+            calls = []
+
+            async def fake_create(params):
+                calls.append(params["messages"][0]["content"])
+                if len(calls) == 1:
+                    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+                    raise anthropic.BadRequestError("bad image", response=httpx.Response(400, request=request), body=None)
+                return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="ok")])
+            assistant._create = fake_create
+            text = asyncio.run(assistant._ask("sys", "hi", images=["https://cdn.example/x.png"], structured=False))
+            self.assertEqual(text, "ok")
+            self.assertEqual(calls[0][0]["type"], "image")
+            self.assertEqual([block["type"] for block in calls[1]], ["text"])
+
+    def test_quick_messages_get_one_reply(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = make_db(tmp)
+            row = open_ticket(database)
+            assistant = TicketAssistant(database, settings=settings(reply_delay=0.05))
+            replies = []
+
+            async def fake_respond(channel, ticket_row, on_answer=None, view_factory=None):
+                replies.append(ticket_row["ticket_id"])
+                return True
+            assistant.respond = fake_respond
+            channel = SimpleNamespace(id=row["channel_id"])
+
+            async def burst():
+                for _ in range(3):
+                    assistant.schedule(channel, row)
+                    await asyncio.sleep(0.01)
+                await asyncio.sleep(0.15)
+            asyncio.run(burst())
+            self.assertEqual(replies, [row["ticket_id"]])
+
+    def test_reply_carries_buttons_unless_handed_over(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = make_db(tmp)
+            row = open_ticket(database)
+            assistant = TicketAssistant(database, settings=settings())
+            assistant.view_factory = lambda: "VIEW"
+            answers = iter([
+                {"reply": "Try relogging.", "needs_staff": False, "staff_summary": "", "suggested_priority": "low"},
+                {"reply": "Staff are coming.", "needs_staff": True, "staff_summary": "x", "suggested_priority": "normal"},
+            ])
+
+            async def fake_reply(guild, ticket_row, history):
+                return parse_reply(json.dumps(next(answers)))
+            assistant.reply_for = fake_reply
+            channel = FakeChannel([msg(7, "lag")])
+            channel.id = row["channel_id"]
+            asyncio.run(assistant.respond(channel, row))
+            asyncio.run(assistant.respond(channel, row))
+            self.assertEqual(channel.sent[0][1].get("view"), "VIEW")
+            self.assertNotIn("view", channel.sent[1][1])
+
+    def test_no_reply_is_posted_once_staff_claim_mid_answer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = make_db(tmp)
+            row = open_ticket(database)
+            assistant = TicketAssistant(database, settings=settings())
+
+            async def slow_reply(guild, ticket_row, history):
+                database.update_ticket(ticket_row["ticket_id"], claimed_by=5)
+                return parse_reply(json.dumps({"reply": "hi", "needs_staff": False, "staff_summary": "", "suggested_priority": "low"}))
+            assistant.reply_for = slow_reply
+            channel = FakeChannel([msg(7, "hello")])
+            channel.id = row["channel_id"]
+            self.assertFalse(asyncio.run(assistant.respond(channel, row)))
+            self.assertEqual(channel.sent, [])
+
+    def test_urgent_reports_raise_priority_and_hand_over(self):
+        from spinback.tickets import TicketService
+        from spinback.ai import AssistantReply
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = make_db(tmp)
+            row = open_ticket(database)
+            service = TicketService(database)
+            pings, renamed = [], []
+
+            async def notify(guild, channel, ticket_id, notice=""):
+                pings.append(notice)
+                return True
+
+            async def rename(channel, ticket_row=None, priority=None):
+                renamed.append(priority)
+                return True
+            service.notify_staff = notify
+            service.sync_channel_name = rename
+            channel = FakeChannel([])
+            asyncio.run(service.on_assistant_answer(channel, row, AssistantReply("on it", True, "Raid now at G12", "urgent")))
+            self.assertEqual(database.ticket(row["ticket_id"])["priority"], "urgent")
+            self.assertEqual(renamed, ["urgent"])
+            self.assertIn("urgent priority", pings[0])
+            self.assertIn("Raid now at G12", channel.sent[0][0])
+            # A lower suggestion never downgrades what staff or the player set.
+            asyncio.run(service.on_assistant_answer(channel, database.ticket(row["ticket_id"]), AssistantReply("ok", False, "", "high")))
+            self.assertEqual(database.ticket(row["ticket_id"])["priority"], "urgent")
+
+    def test_reply_buttons_are_owner_only_and_solved_requests_closure(self):
+        from spinback.ai import AssistantReplyView
+        from spinback.tickets import TicketService
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = make_db(tmp)
+            row = open_ticket(database)
+            service = TicketService(database)
+
+            async def notify(*args, **kwargs):
+                return True
+            service.notify_staff = notify
+
+            class Response:
+                def __init__(self):
+                    self.messages = []
+
+                async def send_message(self, text, **kwargs):
+                    self.messages.append(text)
+
+                async def defer(self, **kwargs):
+                    pass
+
+            class Followup:
+                def __init__(self):
+                    self.messages = []
+
+                async def send(self, text, **kwargs):
+                    self.messages.append(text)
+
+            def interaction(user_id):
+                return SimpleNamespace(channel=SimpleNamespace(id=row["channel_id"]), guild=SimpleNamespace(id=1),
+                                       user=SimpleNamespace(id=user_id), response=Response(), followup=Followup())
+
+            async def run():
+                view = AssistantReplyView(service)
+                self.assertEqual({item.custom_id for item in view.children}, {"spinback:ai:solved", "spinback:ai:staff"})
+                stranger = interaction(123)
+                await view.solved.callback(stranger)
+                self.assertIn("Only the player", stranger.response.messages[0])
+                owner = interaction(7)
+                await view.solved.callback(owner)
+                self.assertIn("Glad that sorted it", owner.followup.messages[0])
+            asyncio.run(run())
+            self.assertEqual(database.ticket(row["ticket_id"])["status"], "close_requested")
+            self.assertIsNotNone(database.ticket_ai(row["ticket_id"])["handed_off_at"])
 
 
 class RenameCompatibilityTests(unittest.TestCase):

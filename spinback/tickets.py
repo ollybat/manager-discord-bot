@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import io
 import logging
 import uuid
@@ -108,24 +107,29 @@ class TicketService:
     def __init__(self, database: Database, assistant=None) -> None:
         self.db = database
         self.assistant = assistant
-        self._background: set[asyncio.Task] = set()
 
-    def start_assistant(self, channel: discord.TextChannel, row=None) -> None:
+    def start_assistant(self, channel: discord.TextChannel, row=None, *, immediately: bool = False) -> None:
         """Let the AI helper answer in a ticket in the background, if it is switched on there."""
         if self.assistant is None:
             return
         row = row or self.db.ticket_by_channel(channel.id)
-        if not self.assistant.can_reply(row):
-            return
-        task = asyncio.create_task(self.assistant.respond(channel, row, notify_staff=self.assistant_handoff))
-        self._background.add(task)
-        task.add_done_callback(self._background.discard)
+        self.assistant.schedule(channel, row, self.on_assistant_answer, delay=0 if immediately else None)
 
-    async def assistant_handoff(self, channel: discord.TextChannel, row, answer) -> None:
-        """The assistant decided a human is needed: ping staff once with its short summary."""
+    async def on_assistant_answer(self, channel: discord.TextChannel, row, answer) -> None:
+        """After an AI reply: raise the priority for urgent reports, and hand over to staff when asked."""
+        current = str(row["priority"] if "priority" in row.keys() and row["priority"] else "normal")
+        rank = {"low": 0, "normal": 1, "high": 2, "urgent": 3}
+        if rank.get(answer.suggested_priority, 1) >= 2 and rank[answer.suggested_priority] > rank.get(current, 1):
+            if self.db.set_priority(row["ticket_id"], answer.suggested_priority, 0):
+                try:
+                    await self.sync_channel_name(channel, row, answer.suggested_priority)
+                except discord.DiscordException:
+                    log.warning("Could not rename %s after the AI raised its priority", channel.id)
+        if not answer.needs_staff:
+            return
         notice = "The AI helper handed this ticket over to staff"
         if answer.suggested_priority in {"high", "urgent"}:
-            notice += f" (suggested priority: {answer.suggested_priority})"
+            notice += f" ({answer.suggested_priority} priority)"
         sent = await self.notify_staff(channel.guild, channel, row["ticket_id"], notice=notice)
         if sent and answer.staff_summary:
             try:
@@ -399,7 +403,7 @@ class TicketService:
 
         await interaction.followup.send(confirmation, ephemeral=True)
         if welcome_sent:
-            self.start_assistant(channel)
+            self.start_assistant(channel, immediately=True)
 
     async def notify_staff(
         self,

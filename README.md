@@ -28,11 +28,21 @@ Tickets can get an instant AI reply so players are not left waiting. When a play
 
 It answers from your server's own facts: the rules panel text, scheduled wipes, `AI_SERVER_INFO`, and anything staff write in `/ai info` (servers, wipe days, group limits, store link, how to link your account with the RCE bot, common fixes).
 
+What makes it easy for players:
+
+- **Reads screenshots.** Players can just drop a picture (map with the grid, error message, raid damage) and the helper uses what it shows.
+- **Answers in the player's language**, short and to the point, and never asks for something already given in the ticket form.
+- **One reply to several quick messages.** It waits a few seconds (`AI_REPLY_DELAY`, default 4) so a player typing in bursts gets one answer, and a message sent while it is replying still gets answered.
+- **Buttons under every reply:** ✅ *That fixed it* asks staff to close the ticket, 🙋 *Talk to staff* pings staff and posts an AI summary for them so nobody has to re-read the ticket.
+- **Raises the priority** of urgent reports (a raid or cheating happening right now) and renames the channel to match; it never lowers a priority.
+- **Steps back** the moment a staff member claims the ticket, even mid-reply.
+
 - `/ai setup enabled:` switches it on or off for the server (on by default once a key is set); `/ai status` shows whether it is ready.
+- `/ticket draft` gives staff a private suggested reply to edit and send.
 - `/ticket summary` gives staff a private AI summary of the current ticket: problem, details given, what is missing, next step.
 - `/ticket assistant enabled:` pauses or resumes it inside one ticket.
 
-Setup on Railway: add the variable `ANTHROPIC_API_KEY` (from console.anthropic.com). Optional: `AI_MODEL` (default `claude-opus-5-5`), `AI_MAX_REPLIES` (default 8), `AI_SERVER_INFO`, and `AI_DISABLED=1`. Without a key the bot runs exactly as before.
+Setup on Railway: add the variable `ANTHROPIC_API_KEY` (from console.anthropic.com). Optional: `AI_MODEL` (default `claude-opus-5-5`), `AI_MAX_REPLIES` (default 8), `AI_REPLY_DELAY` (seconds, default 4), `AI_SERVER_INFO`, and `AI_DISABLED=1`. Without a key the bot runs exactly as before.
 
 ### Renamed to SpinBack
 
