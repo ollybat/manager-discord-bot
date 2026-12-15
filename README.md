@@ -48,6 +48,8 @@ Setup on Railway: add the variable `ANTHROPIC_API_KEY` (from console.anthropic.c
 
 When both bots run in the same Railway project, the manager bot can ask the RCE bot who a ticket owner is in game. Every new ticket then shows staff the player's linked gamer tag, platform, clan and whether they are on the server now, and the AI helper uses those facts instead of asking the player for them.
 
+**Store link.** The same lookup carries the player's last five store orders (items, total, paid or refunded, delivered or not), checkouts still waiting on Stripe, gem balance and VIP. Shop and reimbursement tickets show a **Store** line to staff, and the AI names the order it can see instead of asking for an order number. A paid order that was never delivered is handed straight to staff at high priority.
+
 1. Make one long random key (16+ characters).
 2. RCE bot service → Variables: `PARTNER_API_KEY=<key>`.
 3. Manager bot service → Variables: `RCE_API_KEY=<key>` and `RCE_API_URL=http://rust-console-discord-bot.railway.internal:8080`.

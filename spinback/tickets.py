@@ -410,6 +410,8 @@ class TicketService:
             profile = await rce.player(guild.id, interaction.user.id)
             if profile is not None:
                 welcome.add_field(name="In game (from the RCE bot)", value=profile.line(), inline=False)
+                if profile.store is not None and (issue in {"shop", REIMBURSE_ISSUE} or profile.store.orders):
+                    welcome.add_field(name="Store", value=profile.store.line()[:1024], inline=False)
 
         welcome_sent = False
         try:
