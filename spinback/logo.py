@@ -4,6 +4,7 @@ A server that uploads its own picture with /setup logo sees that picture on ever
 message; every other server keeps the bundled SpinBack mark. The bytes live in the database,
 so a restart, a redeploy, or a move to another host changes nothing.
 """
+
 from __future__ import annotations
 
 import io

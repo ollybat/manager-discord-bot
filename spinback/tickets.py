@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import io
 import logging
 import uuid
@@ -16,7 +17,6 @@ from .utils import (
     TICKET_REGIONS,
     is_ticket,
     parse_ticket_topic,
-    sanitize_channel_name,
     staff_member,
     ticket_channel_name,
     ticket_status_title,
@@ -46,18 +46,21 @@ def reimbursement_details(answers: dict[str, str]) -> str:
 class ReimburseModal(discord.ui.Modal, title="Reimbursement request"):
     """The four-question form that opens a reimbursement ticket."""
 
-    def __init__(self, service: "TicketService"):
+    def __init__(self, service: TicketService, region: str | None = None):
         super().__init__(timeout=900.0)
         self.service = service
+        self.region = region
         self.inputs: dict[str, discord.ui.TextInput] = {}
-        self.region_field = discord.ui.TextInput(
-            label="Region",
-            placeholder="EU or NA",
-            default="EU",
-            max_length=8,
-            required=True,
-        )
-        self.add_item(self.region_field)
+        self.region_field: discord.ui.TextInput | None = None
+        if region is None:
+            self.region_field = discord.ui.TextInput(
+                label="Region",
+                placeholder="EU or NA",
+                default="EU",
+                max_length=8,
+                required=True,
+            )
+            self.add_item(self.region_field)
         for label, hint, paragraph in REIMBURSE_PROMPTS:
             field = discord.ui.TextInput(
                 label=label,
@@ -75,11 +78,28 @@ class ReimburseModal(discord.ui.Modal, title="Reimbursement request"):
             interaction,
             REIMBURSE_ISSUE,
             REIMBURSE_LABEL,
-            str(self.region_field.value or "EU"),
+            self.region or str(self.region_field.value or "EU"),
             reimbursement_details(answers),
         )
 
+
 log = logging.getLogger(__name__)
+
+
+def transcript_file(channel_name: str, text: str, limit: int) -> tuple[str, bytes]:
+    """Return the archive filename and bytes, gzipping a transcript too big to upload as text."""
+    data = text.encode("utf-8")
+    if len(data) <= limit:
+        return f"{channel_name}-transcript.txt", data
+    return f"{channel_name}-transcript.txt.gz", gzip.compress(data)
+
+
+def _row_value(row, key: str):
+    """Read an optional column from a sqlite row or dict."""
+    try:
+        return row[key]
+    except (IndexError, KeyError, TypeError):
+        return None
 
 
 async def _respond(interaction, *args, **kwargs):
@@ -115,11 +135,24 @@ class TicketService:
         row = row or self.db.ticket_by_channel(channel.id)
         self.assistant.schedule(channel, row, self.on_assistant_answer, delay=0 if immediately else None)
 
+    def on_ticket_message(self, message: discord.Message, row) -> None:
+        """The owner chatting gets an AI reply; staff chatting makes the AI step back."""
+        if message.author.id == row["owner_id"]:
+            self.start_assistant(message.channel, row)
+            return
+        if self.assistant is None or not staff_member(message.author, self.db):
+            return
+        if self.assistant.can_reply(row):
+            self.db.set_ticket_ai_paused(row["ticket_id"], True)
+            self.db.audit(row["guild_id"], row["ticket_id"], message.author.id, "ai_paused_staff_replied")
+
     async def on_assistant_answer(self, channel: discord.TextChannel, row, answer) -> None:
         """After an AI reply: raise the priority for urgent reports, and hand over to staff when asked."""
         current = str(row["priority"] if "priority" in row.keys() and row["priority"] else "normal")
         rank = {"low": 0, "normal": 1, "high": 2, "urgent": 3}
-        if rank.get(answer.suggested_priority, 1) >= 2 and rank[answer.suggested_priority] > rank.get(current, 1):
+        if rank.get(answer.suggested_priority, 1) >= 2 and rank[answer.suggested_priority] > rank.get(
+            current, 1
+        ):
             if self.db.set_priority(row["ticket_id"], answer.suggested_priority, 0):
                 try:
                     await self.sync_channel_name(channel, row, answer.suggested_priority)
@@ -133,7 +166,10 @@ class TicketService:
         sent = await self.notify_staff(channel.guild, channel, row["ticket_id"], notice=notice)
         if sent and answer.staff_summary:
             try:
-                await channel.send(f"📝 **For staff:** {answer.staff_summary[:1500]}", allowed_mentions=discord.AllowedMentions.none())
+                await channel.send(
+                    f"📝 **For staff:** {answer.staff_summary[:1500]}",
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
             except discord.DiscordException:
                 log.warning("Could not post the assistant's staff summary in %s", channel.id)
 
@@ -192,8 +228,7 @@ class TicketService:
                     error,
                 )
                 await interaction.followup.send(
-                    "⏳ I could not verify your existing ticket right now. "
-                    "Please try again shortly.",
+                    "⏳ I could not verify your existing ticket right now. Please try again shortly.",
                     ephemeral=True,
                 )
                 return
@@ -230,9 +265,7 @@ class TicketService:
                 ("attach_files", "Attach Files"),
             )
             missing_permissions = [
-                label
-                for name, label in required_permissions
-                if not getattr(archive_permissions, name)
+                label for name, label in required_permissions if not getattr(archive_permissions, name)
             ]
             if missing_permissions:
                 missing = ", ".join(missing_permissions)
@@ -246,8 +279,7 @@ class TicketService:
         category = guild.get_channel(config["ticket_category"])
         if not isinstance(category, discord.CategoryChannel):
             await interaction.followup.send(
-                "❌ The configured ticket category is missing. "
-                "Ask an admin to update `/dashboard`.",
+                "❌ The configured ticket category is missing. Ask an admin to update `/dashboard`.",
                 ephemeral=True,
             )
             return
@@ -361,25 +393,25 @@ class TicketService:
         )
         welcome.title = f"🎫 {label.title()} • Private support ticket"
         welcome.description = (
-            f"👋 Welcome {interaction.user.mention}! Everything you post here stays between you "
-            "and staff.\n"
-            "**Your buttons:** 🚨 Urgent help • 👀 Check in • 🙋 Request staff • 🔒 Request closure.\n"
-            "**Staff buttons:** 🙌 Staff claim • ✅ Staff close."
+            f"👋 Welcome {interaction.user.mention}! Only you and staff can see this channel.\n"
+            "Add screenshots or clips here, they help us sort it faster.\n\n"
+            "**Your buttons:** 🚨 Urgent help • 🟢 Check in • 🙋 Request staff • 🔒 Request closure\n"
+            "**Staff buttons:** 🙋 Staff claim • 🔒 Staff close"
         )
         if self.assistant is not None and self.assistant.enabled_for(guild.id):
             welcome.description += (
-                "\n🤖 **Our AI helper replies in a moment** to sort quick questions and gather what staff "
-                "need. Just chat here — a real staff member still reviews every ticket."
+                "\n\n🤖 **The AI helper will reply in a moment.** It answers quick questions and gathers "
+                "what staff need. A real staff member still reads every ticket."
             )
-        welcome.set_footer(
-            text=f"🆔 Ticket {ticket_id} • Keep replies in this private channel"
-        )
+        welcome.set_footer(text=f"🆔 Ticket {ticket_id} • Please keep replies in this channel")
 
         rce = getattr(self.assistant, "rce", None)
         if rce is not None and rce.configured:
             profile = await rce.player(guild.id, interaction.user.id)
             if profile is not None:
                 welcome.add_field(name="In game (from the RCE bot)", value=profile.line(), inline=False)
+                if profile.store is not None and (issue in {"shop", REIMBURSE_ISSUE} or profile.store.orders):
+                    welcome.add_field(name="Store", value=profile.store.line()[:1024], inline=False)
 
         welcome_sent = False
         try:
@@ -403,9 +435,7 @@ class TicketService:
                 " — staff need to review the channel because I could not post its welcome controls."
             )
         elif not staff_notified:
-            confirmation += (
-                " — the staff ping could not be delivered; please contact staff directly."
-            )
+            confirmation += " — the staff ping could not be delivered; please contact staff directly."
 
         await interaction.followup.send(confirmation, ephemeral=True)
         if welcome_sent:
@@ -419,10 +449,7 @@ class TicketService:
         notice: str = "A support ticket needs attention",
     ) -> bool:
         """Ping configured permission roles without mentioning arbitrary members."""
-        roles = [
-            guild.get_role(role_id)
-            for role_id in self.db.configured_permission_role_ids(guild.id)
-        ]
+        roles = [guild.get_role(role_id) for role_id in self.db.configured_permission_role_ids(guild.id)]
         roles = [role for role in roles if role]
         if not roles:
             return False
@@ -443,10 +470,7 @@ class TicketService:
         """Render a complete, oldest-first plain-text transcript for a ticket."""
         from .transcript import render
 
-        messages = [
-            message
-            async for message in channel.history(limit=None, oldest_first=True)
-        ]
+        messages = [message async for message in channel.history(limit=None, oldest_first=True)]
 
         data = parse_ticket_topic(channel)
         ticket = self.db.ticket(data.get("id", str(channel.id)))
@@ -534,7 +558,9 @@ class TicketService:
         except discord.DiscordException:
             log.info("Could not refresh status for %s", row["ticket_id"], exc_info=True)
 
-    async def sync_channel_name(self, channel: discord.TextChannel, row=None, priority: str | None = None) -> bool:
+    async def sync_channel_name(
+        self, channel: discord.TextChannel, row=None, priority: str | None = None
+    ) -> bool:
         """Rename a ticket channel so its urgency marker matches the triage state."""
         row = row or self.db.ticket_by_channel(channel.id)
         if not row:
@@ -598,11 +624,7 @@ class TicketService:
 
         row = self.db.ticket(ticket_id)
         guild = interaction.client.get_guild(row["guild_id"]) if row else None
-        channel = (
-            await self.resolve_ticket_channel(guild, row["channel_id"])
-            if guild and row
-            else None
-        )
+        channel = await self.resolve_ticket_channel(guild, row["channel_id"]) if guild and row else None
         if not row or not guild or not isinstance(channel, discord.TextChannel):
             await _respond(
                 interaction,
@@ -631,7 +653,7 @@ class TicketService:
         if not isinstance(channel, discord.TextChannel) or not is_ticket(channel):
             await _respond(
                 interaction,
-                "❌ This command only works inside an active ticket.",
+                "❌ This only works inside an active ticket.",
                 ephemeral=True,
             )
             return
@@ -689,27 +711,29 @@ class TicketService:
             )
             return
 
-        if len(transcript_text.encode("utf-8")) > upload_limit:
+        filename, payload = transcript_file(channel.name, transcript_text, upload_limit)
+        if len(payload) > upload_limit:
             log.error(
-                "Transcript for ticket %s exceeds guild upload limit (%s bytes)",
+                "Transcript for ticket %s exceeds guild upload limit (%s bytes) even compressed",
                 row["ticket_id"],
                 upload_limit,
             )
             await _followup(
                 interaction,
-                "❌ This transcript is too large for Discord. "
-                "The ticket remains open; ask an administrator to archive it another way.",
+                "❌ This transcript is too large for Discord, even compressed. "
+                "The ticket stays open; ask an admin to save it another way.",
                 ephemeral=True,
             )
             return
 
         ticket_id = row["ticket_id"]
         closed_at = utcnow().isoformat()
-        filename = f"{channel.name}-transcript.txt"
+        region = _row_value(row, "region") or data.get("region", "EU")
+        issue = _row_value(row, "issue") or data.get("issue", "unknown")
         archive_embed = ticket_archive_embed(
             ticket_id,
-            data.get("region", "EU"),
-            data.get("issue", "unknown"),
+            region,
+            issue,
             interaction.user,
             reason,
             priority=row["priority"],
@@ -718,10 +742,7 @@ class TicketService:
         try:
             await archive.send(
                 embed=archive_embed,
-                file=discord.File(
-                    io.BytesIO(transcript_text.encode("utf-8")),
-                    filename=filename,
-                ),
+                file=discord.File(io.BytesIO(payload), filename=filename),
             )
         except discord.DiscordException:
             log.exception("Could not archive ticket %s; leaving it open", ticket_id)
@@ -739,8 +760,8 @@ class TicketService:
                 closed_by=interaction.user.id,
                 reason=reason,
                 closed_at=closed_at,
-                region=data.get("region", "EU"),
-                issue=data.get("issue", "unknown"),
+                region=region,
+                issue=issue,
                 transcript_filename=filename,
             )
         except Exception:
@@ -809,7 +830,7 @@ async def claim(
     channel = interaction.channel
     if not isinstance(channel, discord.TextChannel) or not is_ticket(channel):
         await interaction.followup.send(
-            "❌ This command only works inside an active ticket.",
+            "❌ This only works inside an active ticket.",
             ephemeral=True,
         )
         return
@@ -838,7 +859,7 @@ async def claim(
     )
     if state == "inactive":
         return await interaction.followup.send(
-            "⚠️ This ticket is no longer active.",
+            "⚠️ This ticket is already closed or unavailable.",
             ephemeral=True,
         )
     if state == "already_assigned":

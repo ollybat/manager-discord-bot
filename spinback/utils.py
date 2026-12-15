@@ -6,7 +6,7 @@ import json
 import os
 import re
 import unicodedata
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, TypeVar
 from urllib.parse import quote, unquote, urlsplit
 
@@ -63,18 +63,14 @@ _INVITE_RE = re.compile(
     re.IGNORECASE,
 )
 _DOMAIN_RE = re.compile(
-    _DOMAIN_LABEL
-    + r"(?:\."
-    + _DOMAIN_LABEL
-    + r")*\."
-    + _DOMAIN_TLD,
+    _DOMAIN_LABEL + r"(?:\." + _DOMAIN_LABEL + r")*\." + _DOMAIN_TLD,
     re.IGNORECASE,
 )
 
 
 def utcnow() -> datetime:
     """Return the current time as an aware UTC datetime."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 PRIORITY_MARKERS = {"low": "🟢", "normal": "🔵", "high": "🟠", "urgent": "🔴"}
@@ -102,6 +98,8 @@ def region_hint(region: str) -> str:
     """Short description of a ticket region for pickers and prompts."""
     code = str(region or "").strip().upper()
     return next((hint for value, _, hint in TICKET_REGIONS if value == code), "Support region")
+
+
 """Leading marker so the ticket list groups itself by urgency at a glance."""
 
 
@@ -110,7 +108,7 @@ def sanitize_channel_name(*parts: str, limit: int = 90) -> str:
     raw_name = "-".join(str(part) for part in parts if part)
     sanitized = re.sub(r"[^a-z0-9-]+", "-", raw_name.lower()).strip("-")
     sanitized = re.sub(r"-+", "-", sanitized).strip("-")
-    return (sanitized or "ticket")[:max(1, int(limit))]
+    return (sanitized or "ticket")[: max(1, int(limit))]
 
 
 def ticket_channel_name(
@@ -130,7 +128,7 @@ def ticket_channel_name(
 def ticket_status_title(title: str | None, indicator: str) -> str:
     """Replace any existing status prefix without accumulating decorations."""
     base_title = re.sub(
-        r"^(?:(?:🟢|🟡|🔴|🟣|💜|🎫)\s*)+",
+        r"^(?:(?:🟢|🟡|🔴|🟣|💜|💙|🎫)\s*)+",
         "",
         title or "",
     ).strip()
@@ -195,17 +193,14 @@ def suggestion_custom_id(vote: str, suggestion_id: str) -> str:
 def legacy_custom_id(custom_id: str | None) -> str | None:
     """Map a current SpinBack component ID to the ID the same control had before the rename."""
     if custom_id and custom_id.startswith(CUSTOM_ID_PREFIX):
-        return (LEGACY_CUSTOM_ID_PREFIX + custom_id[len(CUSTOM_ID_PREFIX):])[:100]
+        return (LEGACY_CUSTOM_ID_PREFIX + custom_id[len(CUSTOM_ID_PREFIX) :])[:100]
     return None
 
 
 def ticket_topic(ticket_id: str, owner_id: int, issue: str, region: str) -> str:
     """Encode the minimum routing metadata in a ticket channel topic."""
     encoded_issue = quote(issue, safe="")
-    return (
-        f"{TICKET_TOPIC_PREFIX};id={ticket_id};owner={owner_id};"
-        f"issue={encoded_issue};region={region}"
-    )
+    return f"{TICKET_TOPIC_PREFIX};id={ticket_id};owner={owner_id};issue={encoded_issue};region={region}"
 
 
 def parse_ticket_topic(
@@ -215,7 +210,9 @@ def parse_ticket_topic(
     if not isinstance(channel, discord.TextChannel):
         return {}
     topic = channel.topic or ""
-    if not any(topic.startswith(f"{prefix};") for prefix in (TICKET_TOPIC_PREFIX, *LEGACY_TICKET_TOPIC_PREFIXES)):
+    if not any(
+        topic.startswith(f"{prefix};") for prefix in (TICKET_TOPIC_PREFIX, *LEGACY_TICKET_TOPIC_PREFIXES)
+    ):
         return {}
 
     result: dict[str, str] = {}
@@ -374,41 +371,24 @@ def detected_external_links(
 ) -> list[str]:
     """Find external URLs and Discord invites, ignoring exact/subdomain whitelist entries."""
     normalized_text = normalize_link_text(text or "")
-    allowed_domains = {
-        domain
-        for domain in (normalize_domain(item) for item in whitelist)
-        if domain
-    }
+    allowed_domains = {domain for domain in (normalize_domain(item) for item in whitelist) if domain}
     found_links: list[str] = []
     seen_links: set[str] = set()
 
-    candidates = [
-        (match.group(0), False)
-        for match in _LINK_DOMAIN_RE.finditer(normalized_text)
-    ]
-    candidates.extend(
-        (match.group(0), True)
-        for match in _OBFUSCATED_DOMAIN_RE.finditer(normalized_text)
-    )
+    candidates = [(match.group(0), False) for match in _LINK_DOMAIN_RE.finditer(normalized_text)]
+    candidates.extend((match.group(0), True) for match in _OBFUSCATED_DOMAIN_RE.finditer(normalized_text))
 
     for matched_text, obfuscated in candidates:
         raw_link = matched_text.rstrip(".,!?;:)]}")
         if obfuscated:
             raw_link = re.sub(r"\s*\.\s*", ".", raw_link)
-        candidate = (
-            raw_link
-            if raw_link.startswith(("http://", "https://"))
-            else f"https://{raw_link}"
-        )
+        candidate = raw_link if raw_link.startswith(("http://", "https://")) else f"https://{raw_link}"
         try:
             host = (urlsplit(candidate).hostname or "").lower().rstrip(".")
         except ValueError:
             continue
 
-        is_whitelisted = any(
-            host == allowed or host.endswith(f".{allowed}")
-            for allowed in allowed_domains
-        )
+        is_whitelisted = any(host == allowed or host.endswith(f".{allowed}") for allowed in allowed_domains)
         if host and not is_whitelisted and raw_link not in seen_links:
             found_links.append(raw_link)
             seen_links.add(raw_link)

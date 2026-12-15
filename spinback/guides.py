@@ -6,11 +6,13 @@ access it really requires, sections and rendering live here, and the autocomplet
 turn database rows into searchable choices. Nothing in this module talks to Discord, which
 keeps it fully unit testable.
 """
+
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 log = logging.getLogger("spinback-guides")
 
@@ -63,6 +65,7 @@ SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "ticket list",
             "ticket claim",
             "ticket transfer",
+            "ticket add",
             "ticket remove",
             "ticket requestclose",
             "ticket close",
@@ -112,7 +115,10 @@ SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "embed-edit",
         ),
     ),
-    ("🤖 AI helper", ("ticket summary", "ticket draft", "ticket assistant", "ai setup", "ai info", "ai status")),
+    (
+        "🤖 AI helper",
+        ("ticket summary", "ticket draft", "ticket assistant", "ai setup", "ai info", "ai status"),
+    ),
     ("🔧 Bot owner", ("ping", "sync")),
 )
 OTHER_SECTION = "🧩 Other commands"
@@ -148,6 +154,7 @@ def prefix_command_names() -> set[str]:
     """Every prefix command name the guide promises to document."""
     return {name for name, _, _ in PREFIX_COMMANDS}
 
+
 COMMAND_ACCESS: dict[str, str] = {
     "help": EVERYONE,
     "dashboard": DASHBOARD,
@@ -162,6 +169,7 @@ COMMAND_ACCESS: dict[str, str] = {
     "ticket list": STAFF,
     "ticket claim": STAFF,
     "ticket transfer": STAFF,
+    "ticket add": STAFF,
     "ticket remove": STAFF,
     "ticket requestclose": TICKET_PARTICIPANT,
     "ticket close": STAFF,
@@ -194,13 +202,13 @@ COMMAND_ACCESS: dict[str, str] = {
     "verifypanel": ADMIN,
     "anti-links": ADMIN,
     "wipe list": EVERYONE,
-"reimburse": EVERYONE,
-"suggestion send": EVERYONE,
-"suggestion list": EVERYONE,
-"suggestion config": ADMIN,
-"rules post": ADMIN,
-"rules edit": ADMIN,
-"rules preview": ADMIN,
+    "reimburse": EVERYONE,
+    "suggestion send": EVERYONE,
+    "suggestion list": EVERYONE,
+    "suggestion config": ADMIN,
+    "rules post": ADMIN,
+    "rules edit": ADMIN,
+    "rules preview": ADMIN,
     "wipe config": ADMIN,
     "wipe add": ADMIN,
     "wipe remove": ADMIN,
@@ -347,8 +355,12 @@ def viewer_access(bot: Any, member: Any, guild: Any) -> frozenset[str]:
 
 
 def format_entry(entry: CommandEntry) -> str:
-    """One guide line: usage, description, and the requirement when it is not public."""
-    suffix = "" if entry.access == EVERYONE else f" — *{entry.access_label}*"
+    """One guide line: usage and description.
+
+    The guide only lists commands the viewer may use, so the requirement is shown only when it
+    depends on context (for example, being part of the ticket or the poll's creator).
+    """
+    suffix = f" — *{entry.access_label}*" if entry.access in CONTEXTUAL_ACCESS else ""
     return f"`{entry.usage}` — {entry.description}{suffix}"
 
 
@@ -415,9 +427,7 @@ def render_guide(
             break
         kept.append((name, value))
         total += size
-    hidden = sum(
-        value.count(f"{chr(10)}") + 1 for _, value in fields[len(kept):]
-    )
+    hidden = sum(value.count(f"{chr(10)}") + 1 for _, value in fields[len(kept) :])
     if hidden:
         kept.append(
             (
@@ -445,8 +455,7 @@ def command_detail(entry: CommandEntry) -> str:
     lines = [entry.description or "No description provided.", "", f"Usage: `{entry.usage}`"]
     if entry.options:
         rendered = ", ".join(
-            f"`{name}`" if required else f"`{name}` (optional)"
-            for name, required in entry.options
+            f"`{name}`" if required else f"`{name}` (optional)" for name, required in entry.options
         )
         lines.append(f"Options: {rendered}")
     lines.append(f"Access: {entry.access_label}")

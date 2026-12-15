@@ -35,7 +35,7 @@ What makes it easy for players:
 - **One reply to several quick messages.** It waits a few seconds (`AI_REPLY_DELAY`, default 4) so a player typing in bursts gets one answer, and a message sent while it is replying still gets answered.
 - **Buttons under every reply:** ✅ *That fixed it* asks staff to close the ticket, 🙋 *Talk to staff* pings staff and posts an AI summary for them so nobody has to re-read the ticket.
 - **Raises the priority** of urgent reports (a raid or cheating happening right now) and renames the channel to match; it never lowers a priority.
-- **Steps back** the moment a staff member claims the ticket, even mid-reply.
+- **Steps back** the moment a staff member claims the ticket or types in it, even mid-reply. Staff can turn it back on with `/ticket assistant enabled:True`.
 
 - `/ai setup enabled:` switches it on or off for the server (on by default once a key is set); `/ai status` shows whether it is ready.
 - `/ticket draft` gives staff a private suggested reply to edit and send.
@@ -47,6 +47,8 @@ Setup on Railway: add the variable `ANTHROPIC_API_KEY` (from console.anthropic.c
 ### Link with the SpinBack RCE bot
 
 When both bots run in the same Railway project, the manager bot can ask the RCE bot who a ticket owner is in game. Every new ticket then shows staff the player's linked gamer tag, platform, clan and whether they are on the server now, and the AI helper uses those facts instead of asking the player for them.
+
+**Store link.** The same lookup carries the player's last five store orders (items, total, paid or refunded, delivered or not), checkouts still waiting on Stripe, gem balance and VIP. Shop and reimbursement tickets show a **Store** line to staff, and the AI names the order it can see instead of asking for an order number. A paid order that was never delivered is handed straight to staff at high priority.
 
 1. Make one long random key (16+ characters).
 2. RCE bot service → Variables: `PARTNER_API_KEY=<key>`.
@@ -60,7 +62,7 @@ The code package is now `spinback/` and every button ID starts with `spinback:`.
 
 ### Ticket transcripts
 
-Closing a ticket uploads a plain-text transcript to the transcript channel before the channel is deleted: a bordered header with the server, ticket channel, message count, created and closed times, the ticket owner and the staff member who claimed it, then one indented block per message, then a generated-by footer. All times are UTC. Attachments are kept as links, so transcripts stay small and upload quickly.
+Closing a ticket uploads a plain-text transcript to the transcript channel before the channel is deleted: a bordered header with the server, ticket channel, message count, created and closed times, the ticket owner and the staff member who claimed it, then one indented block per message, then a generated-by footer. All times are UTC. Attachments are kept as links, so transcripts stay small and upload quickly. A transcript too big for Discord's upload limit is saved gzipped (`.txt.gz`) instead of blocking the close.
 
 ### Owner feedback
 
@@ -116,7 +118,7 @@ The same moderation work is available with `!` for people who prefer typing: `!h
 
 Moderation covers both directions: `/kick`, `/ban`, `/warn`, and `/timeout` record every action against the member, and `/unban` (with a picker built from the server's live ban list), `/untimeout`, and `/purge` are there for the clean-up side, each reporting exactly what changed and what Discord refused. `/poll results` shows the standings of a poll you created without ending it, and `/giveaway list` lists open giveaways soonest-ending first with entry and winner counts.
 
-Staff tooling is built into the same layer: `/ticket list` shows the open queue ordered by priority and age with claimer and age per ticket, `/ticket note` stores an internal staff note that the ticket owner never sees, `/ticket notes` reads the note history back, and `/modlog member:` lists the recorded kicks, bans, warnings, and timeouts for a member (newest first). Destructive commands ask first: `/giveaway end` and `/poll remove` send a confirmation prompt that only the member who ran the command can answer, and an unanswered prompt expires with a clear "nothing was changed" note.
+Staff tooling is built into the same layer: `/ticket list` shows the open queue ordered by priority and age with claimer and age per ticket, `/ticket note` stores an internal staff note that the ticket owner never sees, `/ticket notes` reads the note history back, `/ticket add` and `/ticket remove` give or take away a member's access to the ticket, `/ticket requestclose` lets the ticket owner or staff ask for closure, and `/modlog member:` lists the recorded kicks, bans, warnings, and timeouts for a member (newest first). Destructive commands ask first: `/giveaway end` and `/poll remove` send a confirmation prompt that only the member who ran the command can answer, and an unanswered prompt expires with a clear "nothing was changed" note.
 
 Command identifiers are autocompleted instead of copied by hand: `/giveaway end` suggests this server's active giveaways by reward, `/poll end` suggests its open polls by question, and `/poll remove` lists every poll in the server with its status. Expensive commands (`/report`, `/ticket stats`, `/ticket transcript`, `/info server`, `/embed`, `/embed-edit`) are rate-limited per member, and every failure answers once, privately and in plain language: a cooldown says how long to wait, a permission problem names the missing permission or points at `/help command:<name>`, and an unexpected error is logged while the member still gets a short explanation.
 

@@ -14,8 +14,6 @@ from discord import app_commands
 from . import logo
 from .brand import BRAND_SHORT
 from .embeds import embed
-from .stats import moderation_history_lines, row_value
-from .utils import staff_member, utcnow
 from .guides import (
     catalog,
     command_detail,
@@ -24,6 +22,9 @@ from .guides import (
     render_guide,
     viewer_access,
 )
+from .stats import moderation_history_lines, row_value
+from .theme import BLUE
+from .utils import staff_member, utcnow
 
 IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".gif", ".webp"})
 
@@ -44,10 +45,7 @@ def _validate_image(attachment: Optional[discord.Attachment]) -> Optional[str]:
     content_type = (attachment.content_type or "").lower()
     extension = os.path.splitext(attachment.filename.lower())[1]
     if not content_type.startswith("image/"):
-        return (
-            "The attachment is not an image "
-            f"(content type: `{content_type or 'unknown'}`)."
-        )
+        return f"The attachment is not an image (content type: `{content_type or 'unknown'}`)."
     if extension not in IMAGE_EXTENSIONS:
         return "The attachment must use a .jpg, .jpeg, .png, .gif, or .webp extension."
     return None
@@ -61,11 +59,9 @@ def register_commands(bot: discord.Client) -> None:
 
     @bot.tree.command(
         name="help",
-        description="Browse every command you can use, with usage and access",
+        description="See every command you can use",
     )
-    @app_commands.describe(
-        command="Leave empty for the full guide, or pick one command for details"
-    )
+    @app_commands.describe(command="Leave empty for the full guide, or pick one command for details")
     async def help_command(
         interaction: discord.Interaction,
         command: str | None = None,
@@ -82,9 +78,9 @@ def register_commands(bot: discord.Client) -> None:
                 )
                 return
             detail = embed(
-                f"💜 /{entry.path}",
+                f"💙 /{entry.path}",
                 command_detail(entry),
-                discord.Colour.from_rgb(177, 77, 255),
+                BLUE,
             )
             detail.set_footer(text="Every command keeps its own permission checks.")
             await interaction.response.send_message(embed=detail, ephemeral=True)
@@ -93,12 +89,12 @@ def register_commands(bot: discord.Client) -> None:
         member = interaction.user if interaction.guild else None
         fields = render_guide(entries, viewer_access(bot, member, interaction.guild))
         guide = embed(
-            f"💜 {BRAND_SHORT} • Command Guide",
+            f"💙 {BRAND_SHORT} • Command Guide",
             "✨ Built from the live command tree, so it always matches this bot. Discord shows "
             "each command's options as you type, and protected commands only answer members "
             "holding one of the staff roles saved by `/setup roles`.\n\n🔎 For one command in full, "
             "run `/help command:` and pick it.",
-            discord.Colour.from_rgb(177, 77, 255),
+            BLUE,
         )
         for name, value in fields:
             guide.add_field(name=name, value=value, inline=False)
@@ -116,7 +112,12 @@ def register_commands(bot: discord.Client) -> None:
         guide.set_footer(
             text="Members only see the sections their roles allow. Need access? Ask your server owner."
         )
-        guide_file = logo.attach_logo(guide, interaction.guild.id if interaction.guild else 0, getattr(bot, "database", None), thumbnail=True)
+        guide_file = logo.attach_logo(
+            guide,
+            interaction.guild.id if interaction.guild else 0,
+            getattr(bot, "database", None),
+            thumbnail=True,
+        )
         await interaction.response.send_message(embed=guide, file=guide_file, ephemeral=True)
 
     @help_command.autocomplete("command")
@@ -129,17 +130,15 @@ def register_commands(bot: discord.Client) -> None:
             app_commands.Choice(name=f"/{entry.path}", value=entry.path)
             for entry in match_entries(catalog(bot.tree), current)
         ]
+
     @bot.tree.command(
         name="ping",
-        description="View private bot health, latency, and runtime details (owner only)",
+        description="Check the bot's health and latency",
     )
     @app_commands.default_permissions(administrator=True)
     async def ping_command(interaction: discord.Interaction) -> None:
         """Return health information without exposing environment values or tokens."""
-        if (
-            bot.settings_owner_id is None
-            or interaction.user.id != bot.settings_owner_id
-        ):
+        if bot.settings_owner_id is None or interaction.user.id != bot.settings_owner_id:
             await interaction.response.send_message(
                 "🔒 This diagnostic command is owner-only.",
                 ephemeral=True,
@@ -156,9 +155,9 @@ def register_commands(bot: discord.Client) -> None:
         gateway_ms = round(bot.latency * 1_000) if bot.latency >= 0 else None
 
         report = embed(
-            f"💜 {BRAND_SHORT} • Owner Diagnostics",
+            f"💙 {BRAND_SHORT} • Owner Diagnostics",
             "🔍 Private health report.",
-            discord.Colour.from_rgb(177, 77, 255),
+            BLUE,
         )
         report.add_field(
             name="🟢 Status",
@@ -190,7 +189,7 @@ def register_commands(bot: discord.Client) -> None:
 
     @bot.tree.command(
         name="embed",
-        description="Post a custom embed with an optional image (Manage Messages)",
+        description="Post a custom embed, with an optional image",
     )
     @app_commands.default_permissions(manage_messages=True)
     @app_commands.checks.has_permissions(manage_messages=True, send_messages=True)
@@ -228,23 +227,19 @@ def register_commands(bot: discord.Client) -> None:
 
     @bot.tree.command(
         name="sync",
-        description="Synchronize application commands (bot owner only)",
+        description="Re-sync the slash commands with Discord",
     )
     @app_commands.default_permissions(administrator=True)
     async def sync_command(interaction: discord.Interaction) -> None:
         """Run the globally rate-limited application-command synchronization."""
         raw_owner_id = os.getenv("OWNER_ID", "").strip()
         if not raw_owner_id:
-            raise OwnerConfigurationError(
-                "OWNER_ID is not configured; /sync is unavailable."
-            )
+            raise OwnerConfigurationError("OWNER_ID is not configured; /sync is unavailable.")
 
         try:
             owner_id = int(raw_owner_id)
         except ValueError:
-            raise OwnerConfigurationError(
-                "OWNER_ID is not a valid Discord user ID."
-            ) from None
+            raise OwnerConfigurationError("OWNER_ID is not a valid Discord user ID.") from None
 
         if interaction.user.id != owner_id:
             raise OwnerOnlyError("Only the configured bot owner can use /sync.")
@@ -260,14 +255,14 @@ def register_commands(bot: discord.Client) -> None:
             return
 
         result = embed(
-            "💜 Commands synchronized",
+            "💙 Commands synchronized",
             "✅ " + "\n".join(sync_summary),
         )
         await interaction.followup.send(embed=result, ephemeral=True)
 
     @bot.tree.command(
         name="embed-edit",
-        description="Edit a bot-authored embed in this channel",
+        description="Edit an embed the bot posted in this channel",
     )
     @app_commands.default_permissions(manage_messages=True)
     @app_commands.checks.has_permissions(manage_messages=True)
@@ -321,11 +316,7 @@ def register_commands(bot: discord.Client) -> None:
             )
             return
 
-        if (
-            not bot.user
-            or target_message.author.id != bot.user.id
-            or not target_message.embeds
-        ):
+        if not bot.user or target_message.author.id != bot.user.id or not target_message.embeds:
             await interaction.followup.send(
                 "❌ I can only edit bot-authored messages that contain an embed.",
                 ephemeral=True,
@@ -350,10 +341,12 @@ def register_commands(bot: discord.Client) -> None:
 
     def _staff_only():
         """Refuse members without a configured staff role, matching the runtime access checks."""
+
         async def predicate(interaction: discord.Interaction) -> bool:
             if staff_member(interaction.user, bot.database):
                 return True
             raise app_commands.CheckFailure("Only members with a configured staff role can use that command.")
+
         return app_commands.check(predicate)
 
     @bot.tree.command(
@@ -435,7 +428,7 @@ def register_commands(bot: discord.Client) -> None:
 
     @bot.tree.command(
         name="modstats",
-        description="Summarise this server's recorded moderation activity",
+        description="Show this server's moderation activity",
     )
     @app_commands.default_permissions(manage_messages=True)
     @app_commands.guild_only()
@@ -490,9 +483,10 @@ def register_commands(bot: discord.Client) -> None:
 
 def register_info_commands(bot: discord.Client, info_group: app_commands.Group) -> None:
     """Attach the /info subcommands once bot.py has published the group on the tree."""
+
     @info_group.command(
         name="user",
-        description="Show a member's account age, join date, roles, staff access, and records",
+        description="Show a member's account, roles and records",
     )
     @app_commands.guild_only()
     @app_commands.describe(member="Member to inspect; omit to inspect yourself")
@@ -537,8 +531,7 @@ def register_info_commands(bot: discord.Client, info_group: app_commands.Group) 
         )
         card.add_field(
             name=f"Moderation records ({len(rows)})",
-            value="\n".join(moderation_history_lines(rows, 3))[:1024]
-            or "Nothing recorded for this member.",
+            value="\n".join(moderation_history_lines(rows, 3))[:1024] or "Nothing recorded for this member.",
             inline=False,
         )
         card.set_footer(text="Records are the newest 25 kick, ban, warn, and timeout entries.")
@@ -546,7 +539,7 @@ def register_info_commands(bot: discord.Client, info_group: app_commands.Group) 
 
     @info_group.command(
         name="bot",
-        description="Show this bot's latency, uptime, servers, and stored data status",
+        description="Show the bot's uptime and stats",
     )
     async def info_bot(interaction: discord.Interaction) -> None:
         """Public liveness card; never publishes tokens, secrets, or owner-only details."""
@@ -576,9 +569,7 @@ def register_info_commands(bot: discord.Client, info_group: app_commands.Group) 
         card.add_field(name="Commands", value=f"`{len(catalog(bot.tree))}`", inline=True)
         card.add_field(
             name="Stored data",
-            value="`Healthy`"
-            if health.get("ok")
-            else f"`Needs attention` — schema {health.get('schema')}",
+            value="`Healthy`" if health.get("ok") else f"`Needs attention` — schema {health.get('schema')}",
             inline=True,
         )
         card.set_footer(text="Counts are per instance and exclude tokens and secret values.")

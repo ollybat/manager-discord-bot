@@ -1,4 +1,5 @@
 """Member suggestions: storage helpers, the vote view, and the submit modal."""
+
 from __future__ import annotations
 
 import logging
@@ -9,6 +10,7 @@ import discord
 
 from .embeds import embed
 from .stats import timestamp_marker
+from .theme import BLUE
 from .utils import suggestion_custom_id, utcnow
 
 log = logging.getLogger(__name__)
@@ -22,7 +24,9 @@ def new_suggestion_id() -> str:
     return uuid.uuid4().hex[:6].upper()
 
 
-def suggestion_embed(row: Any, counts: dict[str, int], viewer_vote: int = 0, message: str | None = None) -> discord.Embed:
+def suggestion_embed(
+    row: Any, counts: dict[str, int], viewer_vote: int = 0, message: str | None = None
+) -> discord.Embed:
     """Public panel for one suggestion with its running vote totals."""
     up = int(counts.get("up", 0))
     down = int(counts.get("down", 0))
@@ -30,11 +34,13 @@ def suggestion_embed(row: Any, counts: dict[str, int], viewer_vote: int = 0, mes
     result = embed(
         f"💡 Suggestion {row['suggestion_id']}",
         message or discord.utils.escape_markdown(str(row["body"]))[:3900],
-        discord.Colour.from_rgb(177, 77, 255),
+        BLUE,
     )
     result.add_field(name="Submitted by", value=f"<@{int(row['author_id'])}>", inline=True)
     result.add_field(name="Submitted", value=timestamp_marker(row["created_at"]), inline=True)
-    result.add_field(name="Status", value="🟢 open" if str(row["status"]) == "open" else f"🔒 {row['status']}", inline=True)
+    result.add_field(
+        name="Status", value="🟢 open" if str(row["status"]) == "open" else f"🔒 {row['status']}", inline=True
+    )
     share = f"{round(up / total * 100)}% of {total} vote(s) agree" if total else "No votes yet — be the first"
     result.add_field(name="👍 Yes", value=f"**{up}**", inline=True)
     result.add_field(name="👎 No", value=f"**{down}**", inline=True)
@@ -58,31 +64,55 @@ def suggestion_line(row: Any, counts: dict[str, int]) -> str:
 class SuggestionVoteView(discord.ui.View):
     """Persistent vote buttons attached to a published suggestion."""
 
-    def __init__(self, service: "SuggestionService", suggestion_id: str):
+    def __init__(self, service: SuggestionService, suggestion_id: str):
         super().__init__(timeout=None)
         self.service = service
         self.suggestion_id = suggestion_id
-        yes = discord.ui.Button(label="Yes please", style=discord.ButtonStyle.success, emoji="👍", custom_id=suggestion_custom_id("up", suggestion_id))
+        yes = discord.ui.Button(
+            label="Yes please",
+            style=discord.ButtonStyle.success,
+            emoji="👍",
+            custom_id=suggestion_custom_id("up", suggestion_id),
+        )
         yes.callback = self._vote_yes
-        no = discord.ui.Button(label="Not for me", style=discord.ButtonStyle.danger, emoji="👎", custom_id=suggestion_custom_id("down", suggestion_id))
+        no = discord.ui.Button(
+            label="Not for me",
+            style=discord.ButtonStyle.danger,
+            emoji="👎",
+            custom_id=suggestion_custom_id("down", suggestion_id),
+        )
         no.callback = self._vote_no
         self.add_item(yes)
         self.add_item(no)
 
     async def _record(self, interaction: discord.Interaction, value: int) -> None:
         if not interaction.guild:
-            return await interaction.response.send_message("❌ Suggestions can only be voted on inside the server.", ephemeral=True)
+            return await interaction.response.send_message(
+                "❌ Suggestions can only be voted on inside the server.", ephemeral=True
+            )
         row = self.service.database.suggestion(interaction.guild.id, self.suggestion_id)
         if row is None:
-            return await interaction.response.send_message("⚠️ That suggestion is no longer available.", ephemeral=True)
+            return await interaction.response.send_message(
+                "⚠️ That suggestion is no longer available.", ephemeral=True
+            )
         try:
-            stored = self.service.database.record_suggestion_vote(self.suggestion_id, interaction.user.id, value, utcnow().isoformat())
+            stored = self.service.database.record_suggestion_vote(
+                self.suggestion_id, interaction.user.id, value, utcnow().isoformat()
+            )
         except Exception:
             log.exception("Could not record a suggestion vote for %s", self.suggestion_id)
-            return await interaction.response.send_message("⚠️ I could not save your vote right now. Please try again.", ephemeral=True)
+            return await interaction.response.send_message(
+                "⚠️ I could not save your vote right now. Please try again.", ephemeral=True
+            )
         counts = self.service.database.suggestion_votes(self.suggestion_id)
-        note = "👍 Your yes vote is counted — press it again to take it back." if stored > 0 else (
-            "👎 Your no vote is counted — press it again to take it back." if stored < 0 else "↩️ Your vote was removed."
+        note = (
+            "👍 Your yes vote is counted — press it again to take it back."
+            if stored > 0
+            else (
+                "👎 Your no vote is counted — press it again to take it back."
+                if stored < 0
+                else "↩️ Your vote was removed."
+            )
         )
         embed_result = suggestion_embed(row, counts, viewer_vote=stored)
         embed_result.description = f"{embed_result.description}\n\n**{note}**"
@@ -98,7 +128,7 @@ class SuggestionVoteView(discord.ui.View):
 class SuggestionModal(discord.ui.Modal, title="Send a suggestion"):
     """Collect one suggestion and publish it for voting."""
 
-    def __init__(self, service: "SuggestionService"):
+    def __init__(self, service: SuggestionService):
         super().__init__(timeout=600.0)
         self.service = service
         self.body = discord.ui.TextInput(
@@ -147,7 +177,9 @@ class SuggestionService:
         """Store a suggestion and post it to the configured channel for voting."""
         guild = interaction.guild
         if guild is None:
-            return await interaction.response.send_message("❌ Suggestions can only be sent inside a server.", ephemeral=True)
+            return await interaction.response.send_message(
+                "❌ Suggestions can only be sent inside a server.", ephemeral=True
+            )
         config = self.database.config(guild.id)
         channel_id = config["suggestion_channel"] if config else None
         if not channel_id:
@@ -177,7 +209,12 @@ class SuggestionService:
             )
         except discord.HTTPException:
             log.exception("Suggestion %s could not be published", row["suggestion_id"])
-            return await interaction.followup.send("❌ Discord refused that post. Please try again shortly.", ephemeral=True)
+            return await interaction.followup.send(
+                "❌ Discord refused that post. Please try again shortly.", ephemeral=True
+            )
 
         self.database.attach_suggestion_message(row["suggestion_id"], channel.id, message.id)
-        await interaction.followup.send(f"✅ Suggestion {row['suggestion_id']} is live in {channel.mention} — members can vote now.", ephemeral=True)
+        await interaction.followup.send(
+            f"✅ Suggestion {row['suggestion_id']} is live in {channel.mention} — members can vote now.",
+            ephemeral=True,
+        )

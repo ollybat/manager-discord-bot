@@ -1,43 +1,77 @@
 from __future__ import annotations
+
+import hashlib
 import io
+import json
 import logging
 import time
-import hashlib
-from datetime import timedelta
+from datetime import UTC, timedelta
+
 import discord
-import json
 from discord import app_commands
 from discord.ext import commands, tasks
+
+from . import logo
+from .ai import AssistantReplyView, TicketAssistant
+from .brand import BRAND_NAME, BRAND_SHORT, RULES_SECTIONS
+from .commands import (
+    OwnerConfigurationError,
+    OwnerOnlyError,
+    register_commands,
+    register_info_commands,
+)
 from .config import Settings, configure_logging, validate_runtime
 from .database import SCHEMA_VERSION, Database
-from . import logo
-from .embeds import embed, support_panel, inactivity_indicator, priority_embed, ticket_stats_embed
-from .tickets import ReimburseModal, TicketService, claim
-from .ai import AssistantReplyView, TicketAssistant
-from .rce import RceLink
+from .embeds import embed, inactivity_indicator, priority_embed, support_panel, ticket_stats_embed
 from .giveaways import (
-    GiveawayDashboardView,
     GiveawayEntryView,
     GiveawayService,
     register_giveaway_commands,
 )
-from .suggestions import SuggestionModal, SuggestionService, SuggestionVoteView, suggestion_line
-from .brand import BRAND_ACCENT, BRAND_NAME, BRAND_SHORT, RULES_SECTIONS
-from .rules import RulesEditModal, RulesService, rules_panel_view
 from .guides import build_choices, prefix_guide_lines
 from .health import HealthServer
 from .polls import (
-    DEFAULT_POLL_DURATION_HOURS,
-    MAX_POLL_DURATION_HOURS,
-    MAX_POLL_QUESTION_LENGTH,
-    PollDashboardView,
     PollService,
     PollVoteView,
-    parse_poll_options,
-    poll_dashboard_embed,
-    poll_embed,
     register_poll_commands,
 )
+from .rce import RceLink
+from .rules import RulesEditModal, RulesService
+from .stats import (
+    collect as collect_ticket_stats,
+)
+from .stats import (
+    moderation_history_lines,
+    note_lines,
+    queue_overview,
+    timestamp_marker,
+)
+from .suggestions import SuggestionModal, SuggestionService, SuggestionVoteView, suggestion_line
+from .theme import BLUE, DANGER
+from .tickets import ReimburseModal, TicketService, claim
+from .utils import (
+    PRIORITIES,
+    PRIORITY_LABELS,
+    active_ticket_owner,
+    anti_link_config_updates,
+    detected_external_links,
+    is_http_url,
+    is_ticket,
+    legacy_custom_id,
+    safe_json_list,
+    staff_member,
+    utcnow,
+)
+from .views import (
+    ConfirmView,
+    DashboardView,
+    OwnerInactivityView,
+    TicketControls,
+    TicketFeedbackView,
+    TicketPanel,
+    VerifyPanel,
+)
+from .welcomer import missing, send_welcome, welcome_embed
 from .wipes import (
     WipeDashboardView,
     WipeService,
@@ -45,30 +79,28 @@ from .wipes import (
     parse_wipe_time,
     wipe_sections,
 )
-from .stats import (
-    collect as collect_ticket_stats,
-    moderation_history_lines,
-    note_lines,
-    queue_overview,
-    timestamp_marker,
-)
-from .utils import legacy_custom_id, PRIORITIES, PRIORITY_LABELS, anti_link_config_updates, is_http_url, is_ticket, parse_ticket_topic, staff_member, detected_external_links, normalize_domain, safe_json_list, utcnow
-from .views import ConfirmView, DashboardView, OwnerInactivityView, TicketControls, TicketFeedbackView, TicketPanel, VerifyPanel
-from .welcomer import missing, send_welcome, welcome_embed
-from .commands import (
-    OwnerConfigurationError,
-    OwnerOnlyError,
-    register_commands,
-    register_info_commands,
-)
-settings = Settings.from_env(); configure_logging(settings.log_level)
+
+settings = Settings.from_env()
+configure_logging(settings.log_level)
 log = logging.getLogger("spinback-manager")
-intents = discord.Intents.default(); intents.members = True; intents.message_content = True
+intents = discord.Intents.default()
+intents.members = True
+intents.message_content = True
+
+
 class SpinBackBot(commands.Bot):
     def __init__(self):
         super().__init__(command_prefix=settings.prefix, intents=intents, help_command=None)
-        self.database = Database(settings.database_path); self.tickets = TicketService(self.database); self.polls = PollService(self.database); self.giveaways = GiveawayService(self.database); self.wipes = WipeService(self.database); self.suggestions = SuggestionService(self.database); self.rules = RulesService(self.database)
-        self.rce = RceLink(); self.assistant = TicketAssistant(self.database, rules_text=self.rules.text, rce=self.rce); self.tickets.assistant = self.assistant
+        self.database = Database(settings.database_path)
+        self.tickets = TicketService(self.database)
+        self.polls = PollService(self.database)
+        self.giveaways = GiveawayService(self.database)
+        self.wipes = WipeService(self.database)
+        self.suggestions = SuggestionService(self.database)
+        self.rules = RulesService(self.database)
+        self.rce = RceLink()
+        self.assistant = TicketAssistant(self.database, rules_text=self.rules.text, rce=self.rce)
+        self.tickets.assistant = self.assistant
         self.assistant.view_factory = lambda: AssistantReplyView(self.tickets)
         self._global_sync_last_at = 0.0
         self.settings_owner_id = settings.owner_id
@@ -77,6 +109,7 @@ class SpinBackBot(commands.Bot):
         self._stale_guild_commands_cleared = False
         self.health_server = HealthServer(self.health_report)
         register_commands(self)
+
     def health_report(self) -> dict[str, object]:
         """Small non-sensitive status document for the optional HTTP status endpoint."""
         gateway_ms = round(self.latency * 1_000) if self.latency >= 0 else None
@@ -89,11 +122,13 @@ class SpinBackBot(commands.Bot):
             "schema_version": SCHEMA_VERSION,
             "checked_at": utcnow().isoformat(),
         }
+
     async def close(self) -> None:
         """Stop the optional status endpoint before disconnecting from Discord."""
         self.health_server.stop()
         await self.rce.close()
         await super().close()
+
     def add_persistent_view(self, build) -> None:
         """Register a persistent view, plus a twin that answers the pre-rename component IDs.
 
@@ -110,8 +145,16 @@ class SpinBackBot(commands.Bot):
                 renamed = True
         if renamed:
             self.add_view(legacy)
+
     async def setup_hook(self):
-        log.info("Starting SpinBack Manager: database=%s prefix=%s owner_configured=%s ai_helper=%s rce_link=%s", self.database.path, settings.prefix, bool(settings.owner_id), self.assistant.available, self.rce.configured)
+        log.info(
+            "Starting SpinBack Manager: database=%s prefix=%s owner_configured=%s ai_helper=%s rce_link=%s",
+            self.database.path,
+            settings.prefix,
+            bool(settings.owner_id),
+            self.assistant.available,
+            self.rce.configured,
+        )
         for problem in validate_runtime(settings):
             log.warning("Startup configuration: %s", problem)
         self.database.migrate()
@@ -144,9 +187,13 @@ class SpinBackBot(commands.Bot):
                 )
             )
         for giveaway in self.database.open_giveaways_all():
-            self.add_persistent_view(lambda giveaway=giveaway: GiveawayEntryView(self.giveaways, giveaway["giveaway_id"]))
+            self.add_persistent_view(
+                lambda giveaway=giveaway: GiveawayEntryView(self.giveaways, giveaway["giveaway_id"])
+            )
         for row in self.database.published_suggestions_all():
-            self.add_persistent_view(lambda row=row: SuggestionVoteView(self.suggestions, row["suggestion_id"]))
+            self.add_persistent_view(
+                lambda row=row: SuggestionVoteView(self.suggestions, row["suggestion_id"])
+            )
         self.add_persistent_view(lambda: self.rules.panel())
         self.refresh_panels.start()
         self.inactivity_loop.start()
@@ -155,9 +202,7 @@ class SpinBackBot(commands.Bot):
         self.wipe_announcer.start()
         poll_command = self.tree.get_command("poll")
         if isinstance(poll_command, app_commands.Group):
-            poll_subcommands = ", ".join(
-                sorted(command.name for command in poll_command.commands)
-            )
+            poll_subcommands = ", ".join(sorted(command.name for command in poll_command.commands))
             log.info("Poll command group ready for sync: /poll %s", poll_subcommands)
         else:
             log.error("Poll command group is missing from the runtime command tree")
@@ -185,6 +230,7 @@ class SpinBackBot(commands.Bot):
                 log.warning("Global command startup sync rate-limited; continuing startup")
             else:
                 raise
+
     async def clear_stale_guild_command_copies(self):
         """Clear old guild-scoped command copies after the gateway populated guilds."""
         if self._stale_guild_commands_cleared:
@@ -211,21 +257,29 @@ class SpinBackBot(commands.Bot):
 
     async def sync_commands_on_request(self):
         """Run an explicit owner-requested sync with an in-memory cooldown/guard."""
-        now = time.monotonic(); cooldown = 60.0
-        if self._global_sync_in_progress: raise RuntimeError("A command sync is already in progress; please wait for its response.")
+        now = time.monotonic()
+        cooldown = 60.0
+        if self._global_sync_in_progress:
+            raise RuntimeError("A command sync is already in progress; please wait for its response.")
         remaining = cooldown - (now - self._global_sync_last_at)
-        if remaining > 0: raise RuntimeError(f"Global command sync is on cooldown; try again in {remaining:.0f}s.")
-        self._global_sync_in_progress = True; self._global_sync_last_at = now
+        if remaining > 0:
+            raise RuntimeError(f"Global command sync is on cooldown; try again in {remaining:.0f}s.")
+        self._global_sync_in_progress = True
+        self._global_sync_last_at = now
         try:
-            out=[]
+            out = []
             # Remove stale guild-scoped copies from every guild, then publish one global set.
             for existing_guild in self.guilds:
-                guild=discord.Object(id=existing_guild.id)
+                guild = discord.Object(id=existing_guild.id)
                 self.tree.clear_commands(guild=guild)
                 await self.tree.sync(guild=guild)
             out.append(f"cleared guild-scoped command copies from {len(self.guilds)} guild(s)")
-            synced_global=await self.tree.sync(); out.append(f"global: {len(synced_global)}"); return out
-        finally: self._global_sync_in_progress = False
+            synced_global = await self.tree.sync()
+            out.append(f"global: {len(synced_global)}")
+            return out
+        finally:
+            self._global_sync_in_progress = False
+
     @tasks.loop(seconds=60)
     async def refresh_panels(self):
         for guild in self.guilds:
@@ -237,30 +291,48 @@ class SpinBackBot(commands.Bot):
     async def refresh_guild_panel(self, guild):
         """Refresh one guild independently so one bad config never stops the loop."""
         config = self.database.config(guild.id)
-        if not config or not config['panel_channel'] or not config['panel_message']: return
-        channel = guild.get_channel(config['panel_channel'])
-        if not isinstance(channel, discord.TextChannel): return
+        if not config or not config["panel_channel"] or not config["panel_message"]:
+            return
+        channel = guild.get_channel(config["panel_channel"])
+        if not isinstance(channel, discord.TextChannel):
+            return
         try:
-            message = await channel.fetch_message(config['panel_message'])
+            message = await channel.fetch_message(config["panel_message"])
             panel = support_panel(guild, self.database)
             fingerprint = hashlib.sha256(json.dumps(panel.to_dict(), sort_keys=True).encode()).hexdigest()
-            if config['panel_fingerprint'] != fingerprint:
-                await message.edit(embed=panel, view=TicketPanel(self.tickets), attachments=[logo.logo_file(guild.id, self.database)])
+            if config["panel_fingerprint"] != fingerprint:
+                await message.edit(
+                    embed=panel,
+                    view=TicketPanel(self.tickets),
+                    attachments=[logo.logo_file(guild.id, self.database)],
+                )
                 self.database.upsert_config(guild.id, panel_fingerprint=fingerprint)
         except discord.NotFound:
             try:
                 panel = support_panel(guild, self.database)
-                message = await channel.send(embed=panel, view=TicketPanel(self.tickets), file=logo.logo_file(guild.id, self.database))
+                message = await channel.send(
+                    embed=panel, view=TicketPanel(self.tickets), file=logo.logo_file(guild.id, self.database)
+                )
                 fingerprint = hashlib.sha256(json.dumps(panel.to_dict(), sort_keys=True).encode()).hexdigest()
                 self.database.upsert_config(guild.id, panel_message=message.id, panel_fingerprint=fingerprint)
             except discord.DiscordException:
                 log.exception("Panel recovery failed for guild %s", guild.id)
         except discord.DiscordServerError as error:
-            log.warning("Panel refresh temporarily unavailable for guild %s (HTTP %s); will retry next cycle", guild.id, getattr(error, "status", "unknown"))
+            log.warning(
+                "Panel refresh temporarily unavailable for guild %s (HTTP %s); will retry next cycle",
+                guild.id,
+                getattr(error, "status", "unknown"),
+            )
         except discord.HTTPException as error:
-            log.warning("Panel refresh request failed for guild %s (HTTP %s); will retry next cycle", guild.id, getattr(error, "status", "unknown"))
+            log.warning(
+                "Panel refresh request failed for guild %s (HTTP %s); will retry next cycle",
+                guild.id,
+                getattr(error, "status", "unknown"),
+            )
         except discord.DiscordException:
-            log.warning("Panel refresh encountered a Discord error for guild %s; will retry next cycle", guild.id)
+            log.warning(
+                "Panel refresh encountered a Discord error for guild %s; will retry next cycle", guild.id
+            )
 
     @tasks.loop(minutes=5)
     async def wipe_announcer(self):
@@ -275,70 +347,141 @@ class SpinBackBot(commands.Bot):
 
     @tasks.loop(minutes=5)
     async def inactivity_loop(self):
-        from datetime import datetime, timezone, timedelta
+        from datetime import datetime, timedelta
+
         for guild in list(self.guilds):
             try:
                 config = self.database.config(guild.id)
-                if not config: continue
-                threshold = int(config['inactivity_hours'])
+                if not config:
+                    continue
+                threshold = int(config["inactivity_hours"])
                 for row in self.database.open_tickets(guild.id):
                     try:
-                        channel = guild.get_channel(row['channel_id'])
+                        channel = guild.get_channel(row["channel_id"])
                         if channel is None:
                             try:
-                                channel = await guild.fetch_channel(row['channel_id'])
+                                channel = await guild.fetch_channel(row["channel_id"])
                             except discord.NotFound:
-                                self.database.mark_channel_missing(row['channel_id'])
+                                self.database.mark_channel_missing(row["channel_id"])
                                 continue
                             except discord.Forbidden:
-                                log.warning('Cannot verify ticket channel %s; leaving its record untouched', row['channel_id'])
+                                log.warning(
+                                    "Cannot verify ticket channel %s; leaving its record untouched",
+                                    row["channel_id"],
+                                )
                                 continue
                             except discord.HTTPException as error:
-                                log.warning('Could not fetch ticket channel %s (HTTP %s); retrying later', row['channel_id'], getattr(error, 'status', 'unknown'))
+                                log.warning(
+                                    "Could not fetch ticket channel %s (HTTP %s); retrying later",
+                                    row["channel_id"],
+                                    getattr(error, "status", "unknown"),
+                                )
                                 continue
                         if not isinstance(channel, discord.TextChannel):
-                            log.warning('Ticket %s resolves to a non-text channel; leaving its record untouched', row['ticket_id'])
+                            log.warning(
+                                "Ticket %s resolves to a non-text channel; leaving its record untouched",
+                                row["ticket_id"],
+                            )
                             continue
-                        indicator, duration = inactivity_indicator(row['last_activity_at'], threshold, bool(row['owner_left']))
-                        red = indicator == '🔴'
-                        if red and not row['inactivity_notice_at']:
-                            now = datetime.now(timezone.utc)
+                        indicator, duration = inactivity_indicator(
+                            row["last_activity_at"], threshold, bool(row["owner_left"])
+                        )
+                        red = indicator == "🔴"
+                        if red and not row["inactivity_notice_at"]:
+                            now = datetime.now(UTC)
                             deadline = (now + timedelta(hours=24)).isoformat()
-                            if row['owner_left']:
-                                self.database.update_ticket(row['ticket_id'], inactivity_notice_at=now.isoformat(), auto_close_at=deadline, auto_close_reason='owner_left')
-                                self.database.audit(guild.id,row['ticket_id'],0,'inactivity_owner_left', '{"auto_close_hours":24}')
+                            if row["owner_left"]:
+                                self.database.update_ticket(
+                                    row["ticket_id"],
+                                    inactivity_notice_at=now.isoformat(),
+                                    auto_close_at=deadline,
+                                    auto_close_reason="owner_left",
+                                )
+                                self.database.audit(
+                                    guild.id,
+                                    row["ticket_id"],
+                                    0,
+                                    "inactivity_owner_left",
+                                    '{"auto_close_hours":24}',
+                                )
                             else:
-                                owner = guild.get_member(row['owner_id'])
+                                owner = guild.get_member(row["owner_id"])
                                 if owner is None:
                                     try:
-                                        owner = await guild.fetch_member(row['owner_id'])
+                                        owner = await guild.fetch_member(row["owner_id"])
                                     except discord.NotFound:
-                                        self.database.update_ticket(row['ticket_id'], owner_left=1, inactivity_notice_at=now.isoformat(), auto_close_at=deadline, auto_close_reason='owner_left')
-                                        self.database.audit(guild.id,row['ticket_id'],0,'inactivity_owner_missing', '{"auto_close_hours":24}')
+                                        self.database.update_ticket(
+                                            row["ticket_id"],
+                                            owner_left=1,
+                                            inactivity_notice_at=now.isoformat(),
+                                            auto_close_at=deadline,
+                                            auto_close_reason="owner_left",
+                                        )
+                                        self.database.audit(
+                                            guild.id,
+                                            row["ticket_id"],
+                                            0,
+                                            "inactivity_owner_missing",
+                                            '{"auto_close_hours":24}',
+                                        )
                                         owner = None
                                     except discord.HTTPException as error:
-                                        log.warning('Could not fetch ticket owner %s (HTTP %s); leaving ticket open', row['owner_id'], getattr(error, 'status', 'unknown'))
+                                        log.warning(
+                                            "Could not fetch ticket owner %s (HTTP %s); leaving ticket open",
+                                            row["owner_id"],
+                                            getattr(error, "status", "unknown"),
+                                        )
                                 if owner is not None:
-                                    view = OwnerInactivityView(self.tickets, row['ticket_id'])
+                                    view = OwnerInactivityView(self.tickets, row["ticket_id"])
                                     try:
-                                        await owner.send(f'🔴 Your SpinBack ticket **{row["ticket_id"]}** has been inactive for **{duration}**. Please choose an option below within 24 hours.', view=view)
+                                        await owner.send(
+                                            f"🔴 Your SpinBack ticket **{row['ticket_id']}** has been inactive for **{duration}**. Please choose an option below within 24 hours.",
+                                            view=view,
+                                        )
                                     except discord.Forbidden:
-                                        log.info('Ticket owner %s has DMs disabled; recording the failure and leaving the ticket open', row['owner_id'])
+                                        log.info(
+                                            "Ticket owner %s has DMs disabled; recording the failure and leaving the ticket open",
+                                            row["owner_id"],
+                                        )
                                         self.database.mark_inactivity_dm_unavailable(
-                                            row['ticket_id'],
+                                            row["ticket_id"],
                                             now.isoformat(),
                                         )
                                     except discord.HTTPException as error:
-                                        log.warning('Could not send inactivity notice to %s (HTTP %s); ticket stays open and status will refresh', row['owner_id'], getattr(error, 'status', 'unknown'))
+                                        log.warning(
+                                            "Could not send inactivity notice to %s (HTTP %s); ticket stays open and status will refresh",
+                                            row["owner_id"],
+                                            getattr(error, "status", "unknown"),
+                                        )
                                     else:
-                                        self.database.update_ticket(row['ticket_id'], inactivity_notice_at=now.isoformat(), auto_close_at=deadline)
-                                        self.database.audit(guild.id,row['ticket_id'],0,'inactivity_notice', '{"indicator":"red"}')
-                        elif red and row['auto_close_at'] and datetime.fromisoformat(row['auto_close_at']) <= datetime.now(timezone.utc):
-                            await self.tickets.close_system(guild, channel, 'Auto-closed after inactivity grace period')
+                                        self.database.update_ticket(
+                                            row["ticket_id"],
+                                            inactivity_notice_at=now.isoformat(),
+                                            auto_close_at=deadline,
+                                        )
+                                        self.database.audit(
+                                            guild.id,
+                                            row["ticket_id"],
+                                            0,
+                                            "inactivity_notice",
+                                            '{"indicator":"red"}',
+                                        )
+                        elif (
+                            red
+                            and row["auto_close_at"]
+                            and datetime.fromisoformat(row["auto_close_at"]) <= datetime.now(UTC)
+                        ):
+                            await self.tickets.close_system(
+                                guild, channel, "Auto-closed after inactivity grace period"
+                            )
                             continue
                         await self.tickets.refresh_status(channel, row)
-                    except Exception: log.exception('Inactivity ticket failed: %s', row['ticket_id'])
-            except Exception: log.exception('Inactivity loop failed for guild %s; continuing', getattr(guild, 'id', 'unknown'))
+                    except Exception:
+                        log.exception("Inactivity ticket failed: %s", row["ticket_id"])
+            except Exception:
+                log.exception(
+                    "Inactivity loop failed for guild %s; continuing", getattr(guild, "id", "unknown")
+                )
 
     @tasks.loop(minutes=1)
     async def giveaway_expiration_loop(self):
@@ -394,86 +537,143 @@ class SpinBackBot(commands.Bot):
                 log.exception("Poll expiration failed for %s", poll["poll_id"])
 
     @inactivity_loop.before_loop
-    async def before_inactivity_loop(self): await self.wait_until_ready()
+    async def before_inactivity_loop(self):
+        await self.wait_until_ready()
+
     @giveaway_expiration_loop.before_loop
-    async def before_giveaway_expiration_loop(self): await self.wait_until_ready()
+    async def before_giveaway_expiration_loop(self):
+        await self.wait_until_ready()
+
     @poll_expiration_loop.before_loop
-    async def before_poll_expiration_loop(self): await self.wait_until_ready()
+    async def before_poll_expiration_loop(self):
+        await self.wait_until_ready()
+
     @refresh_panels.before_loop
-    async def before_refresh_panels(self): await self.wait_until_ready()
+    async def before_refresh_panels(self):
+        await self.wait_until_ready()
+
+
 bot = SpinBackBot()
-setup_group = app_commands.Group(name="setup", description="Configure server roles and support systems")
+setup_group = app_commands.Group(
+    name="setup", description="Set up staff roles, tickets, welcomes and the logo"
+)
 welcomer_group = app_commands.Group(name="welcomer", description="Preview and test welcome messages")
-ticket_group = app_commands.Group(name="ticket", description="Manage and assign support tickets")
-poll_group = app_commands.Group(name="poll", description="Create, vote on, and manage server polls")
-giveaway_group = app_commands.Group(name="giveaway", description="Configure and manage timed giveaways")
+ticket_group = app_commands.Group(name="ticket", description="Work on support tickets")
+poll_group = app_commands.Group(name="poll", description="Create and run polls")
+giveaway_group = app_commands.Group(name="giveaway", description="Run giveaways")
 bot.tree.add_command(setup_group)
 bot.tree.add_command(welcomer_group)
 bot.tree.add_command(ticket_group)
 bot.tree.add_command(poll_group)
 bot.tree.add_command(giveaway_group)
-def guild(i): return i.guild
+
+
+def guild(i):
+    return i.guild
+
+
 def _member_role_ids(member) -> set[int]:
     return {role.id for role in getattr(member, "roles", ())}
 
+
 def _elder_of(guild, user) -> bool:
     """The server owner and the bot owner always keep control of their own server."""
-    if not guild or not user: return False
+    if not guild or not user:
+        return False
     return user.id in {guild.owner_id, settings.owner_id}
+
 
 def _role_access(guild, member, require_staff: bool) -> bool:
     """Staff access comes only from the roles saved by /setup roles."""
-    if not guild or not isinstance(member, discord.Member): return False
-    if _elder_of(guild, member): return True
-    allowed = set(bot.database.configured_admin_role_ids(guild.id) if not require_staff else bot.database.configured_permission_role_ids(guild.id))
-    if not allowed: return False
+    if not guild or not isinstance(member, discord.Member):
+        return False
+    if _elder_of(guild, member):
+        return True
+    allowed = set(
+        bot.database.configured_admin_role_ids(guild.id)
+        if not require_staff
+        else bot.database.configured_permission_role_ids(guild.id)
+    )
+    if not allowed:
+        return False
     return bool(_member_role_ids(member) & allowed)
+
 
 def _privileged(interaction: discord.Interaction, require_staff: bool = False) -> bool:
     return _role_access(interaction.guild, interaction.user, require_staff)
 
+
 def _prefix_privileged(ctx, require_staff: bool = False) -> bool:
     return _role_access(ctx.guild, ctx.author, require_staff)
 
+
 def _access_notice(guild) -> str:
     """Explain a refused staff command, naming the setup step when it is missing."""
-    if guild is None: return "❌ That command only works inside a server."
+    if guild is None:
+        return "❌ This only works inside a server."
     missing = bot.database.missing_permission_roles(guild.id)
     if missing:
-        return ("⚠️ This server has not finished staff setup yet. The server owner must run "
-                "/setup roles to choose the staff roles, and only those roles can use staff commands.")
-    return "🔒 Only members with a configured staff role can use that. Check /help for what each command needs."
+        return (
+            "⚠️ This server has not finished staff setup yet. The server owner must run "
+            "/setup roles to choose the staff roles, and only those roles can use staff commands."
+        )
+    return (
+        "🔒 Only members with a configured staff role can use that. Check /help for what each command needs."
+    )
+
 
 class StaffAccessError(app_commands.CheckFailure):
     """Refusal that carries its own reason, so the error handler can explain the setup step."""
+
 
 def _permission_check(require_staff: bool = False):
     async def predicate(interaction: discord.Interaction) -> bool:
         if _privileged(interaction, require_staff):
             return True
         raise StaffAccessError(_access_notice(interaction.guild))
+
     return app_commands.check(predicate)
 
-def admin(): return _permission_check(False)
-def staff(): return _permission_check(True)
+
+def admin():
+    return _permission_check(False)
+
+
+def staff():
+    return _permission_check(True)
+
 
 def _dashboard_access(interaction: discord.Interaction) -> bool:
-    if not interaction.guild or not isinstance(interaction.user, discord.Member): return False
-    if interaction.user.id == interaction.guild.owner_id: return True
+    if not interaction.guild or not isinstance(interaction.user, discord.Member):
+        return False
+    if interaction.user.id == interaction.guild.owner_id:
+        return True
     config = bot.database.config(interaction.guild.id)
-    if not config or not config["owner_role"] or not config["co_owner_role"]: return False
-    return bool({role.id for role in interaction.user.roles} & {int(config["owner_role"]), int(config["co_owner_role"])})
+    if not config or not config["owner_role"] or not config["co_owner_role"]:
+        return False
+    return bool(
+        {role.id for role in interaction.user.roles}
+        & {int(config["owner_role"]), int(config["co_owner_role"])}
+    )
+
 
 def dashboard_access():
-    async def predicate(interaction: discord.Interaction) -> bool: return _dashboard_access(interaction)
+    async def predicate(interaction: discord.Interaction) -> bool:
+        return _dashboard_access(interaction)
+
     return app_commands.check(predicate)
+
 
 def server_owner_only():
     async def predicate(interaction: discord.Interaction) -> bool:
-        return bool(interaction.guild and interaction.user and interaction.user.id == interaction.guild.owner_id)
+        return bool(
+            interaction.guild and interaction.user and interaction.user.id == interaction.guild.owner_id
+        )
+
     return app_commands.check(predicate)
 
-@bot.tree.command(name="anti-links", description="Configure protection against outside links and invites")
+
+@bot.tree.command(name="anti-links", description="Block outside links and invites")
 @app_commands.default_permissions(manage_guild=True)
 @app_commands.guild_only()
 @admin()
@@ -483,7 +683,13 @@ def server_owner_only():
     log_channel="Optional moderation log channel; omit to keep the current value",
     clear_log_channel="Clear the configured moderation log channel",
 )
-@app_commands.choices(action=[app_commands.Choice(name="Delete", value="delete"),app_commands.Choice(name="Delete and warn", value="delete_warn"),app_commands.Choice(name="Delete and log", value="delete_log")])
+@app_commands.choices(
+    action=[
+        app_commands.Choice(name="Delete", value="delete"),
+        app_commands.Choice(name="Delete and warn", value="delete_warn"),
+        app_commands.Choice(name="Delete and log", value="delete_log"),
+    ]
+)
 async def anti_links(
     i: discord.Interaction,
     enabled: bool | None = None,
@@ -514,62 +720,116 @@ async def anti_links(
         embed=embed(
             "🛡️ Anti-links settings",
             f"Protection: {'enabled' if active else 'disabled'}\nAction: {mode}\nLog channel: {log_text}"
-            + ("\n\n✅ Supplied settings were saved; omitted settings were left unchanged." if updates else "\n\nNo changes requested; showing current settings."),
+            + (
+                "\n\n✅ Supplied settings were saved; omitted settings were left unchanged."
+                if updates
+                else "\n\nNo changes requested; showing current settings."
+            ),
         ),
         ephemeral=True,
     )
 
-@bot.tree.command(name="report", description="Privately report a server member to staff")
+
+@bot.tree.command(name="report", description="Report a member to staff privately")
 @app_commands.guild_only()
 @app_commands.checks.cooldown(3, 60.0, key=lambda i: (i.guild_id, i.user.id))
-@app_commands.describe(member="Member being reported", reason="What happened?", proof_link="Optional link to supporting evidence", proof_file="Optional screenshot or evidence file")
-async def report_member(i: discord.Interaction, member: discord.Member, reason: str | None = None, proof_link: str | None = None, proof_file: discord.Attachment | None = None):
+@app_commands.describe(
+    member="Member being reported",
+    reason="What happened?",
+    proof_link="Optional link to supporting evidence",
+    proof_file="Optional screenshot or evidence file",
+)
+async def report_member(
+    i: discord.Interaction,
+    member: discord.Member,
+    reason: str | None = None,
+    proof_link: str | None = None,
+    proof_file: discord.Attachment | None = None,
+):
     guild = i.guild
     if not guild:
-        return await i.response.send_message("❌ Use /report inside the server where the incident happened.", ephemeral=True)
+        return await i.response.send_message(
+            "❌ Use /report inside the server where the incident happened.", ephemeral=True
+        )
     config = bot.database.config(guild.id)
-    report_channel = guild.get_channel(config["report_channel"]) if config and config["report_channel"] else None
+    report_channel = (
+        guild.get_channel(config["report_channel"]) if config and config["report_channel"] else None
+    )
     if not isinstance(report_channel, discord.TextChannel):
-        return await i.response.send_message("⚠️ Reports are not configured yet. Ask a server owner to choose a report channel in /dashboard.", ephemeral=True)
+        return await i.response.send_message(
+            "⚠️ Reports are not configured yet. Ask a server owner to choose a report channel in /dashboard.",
+            ephemeral=True,
+        )
     if report_channel.permissions_for(guild.default_role).view_channel:
-        return await i.response.send_message("⚠️ The configured report channel is visible to @everyone. Ask an admin to restrict it to trusted staff before submitting reports.", ephemeral=True)
+        return await i.response.send_message(
+            "⚠️ The configured report channel is visible to @everyone. Ask an admin to restrict it to trusted staff before submitting reports.",
+            ephemeral=True,
+        )
     link = (proof_link or "").strip()
     if link:
         if len(link) > 1000 or not is_http_url(link):
-            return await i.response.send_message("❌ Proof link must be a valid http(s) URL under 1000 characters.", ephemeral=True)
+            return await i.response.send_message(
+                "❌ Proof link must be a valid http(s) URL under 1000 characters.", ephemeral=True
+            )
     if proof_file and proof_file.size > 8_000_000:
         return await i.response.send_message("❌ Evidence files must be 8 MB or smaller.", ephemeral=True)
     await i.response.defer(ephemeral=True)
-    e = embed("🚩 Member report", "A server member submitted a report for staff review.", discord.Colour.red())
+    e = embed("🚩 Member report", "A server member submitted a report for staff review.", DANGER)
     e.add_field(name="Reported member", value=f"{member.mention} (`{member.id}`)", inline=True)
     e.add_field(name="Submitted by", value=f"{i.user.mention} (`{i.user.id}`)", inline=True)
     clean_reason = (reason or "").strip() or "No reason provided"
     e.add_field(name="Reason", value=discord.utils.escape_markdown(clean_reason)[:1000], inline=False)
-    if link: e.add_field(name="Proof link", value=link, inline=False)
-    if proof_file: e.add_field(name="Uploaded evidence", value=f"{discord.utils.escape_markdown(proof_file.filename)} ({proof_file.size:,} bytes)", inline=False)
+    if link:
+        e.add_field(name="Proof link", value=link, inline=False)
+    if proof_file:
+        e.add_field(
+            name="Uploaded evidence",
+            value=f"{discord.utils.escape_markdown(proof_file.filename)} ({proof_file.size:,} bytes)",
+            inline=False,
+        )
     e.set_footer(text=f"{guild.name} • Report submitted privately")
     try:
         upload = await proof_file.to_file() if proof_file else None
         await report_channel.send(embed=e, file=upload, allowed_mentions=discord.AllowedMentions.none())
     except discord.DiscordException as error:
         log.exception("Could not deliver a member report in guild %s: %s", guild.id, error)
-        return await i.followup.send("❌ I could not deliver this report. Please contact a moderator directly.", ephemeral=True)
-    metadata = json.dumps({"target_id": member.id, "reason": (reason or "").strip()[:1000], "proof_link": link or None, "proof_filename": proof_file.filename if proof_file else None, "channel_id": report_channel.id})
-    try: bot.database.audit(guild.id, None, i.user.id, "report_submitted", metadata)
-    except Exception: log.exception("Report was delivered but its audit row could not be recorded (guild %s)", guild.id)
-    await i.followup.send("✅ Your report was sent privately to the server's report channel. Thank you.", ephemeral=True)
+        return await i.followup.send(
+            "❌ I could not deliver this report. Please contact a moderator directly.", ephemeral=True
+        )
+    metadata = json.dumps(
+        {
+            "target_id": member.id,
+            "reason": (reason or "").strip()[:1000],
+            "proof_link": link or None,
+            "proof_filename": proof_file.filename if proof_file else None,
+            "channel_id": report_channel.id,
+        }
+    )
+    try:
+        bot.database.audit(guild.id, None, i.user.id, "report_submitted", metadata)
+    except Exception:
+        log.exception("Report was delivered but its audit row could not be recorded (guild %s)", guild.id)
+    await i.followup.send(
+        "✅ Your report was sent privately to the server's report channel. Thank you.", ephemeral=True
+    )
 
-@bot.tree.command(name="dashboard", description="Open your private server setup and status dashboard")
+
+@bot.tree.command(name="dashboard", description="Open the server setup dashboard")
 @app_commands.default_permissions(manage_guild=True)
 async def dashboard(i: discord.Interaction):
     await i.response.defer(ephemeral=True)
     if not _dashboard_access(i):
-        return await i.followup.send("🔒 Dashboard access requires the configured Owner or Co-owner role. The server owner can initialize these with `/setup roles`.", ephemeral=True)
-    if not i.guild: return await i.followup.send("❌ The dashboard can only be opened inside a server.", ephemeral=True)
+        return await i.followup.send(
+            "🔒 Dashboard access requires the configured Owner or Co-owner role. The server owner can initialize these with `/setup roles`.",
+            ephemeral=True,
+        )
+    if not i.guild:
+        return await i.followup.send("❌ The dashboard can only be opened inside a server.", ephemeral=True)
     view = DashboardView(bot.database, settings.owner_id)
     await i.followup.send(embed=view.dashboard_embed(i.guild), view=view, ephemeral=True)
 
-@bot.tree.command(name="modlog", description="Show a member's recorded moderation history")
+
+@bot.tree.command(name="modlog", description="Show a member's moderation history")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.guild_only()
@@ -587,112 +847,279 @@ async def modlog(i: discord.Interaction, member: discord.Member):
         value="\n".join(moderation_history_lines(rows)) or "Nothing recorded for this member.",
         inline=False,
     )
-    result.set_footer(text="Kick, ban, warn, and timeout records only; warnings are recorded, not applied automatically.")
+    result.set_footer(
+        text="Kick, ban, warn, and timeout records only; warnings are recorded, not applied automatically."
+    )
     await i.response.send_message(embed=result, ephemeral=True)
-@bot.tree.command(name="kick", description="Remove a member from this server with a recorded reason")
+
+
+@bot.tree.command(name="kick", description="Kick a member, with a reason")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.describe(member="Member to kick", reason="Why the member is being kicked")
 async def moderation_kick(i: discord.Interaction, member: discord.Member, reason: str = "No reason provided"):
-    if member.id == i.user.id or member.id == i.guild.owner_id: return await i.response.send_message("❌ You cannot kick yourself or the server owner.", ephemeral=True)
-    if member.top_role >= i.user.top_role and i.user.id != i.guild.owner_id: return await i.response.send_message("❌ That member has an equal or higher role than you.", ephemeral=True)
-    if not i.guild.me or member.top_role >= i.guild.me.top_role: return await i.response.send_message("❌ My bot role must be above that member.", ephemeral=True)
+    if member.id == i.user.id or member.id == i.guild.owner_id:
+        return await i.response.send_message(
+            "❌ You cannot kick yourself or the server owner.", ephemeral=True
+        )
+    if member.top_role >= i.user.top_role and i.user.id != i.guild.owner_id:
+        return await i.response.send_message(
+            "❌ That member has an equal or higher role than you.", ephemeral=True
+        )
+    if not i.guild.me or member.top_role >= i.guild.me.top_role:
+        return await i.response.send_message("❌ My bot role must be above that member.", ephemeral=True)
     await i.response.defer(ephemeral=True)
-    try: await member.kick(reason=f"{reason} • Moderator: {i.user}")
-    except discord.Forbidden: return await i.followup.send("❌ Discord denied the kick. Check Kick Members permission and role hierarchy.", ephemeral=True)
-    bot.database.audit(i.guild.id, None, i.user.id, "kick", f"member={member.id}; {discord.utils.escape_markdown(reason)[:450]}")
-    await i.followup.send(embed=embed("💜 Member kicked", f"✅ {member.mention} was removed from the server.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}"), ephemeral=True)
+    try:
+        await member.kick(reason=f"{reason} • Moderator: {i.user}")
+    except discord.Forbidden:
+        return await i.followup.send(
+            "❌ Discord denied the kick. Check Kick Members permission and role hierarchy.", ephemeral=True
+        )
+    bot.database.audit(
+        i.guild.id,
+        None,
+        i.user.id,
+        "kick",
+        f"member={member.id}; {discord.utils.escape_markdown(reason)[:450]}",
+    )
+    await i.followup.send(
+        embed=embed(
+            "💙 Member kicked",
+            f"✅ {member.mention} was removed from the server.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}",
+        ),
+        ephemeral=True,
+    )
 
-@bot.tree.command(name="ban", description="Ban a member from this server with a recorded reason")
+
+@bot.tree.command(name="ban", description="Ban a member, with a reason")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.describe(member="Member to ban", reason="Why the member is being banned")
 async def moderation_ban(i: discord.Interaction, member: discord.Member, reason: str = "No reason provided"):
-    if member.id == i.user.id or member.id == i.guild.owner_id: return await i.response.send_message("❌ You cannot ban yourself or the server owner.", ephemeral=True)
-    if member.top_role >= i.user.top_role and i.user.id != i.guild.owner_id: return await i.response.send_message("❌ That member has an equal or higher role than you.", ephemeral=True)
-    if not i.guild.me or member.top_role >= i.guild.me.top_role: return await i.response.send_message("❌ My bot role must be above that member.", ephemeral=True)
+    if member.id == i.user.id or member.id == i.guild.owner_id:
+        return await i.response.send_message(
+            "❌ You cannot ban yourself or the server owner.", ephemeral=True
+        )
+    if member.top_role >= i.user.top_role and i.user.id != i.guild.owner_id:
+        return await i.response.send_message(
+            "❌ That member has an equal or higher role than you.", ephemeral=True
+        )
+    if not i.guild.me or member.top_role >= i.guild.me.top_role:
+        return await i.response.send_message("❌ My bot role must be above that member.", ephemeral=True)
     await i.response.defer(ephemeral=True)
-    try: await member.ban(reason=f"{reason} • Moderator: {i.user}", delete_message_seconds=0)
-    except discord.Forbidden: return await i.followup.send("❌ Discord denied the ban. Check Ban Members permission and role hierarchy.", ephemeral=True)
-    bot.database.audit(i.guild.id, None, i.user.id, "ban", f"member={member.id}; {discord.utils.escape_markdown(reason)[:450]}")
-    await i.followup.send(embed=embed("💜 Member banned", f"🔨 {member.mention} was banned from the server.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}"), ephemeral=True)
+    try:
+        await member.ban(reason=f"{reason} • Moderator: {i.user}", delete_message_seconds=0)
+    except discord.Forbidden:
+        return await i.followup.send(
+            "❌ Discord denied the ban. Check Ban Members permission and role hierarchy.", ephemeral=True
+        )
+    bot.database.audit(
+        i.guild.id,
+        None,
+        i.user.id,
+        "ban",
+        f"member={member.id}; {discord.utils.escape_markdown(reason)[:450]}",
+    )
+    await i.followup.send(
+        embed=embed(
+            "💙 Member banned",
+            f"🔨 {member.mention} was banned from the server.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}",
+        ),
+        ephemeral=True,
+    )
 
-@bot.tree.command(name="warn", description="Record a moderation warning for a member")
+
+@bot.tree.command(name="warn", description="Warn a member")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
-@app_commands.describe(member="Member receiving the warning", reason="What rule or behavior the warning concerns")
+@app_commands.describe(
+    member="Member receiving the warning", reason="What rule or behavior the warning concerns"
+)
 async def moderation_warn(i: discord.Interaction, member: discord.Member, reason: str):
-    if member.id == i.user.id or member.id == i.guild.owner_id: return await i.response.send_message("❌ You cannot warn yourself or the server owner.", ephemeral=True)
-    bot.database.audit(i.guild.id, None, i.user.id, "warn", f"member={member.id}; {discord.utils.escape_markdown(reason)[:450]}")
-    await i.response.send_message(embed=embed("💜 Warning recorded", f"⚠️ A warning was recorded for {member.mention}.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}"), ephemeral=True)
+    if member.id == i.user.id or member.id == i.guild.owner_id:
+        return await i.response.send_message(
+            "❌ You cannot warn yourself or the server owner.", ephemeral=True
+        )
+    bot.database.audit(
+        i.guild.id,
+        None,
+        i.user.id,
+        "warn",
+        f"member={member.id}; {discord.utils.escape_markdown(reason)[:450]}",
+    )
+    await i.response.send_message(
+        embed=embed(
+            "💙 Warning recorded",
+            f"⚠️ A warning was recorded for {member.mention}.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}",
+        ),
+        ephemeral=True,
+    )
 
-@bot.tree.command(name="timeout", description="⏳ Temporarily timeout a member for 1 minute to 28 days")
+
+@bot.tree.command(name="timeout", description="Time a member out (1 minute to 28 days)")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
-@app_commands.describe(member="Member to timeout", minutes="Duration in minutes (1–40320)", reason="Why the timeout is being applied")
-async def moderation_timeout(i: discord.Interaction, member: discord.Member, minutes: app_commands.Range[int, 1, 40320], reason: str = "No reason provided"):
-    if member.id == i.user.id or member.id == i.guild.owner_id: return await i.response.send_message("❌ You cannot timeout yourself or the server owner.", ephemeral=True)
-    if member.top_role >= i.user.top_role and i.user.id != i.guild.owner_id: return await i.response.send_message("❌ That member has an equal or higher role than you.", ephemeral=True)
-    if not i.guild.me or member.top_role >= i.guild.me.top_role: return await i.response.send_message("❌ My bot role must be above that member.", ephemeral=True)
+@app_commands.describe(
+    member="Member to timeout",
+    minutes="Duration in minutes (1–40320)",
+    reason="Why the timeout is being applied",
+)
+async def moderation_timeout(
+    i: discord.Interaction,
+    member: discord.Member,
+    minutes: app_commands.Range[int, 1, 40320],
+    reason: str = "No reason provided",
+):
+    if member.id == i.user.id or member.id == i.guild.owner_id:
+        return await i.response.send_message(
+            "❌ You cannot timeout yourself or the server owner.", ephemeral=True
+        )
+    if member.top_role >= i.user.top_role and i.user.id != i.guild.owner_id:
+        return await i.response.send_message(
+            "❌ That member has an equal or higher role than you.", ephemeral=True
+        )
+    if not i.guild.me or member.top_role >= i.guild.me.top_role:
+        return await i.response.send_message("❌ My bot role must be above that member.", ephemeral=True)
     await i.response.defer(ephemeral=True)
-    try: await member.timeout(discord.utils.utcnow() + __import__("datetime").timedelta(minutes=minutes), reason=f"{reason} • Moderator: {i.user}")
-    except discord.Forbidden: return await i.followup.send("❌ Discord denied the timeout. Check Moderate Members permission and role hierarchy.", ephemeral=True)
-    bot.database.audit(i.guild.id, None, i.user.id, "timeout", f"member={member.id}; minutes={minutes}; {discord.utils.escape_markdown(reason)[:400]}")
-    await i.followup.send(embed=embed("💜 Member timed out", f"⏳ {member.mention} was timed out for **{minutes} minute(s)**.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}"), ephemeral=True)
+    try:
+        await member.timeout(
+            discord.utils.utcnow() + __import__("datetime").timedelta(minutes=minutes),
+            reason=f"{reason} • Moderator: {i.user}",
+        )
+    except discord.Forbidden:
+        return await i.followup.send(
+            "❌ Discord denied the timeout. Check Moderate Members permission and role hierarchy.",
+            ephemeral=True,
+        )
+    bot.database.audit(
+        i.guild.id,
+        None,
+        i.user.id,
+        "timeout",
+        f"member={member.id}; minutes={minutes}; {discord.utils.escape_markdown(reason)[:400]}",
+    )
+    await i.followup.send(
+        embed=embed(
+            "💙 Member timed out",
+            f"⏳ {member.mention} was timed out for **{minutes} minute(s)**.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}",
+        ),
+        ephemeral=True,
+    )
 
-@bot.tree.command(name="unban", description="Lift a ban so the member can rejoin")
+
+@bot.tree.command(name="unban", description="Unban a member")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.guild_only()
-@app_commands.describe(user_id="Start typing to pick a banned member, or paste their numeric user ID", reason="Why the ban is being lifted")
+@app_commands.describe(
+    user_id="Start typing to pick a banned member, or paste their numeric user ID",
+    reason="Why the ban is being lifted",
+)
 async def moderation_unban(i: discord.Interaction, user_id: str, reason: str = "No reason provided"):
-    if not i.guild: return await i.response.send_message("❌ Unbans only work inside a server.", ephemeral=True)
-    try: target_id = int(str(user_id).strip())
-    except (TypeError, ValueError): return await i.response.send_message("❌ Pick a banned member from the list, or paste their numeric user ID.", ephemeral=True)
+    if not i.guild:
+        return await i.response.send_message("❌ Unbans only work inside a server.", ephemeral=True)
+    try:
+        target_id = int(str(user_id).strip())
+    except (TypeError, ValueError):
+        return await i.response.send_message(
+            "❌ Pick a banned member from the list, or paste their numeric user ID.", ephemeral=True
+        )
     await i.response.defer(ephemeral=True)
-    try: entry = await i.guild.fetch_ban(discord.Object(id=target_id))
-    except discord.NotFound: return await i.followup.send("ℹ️ That user is not banned in this server.", ephemeral=True)
-    except discord.Forbidden: return await i.followup.send("❌ I cannot read the ban list. Check the Ban Members permission.", ephemeral=True)
-    try: await i.guild.unban(entry.user, reason=f"{reason} • Moderator: {i.user}")
-    except discord.Forbidden: return await i.followup.send("❌ Discord denied the unban. Check the Ban Members permission and try again.", ephemeral=True)
-    bot.database.audit(i.guild.id, None, i.user.id, "unban", f"member={target_id}; {discord.utils.escape_markdown(reason)[:450]}")
-    await i.followup.send(embed=embed("💜 Ban lifted", f"♻️ {entry.user} can join the server again.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}"), ephemeral=True)
+    try:
+        entry = await i.guild.fetch_ban(discord.Object(id=target_id))
+    except discord.NotFound:
+        return await i.followup.send("ℹ️ That user is not banned in this server.", ephemeral=True)
+    except discord.Forbidden:
+        return await i.followup.send(
+            "❌ I cannot read the ban list. Check the Ban Members permission.", ephemeral=True
+        )
+    try:
+        await i.guild.unban(entry.user, reason=f"{reason} • Moderator: {i.user}")
+    except discord.Forbidden:
+        return await i.followup.send(
+            "❌ Discord denied the unban. Check the Ban Members permission and try again.", ephemeral=True
+        )
+    bot.database.audit(
+        i.guild.id,
+        None,
+        i.user.id,
+        "unban",
+        f"member={target_id}; {discord.utils.escape_markdown(reason)[:450]}",
+    )
+    await i.followup.send(
+        embed=embed(
+            "💙 Ban lifted",
+            f"♻️ {entry.user} can join the server again.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}",
+        ),
+        ephemeral=True,
+    )
+
 
 @moderation_unban.autocomplete("user_id")
 async def moderation_unban_autocomplete(i: discord.Interaction, current: str):
     """Offer this server's current bans so nobody has to hunt for a raw user ID."""
-    if not i.guild: return []
+    if not i.guild:
+        return []
     needle = (current or "").strip().lower()
     choices: list[app_commands.Choice[str]] = []
     try:
         async for entry in i.guild.bans(limit=100):
             user = entry.user
             label = f"{user} • {user.id}"
-            if needle and needle not in label.lower() and needle not in str(user.id): continue
+            if needle and needle not in label.lower() and needle not in str(user.id):
+                continue
             choices.append(app_commands.Choice(name=label[:100], value=str(user.id)))
-            if len(choices) >= 25: break
+            if len(choices) >= 25:
+                break
     except discord.HTTPException:
         log.warning("Could not read the ban list to autocomplete an unban")
         return []
     return choices
+
 
 @bot.tree.command(name="untimeout", description="End a member's timeout early")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.guild_only()
 @app_commands.describe(member="Member whose timeout should end now", reason="Why the timeout is being lifted")
-async def moderation_untimeout(i: discord.Interaction, member: discord.Member, reason: str = "No reason provided"):
-    if not i.guild: return await i.response.send_message("❌ Timeouts only work inside a server.", ephemeral=True)
-    if member.id == i.user.id or member.id == i.guild.owner_id: return await i.response.send_message("❌ You cannot change your own timeout or the server owner's.", ephemeral=True)
-    if not i.guild.me or member.top_role >= i.guild.me.top_role: return await i.response.send_message("❌ My bot role must be above that member.", ephemeral=True)
-    if member.timed_out_until is None: return await i.response.send_message("ℹ️ That member is not timed out right now.", ephemeral=True)
+async def moderation_untimeout(
+    i: discord.Interaction, member: discord.Member, reason: str = "No reason provided"
+):
+    if not i.guild:
+        return await i.response.send_message("❌ Timeouts only work inside a server.", ephemeral=True)
+    if member.id == i.user.id or member.id == i.guild.owner_id:
+        return await i.response.send_message(
+            "❌ You cannot change your own timeout or the server owner's.", ephemeral=True
+        )
+    if not i.guild.me or member.top_role >= i.guild.me.top_role:
+        return await i.response.send_message("❌ My bot role must be above that member.", ephemeral=True)
+    if member.timed_out_until is None:
+        return await i.response.send_message("ℹ️ That member is not timed out right now.", ephemeral=True)
     await i.response.defer(ephemeral=True)
-    try: await member.timeout(None, reason=f"{reason} • Moderator: {i.user}")
-    except discord.Forbidden: return await i.followup.send("❌ Discord denied the change. Check the Moderate Members permission and role hierarchy.", ephemeral=True)
-    bot.database.audit(i.guild.id, None, i.user.id, "untimeout", f"member={member.id}; {discord.utils.escape_markdown(reason)[:450]}")
-    await i.followup.send(embed=embed("💜 Timeout lifted", f"🔓 {member.mention} can talk again.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}"), ephemeral=True)
+    try:
+        await member.timeout(None, reason=f"{reason} • Moderator: {i.user}")
+    except discord.Forbidden:
+        return await i.followup.send(
+            "❌ Discord denied the change. Check the Moderate Members permission and role hierarchy.",
+            ephemeral=True,
+        )
+    bot.database.audit(
+        i.guild.id,
+        None,
+        i.user.id,
+        "untimeout",
+        f"member={member.id}; {discord.utils.escape_markdown(reason)[:450]}",
+    )
+    await i.followup.send(
+        embed=embed(
+            "💙 Timeout lifted",
+            f"🔓 {member.mention} can talk again.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}",
+        ),
+        ephemeral=True,
+    )
 
-@bot.tree.command(name="purge", description="Bulk-delete recent messages, or empty the channel")
+
+@bot.tree.command(name="purge", description="Delete recent messages, or empty the channel")
 @app_commands.default_permissions(manage_messages=True)
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_messages=True)
@@ -702,30 +1129,57 @@ async def moderation_untimeout(i: discord.Interaction, member: discord.Member, r
     everything="Set to True to empty the channel instead of using count",
     reason="Why the messages are being removed",
 )
-async def moderation_purge(i: discord.Interaction, count: app_commands.Range[int, 1, 100], everything: bool = False, reason: str = "No reason provided"):
-    if not isinstance(i.channel, discord.TextChannel): return await i.response.send_message("❌ Purge needs a normal text channel.", ephemeral=True)
+async def moderation_purge(
+    i: discord.Interaction,
+    count: app_commands.Range[int, 1, 100],
+    everything: bool = False,
+    reason: str = "No reason provided",
+):
+    if not isinstance(i.channel, discord.TextChannel):
+        return await i.response.send_message("❌ Purge needs a normal text channel.", ephemeral=True)
     await i.response.defer(ephemeral=True)
-    async def reply(embed=None, **kwargs): await i.followup.send(embed=embed, ephemeral=True, **kwargs)
+
+    async def reply(embed=None, **kwargs):
+        await i.followup.send(embed=embed, ephemeral=True, **kwargs)
+
     await _report_clear(reply, i.channel, i.user, None if everything else int(count), reason)
+
 
 @bot.command(name="lock", help="Prevent members from sending messages in this channel (staff only).")
 async def prefix_lock(ctx):
-    if not ctx.guild or not _prefix_privileged(ctx, True): return await ctx.send(_access_notice(ctx.guild))
-    try: await ctx.channel.set_permissions(ctx.guild.default_role, send_messages=False, reason=f"Channel locked by {ctx.author}")
-    except discord.Forbidden: return await ctx.send("❌ I cannot lock this channel. Check Manage Channels and Manage Permissions.")
+    if not ctx.guild or not _prefix_privileged(ctx, True):
+        return await ctx.send(_access_notice(ctx.guild))
+    try:
+        await ctx.channel.set_permissions(
+            ctx.guild.default_role, send_messages=False, reason=f"Channel locked by {ctx.author}"
+        )
+    except discord.Forbidden:
+        return await ctx.send("❌ I cannot lock this channel. Check Manage Channels and Manage Permissions.")
     await ctx.send("🔒 This channel is now locked for members.")
+
 
 @bot.command(name="unlock", help="Restore member messaging in this channel (staff only).")
 async def prefix_unlock(ctx):
-    if not ctx.guild or not _prefix_privileged(ctx, True): return await ctx.send(_access_notice(ctx.guild))
-    try: await ctx.channel.set_permissions(ctx.guild.default_role, send_messages=None, reason=f"Channel unlocked by {ctx.author}")
-    except discord.Forbidden: return await ctx.send("❌ I cannot unlock this channel. Check Manage Channels and Manage Permissions.")
+    if not ctx.guild or not _prefix_privileged(ctx, True):
+        return await ctx.send(_access_notice(ctx.guild))
+    try:
+        await ctx.channel.set_permissions(
+            ctx.guild.default_role, send_messages=None, reason=f"Channel unlocked by {ctx.author}"
+        )
+    except discord.Forbidden:
+        return await ctx.send(
+            "❌ I cannot unlock this channel. Check Manage Channels and Manage Permissions."
+        )
     await ctx.send("🔓 This channel is now unlocked for members.")
+
 
 _CLEAR_BATCH = 100
 _CLEAR_SECONDS = 20.0
 
-async def _clear_channel(channel, *, count: int | None, reason: str, seconds: float = _CLEAR_SECONDS) -> tuple[int, bool]:
+
+async def _clear_channel(
+    channel, *, count: int | None, reason: str, seconds: float = _CLEAR_SECONDS
+) -> tuple[int, bool]:
     """Delete messages in batches. Returns (deleted, stopped_early).
 
     A count of None empties the channel, stopping when Discord returns a short batch,
@@ -746,6 +1200,7 @@ async def _clear_channel(channel, *, count: int | None, reason: str, seconds: fl
         if time.monotonic() >= deadline:
             return deleted, True
 
+
 async def _require_staff_prefix(ctx, require_staff: bool = True) -> bool:
     """Gate a prefix command on the roles selected by /setup roles."""
     if _prefix_privileged(ctx, require_staff):
@@ -753,50 +1208,78 @@ async def _require_staff_prefix(ctx, require_staff: bool = True) -> bool:
     await ctx.send(_access_notice(ctx.guild))
     return False
 
+
 def _hierarchy_error(guild, author, member, me) -> str | None:
     """Shared safety checks for every prefix moderation action."""
-    if member.id == author.id: return "❌ You cannot target yourself with a moderation action."
-    if member.id == guild.owner_id: return "❌ The server owner cannot be moderated."
-    if author.id != guild.owner_id and member.top_role >= author.top_role: return "❌ That member has an equal or higher role than you."
-    if me is None or member.top_role >= me.top_role: return "❌ My bot role must be above that member."
+    if member.id == author.id:
+        return "❌ You cannot target yourself with a moderation action."
+    if member.id == guild.owner_id:
+        return "❌ The server owner cannot be moderated."
+    if author.id != guild.owner_id and member.top_role >= author.top_role:
+        return "❌ That member has an equal or higher role than you."
+    if me is None or member.top_role >= me.top_role:
+        return "❌ My bot role must be above that member."
     return None
+
 
 @bot.command(name="help", help="Show the prefix commands and point at the slash guide.")
 async def prefix_help(ctx):
     guide = embed(
-        f"💜 {BRAND_SHORT} • Prefix commands",
+        f"💙 {BRAND_SHORT} • Prefix commands",
         f"Everything else lives in slash commands — run `/help` for the full guide, or "
         f"`/help command:` for one command in full. This server's prefix is `{settings.prefix}`.",
-        discord.Colour.from_rgb(177, 77, 255),
+        BLUE,
     )
     guide.add_field(name="⌨️ Prefix commands", value="\n".join(prefix_guide_lines())[:1024], inline=False)
     guide.set_footer(text="Staff commands need one of the roles saved by /setup roles.")
     await ctx.send(embed=guide)
 
+
 @bot.command(name="ping", help="Check that the bot answers.")
 async def prefix_ping(ctx):
     await ctx.send(f"🏓 Pong! Gateway latency {round(bot.latency * 1000)} ms.")
 
+
 @bot.command(name="whois", help="Show a member's account age, join date, roles, and records.")
 async def prefix_whois(ctx, member: discord.Member):
-    if not ctx.guild: return await ctx.send("❌ Member details are only available inside a server.")
+    if not ctx.guild:
+        return await ctx.send("❌ Member details are only available inside a server.")
     records = bot.database.member_history(ctx.guild.id, member.id)
-    detail = embed(f"🔎 {member}", f"{member.mention} • `{member.id}`", discord.Colour.from_rgb(177, 77, 255))
-    detail.add_field(name="Account created", value=discord.utils.format_dt(member.created_at, "R"), inline=True)
-    detail.add_field(name="Joined here", value=discord.utils.format_dt(member.joined_at, "R") if member.joined_at else "unknown", inline=True)
+    detail = embed(f"🔎 {member}", f"{member.mention} • `{member.id}`", BLUE)
+    detail.add_field(
+        name="Account created", value=discord.utils.format_dt(member.created_at, "R"), inline=True
+    )
+    detail.add_field(
+        name="Joined here",
+        value=discord.utils.format_dt(member.joined_at, "R") if member.joined_at else "unknown",
+        inline=True,
+    )
     detail.add_field(name="Top role", value=getattr(member.top_role, "mention", "none"), inline=True)
     detail.add_field(name="Roles", value=str(max(0, len(member.roles) - 1)), inline=True)
-    detail.add_field(name="Timed out", value=discord.utils.format_dt(member.timed_out_until, "R") if member.timed_out_until else "no", inline=True)
+    detail.add_field(
+        name="Timed out",
+        value=discord.utils.format_dt(member.timed_out_until, "R") if member.timed_out_until else "no",
+        inline=True,
+    )
     detail.add_field(name="Recorded actions", value=str(len(records)), inline=True)
-    if records: detail.add_field(name="Latest record", value=moderation_history_lines(records[:1])[0][:1024], inline=False)
+    if records:
+        detail.add_field(
+            name="Latest record", value=moderation_history_lines(records[:1])[0][:1024], inline=False
+        )
     await ctx.send(embed=detail)
+
 
 @bot.command(name="serverinfo", help="Show this server's size, age, and staff setup state.")
 async def prefix_serverinfo(ctx):
-    if not ctx.guild: return await ctx.send("❌ Server details are only available inside a server.")
+    if not ctx.guild:
+        return await ctx.send("❌ Server details are only available inside a server.")
     guild = ctx.guild
     missing = bot.database.missing_permission_roles(guild.id)
-    detail = embed(f"🌐 {guild.name}", (guild.description or "No description set.")[:300], discord.Colour.from_rgb(177, 77, 255))
+    detail = embed(
+        f"🌐 {guild.name}",
+        (guild.description or "No description set.")[:300],
+        BLUE,
+    )
     detail.add_field(name="Members", value=str(guild.member_count), inline=True)
     detail.add_field(name="Owner", value=f"<@{guild.owner_id}>", inline=True)
     detail.add_field(name="Created", value=discord.utils.format_dt(guild.created_at, "R"), inline=True)
@@ -805,90 +1288,166 @@ async def prefix_serverinfo(ctx):
     detail.add_field(name="Open tickets", value=str(len(bot.database.open_tickets(guild.id))), inline=True)
     detail.add_field(
         name="Staff setup",
-        value="✅ All five staff roles are configured." if not missing else f"⚠️ Missing: {', '.join(missing)} — the server owner should run /setup roles.",
+        value="✅ All five staff roles are configured."
+        if not missing
+        else f"⚠️ Missing: {', '.join(missing)} — the server owner should run /setup roles.",
         inline=False,
     )
     await ctx.send(embed=detail)
 
+
 @bot.command(name="warn", help="Record a moderation warning (staff only).")
 async def prefix_warn(ctx, member: discord.Member, *, reason: str):
-    if not await _require_staff_prefix(ctx): return
+    if not await _require_staff_prefix(ctx):
+        return
     problem = _hierarchy_error(ctx.guild, ctx.author, member, ctx.guild.me)
-    if problem and "bot role" not in problem: return await ctx.send(problem)
+    if problem and "bot role" not in problem:
+        return await ctx.send(problem)
     body = discord.utils.escape_markdown(reason)[:450]
     bot.database.audit(ctx.guild.id, ctx.channel.id, ctx.author.id, "warn", f"member={member.id}; {body}")
-    await ctx.send(embed=embed("💜 Warning recorded", f"⚠️ A warning was recorded for {member.mention}.\n\n**Reason:** {body}"))
+    await ctx.send(
+        embed=embed(
+            "💙 Warning recorded", f"⚠️ A warning was recorded for {member.mention}.\n\n**Reason:** {body}"
+        )
+    )
 
-@bot.command(name="timeout", help="⏳ Time a member out for 1 minute to 28 days (staff only).")
+
+@bot.command(name="timeout", help="Time a member out for 1 minute to 28 days (staff only).")
 async def prefix_timeout(ctx, member: discord.Member, minutes: int, *, reason: str = "No reason provided"):
-    if not await _require_staff_prefix(ctx): return
+    if not await _require_staff_prefix(ctx):
+        return
     problem = _hierarchy_error(ctx.guild, ctx.author, member, ctx.guild.me)
-    if problem: return await ctx.send(problem)
-    if not 1 <= minutes <= 40320: return await ctx.send("❌ Timeout length must be between 1 and 40320 minutes (28 days).")
+    if problem:
+        return await ctx.send(problem)
+    if not 1 <= minutes <= 40320:
+        return await ctx.send("❌ Timeout length must be between 1 and 40320 minutes (28 days).")
     body = discord.utils.escape_markdown(reason)[:450]
-    try: await member.timeout(discord.utils.utcnow() + timedelta(minutes=minutes), reason=f"{reason} • Moderator: {ctx.author}")
-    except discord.Forbidden: return await ctx.send("❌ Discord denied the timeout. Check Moderate Members and role hierarchy.")
-    bot.database.audit(ctx.guild.id, ctx.channel.id, ctx.author.id, "timeout", f"member={member.id}; minutes={minutes}; {body}")
-    await ctx.send(embed=embed("💜 Member timed out", f"⏳ {member.mention} was timed out for **{minutes} minute(s)**.\n\n**Reason:** {body}"))
+    try:
+        await member.timeout(
+            discord.utils.utcnow() + timedelta(minutes=minutes), reason=f"{reason} • Moderator: {ctx.author}"
+        )
+    except discord.Forbidden:
+        return await ctx.send("❌ Discord denied the timeout. Check Moderate Members and role hierarchy.")
+    bot.database.audit(
+        ctx.guild.id,
+        ctx.channel.id,
+        ctx.author.id,
+        "timeout",
+        f"member={member.id}; minutes={minutes}; {body}",
+    )
+    await ctx.send(
+        embed=embed(
+            "💙 Member timed out",
+            f"⏳ {member.mention} was timed out for **{minutes} minute(s)**.\n\n**Reason:** {body}",
+        )
+    )
+
 
 @bot.command(name="untimeout", help="End a member's timeout early (staff only).")
 async def prefix_untimeout(ctx, member: discord.Member, *, reason: str = "No reason provided"):
-    if not await _require_staff_prefix(ctx): return
-    if member.timed_out_until is None: return await ctx.send("ℹ️ That member is not timed out right now.")
-    if member.id == ctx.author.id or member.id == ctx.guild.owner_id: return await ctx.send("❌ You cannot change your own timeout or the server owner's.")
-    try: await member.timeout(None, reason=f"{reason} • Moderator: {ctx.author}")
-    except discord.Forbidden: return await ctx.send("❌ Discord denied the change. Check Moderate Members and role hierarchy.")
+    if not await _require_staff_prefix(ctx):
+        return
+    if member.timed_out_until is None:
+        return await ctx.send("ℹ️ That member is not timed out right now.")
+    if member.id == ctx.author.id or member.id == ctx.guild.owner_id:
+        return await ctx.send("❌ You cannot change your own timeout or the server owner's.")
+    try:
+        await member.timeout(None, reason=f"{reason} • Moderator: {ctx.author}")
+    except discord.Forbidden:
+        return await ctx.send("❌ Discord denied the change. Check Moderate Members and role hierarchy.")
     body = discord.utils.escape_markdown(reason)[:450]
-    bot.database.audit(ctx.guild.id, ctx.channel.id, ctx.author.id, "untimeout", f"member={member.id}; {body}")
-    await ctx.send(embed=embed("💜 Timeout lifted", f"🔓 {member.mention} can talk again.\n\n**Reason:** {body}"))
+    bot.database.audit(
+        ctx.guild.id, ctx.channel.id, ctx.author.id, "untimeout", f"member={member.id}; {body}"
+    )
+    await ctx.send(
+        embed=embed("💙 Timeout lifted", f"🔓 {member.mention} can talk again.\n\n**Reason:** {body}")
+    )
+
 
 @bot.command(name="kick", help="Remove a member with a recorded reason (staff only).")
 async def prefix_kick(ctx, member: discord.Member, *, reason: str = "No reason provided"):
-    if not await _require_staff_prefix(ctx): return
+    if not await _require_staff_prefix(ctx):
+        return
     problem = _hierarchy_error(ctx.guild, ctx.author, member, ctx.guild.me)
-    if problem: return await ctx.send(problem)
+    if problem:
+        return await ctx.send(problem)
     body = discord.utils.escape_markdown(reason)[:450]
-    try: await member.kick(reason=f"{reason} • Moderator: {ctx.author}")
-    except discord.Forbidden: return await ctx.send("❌ Discord denied the kick. Check Kick Members and role hierarchy.")
+    try:
+        await member.kick(reason=f"{reason} • Moderator: {ctx.author}")
+    except discord.Forbidden:
+        return await ctx.send("❌ Discord denied the kick. Check Kick Members and role hierarchy.")
     bot.database.audit(ctx.guild.id, ctx.channel.id, ctx.author.id, "kick", f"member={member.id}; {body}")
-    await ctx.send(embed=embed("💜 Member kicked", f"✅ {member.mention} was removed from the server.\n\n**Reason:** {body}"))
+    await ctx.send(
+        embed=embed(
+            "💙 Member kicked", f"✅ {member.mention} was removed from the server.\n\n**Reason:** {body}"
+        )
+    )
+
 
 @bot.command(name="ban", help="Ban a member with a recorded reason (staff only).")
 async def prefix_ban(ctx, member: discord.Member, *, reason: str = "No reason provided"):
-    if not await _require_staff_prefix(ctx): return
+    if not await _require_staff_prefix(ctx):
+        return
     problem = _hierarchy_error(ctx.guild, ctx.author, member, ctx.guild.me)
-    if problem: return await ctx.send(problem)
+    if problem:
+        return await ctx.send(problem)
     body = discord.utils.escape_markdown(reason)[:450]
-    try: await member.ban(reason=f"{reason} • Moderator: {ctx.author}", delete_message_seconds=0)
-    except discord.Forbidden: return await ctx.send("❌ Discord denied the ban. Check Ban Members and role hierarchy.")
+    try:
+        await member.ban(reason=f"{reason} • Moderator: {ctx.author}", delete_message_seconds=0)
+    except discord.Forbidden:
+        return await ctx.send("❌ Discord denied the ban. Check Ban Members and role hierarchy.")
     bot.database.audit(ctx.guild.id, ctx.channel.id, ctx.author.id, "ban", f"member={member.id}; {body}")
-    await ctx.send(embed=embed("💜 Member banned", f"🔨 {member.mention} was banned from the server.\n\n**Reason:** {body}"))
+    await ctx.send(
+        embed=embed(
+            "💙 Member banned", f"🔨 {member.mention} was banned from the server.\n\n**Reason:** {body}"
+        )
+    )
+
 
 @bot.command(name="unban", help="Lift a ban by user ID (staff only).")
 async def prefix_unban(ctx, user_id: int, *, reason: str = "No reason provided"):
-    if not await _require_staff_prefix(ctx): return
-    try: entry = await ctx.guild.fetch_ban(discord.Object(id=int(user_id)))
-    except discord.NotFound: return await ctx.send("ℹ️ That user is not banned in this server.")
-    except discord.Forbidden: return await ctx.send("❌ I cannot read the ban list. Check the Ban Members permission.")
-    try: await ctx.guild.unban(entry.user, reason=f"{reason} • Moderator: {ctx.author}")
-    except discord.Forbidden: return await ctx.send("❌ Discord denied the unban. Check the Ban Members permission.")
+    if not await _require_staff_prefix(ctx):
+        return
+    try:
+        entry = await ctx.guild.fetch_ban(discord.Object(id=int(user_id)))
+    except discord.NotFound:
+        return await ctx.send("ℹ️ That user is not banned in this server.")
+    except discord.Forbidden:
+        return await ctx.send("❌ I cannot read the ban list. Check the Ban Members permission.")
+    try:
+        await ctx.guild.unban(entry.user, reason=f"{reason} • Moderator: {ctx.author}")
+    except discord.Forbidden:
+        return await ctx.send("❌ Discord denied the unban. Check the Ban Members permission.")
     body = discord.utils.escape_markdown(reason)[:450]
-    bot.database.audit(ctx.guild.id, ctx.channel.id, ctx.author.id, "unban", f"member={entry.user.id}; {body}")
-    await ctx.send(embed=embed("💜 Ban lifted", f"♻️ {entry.user} can join the server again.\n\n**Reason:** {body}"))
+    bot.database.audit(
+        ctx.guild.id, ctx.channel.id, ctx.author.id, "unban", f"member={entry.user.id}; {body}"
+    )
+    await ctx.send(
+        embed=embed("💙 Ban lifted", f"♻️ {entry.user} can join the server again.\n\n**Reason:** {body}")
+    )
+
 
 @bot.command(name="modlog", help="Show a member's recorded moderation history (staff only).")
 async def prefix_modlog(ctx, member: discord.Member):
-    if not await _require_staff_prefix(ctx): return
+    if not await _require_staff_prefix(ctx):
+        return
     rows = bot.database.member_history(ctx.guild.id, member.id)
     detail = embed("🧾 Moderation history", f"Recorded actions against {member.mention}, newest first.")
-    detail.add_field(name=f"Records ({len(rows)})", value="\n".join(moderation_history_lines(rows)) or "Nothing recorded for this member.", inline=False)
+    detail.add_field(
+        name=f"Records ({len(rows)})",
+        value="\n".join(moderation_history_lines(rows)) or "Nothing recorded for this member.",
+        inline=False,
+    )
     await ctx.send(embed=detail)
+
 
 @bot.command(name="stats", help="Show ticket workload and response times (staff only).")
 @commands.cooldown(3, 60.0, commands.BucketType.user)
 async def prefix_stats(ctx):
-    if not await _require_staff_prefix(ctx): return
+    if not await _require_staff_prefix(ctx):
+        return
     await ctx.send(embed=ticket_stats_embed(ctx.guild, collect_ticket_stats(bot.database, ctx.guild.id)))
+
 
 async def _report_clear(respond, channel, actor, count: int | None, reason: str) -> None:
     """Run a clear and reply with exactly what happened."""
@@ -898,7 +1457,9 @@ async def _report_clear(respond, channel, actor, count: int | None, reason: str)
         return await respond("❌ I need the Manage Messages permission in this channel to delete anything.")
     except discord.HTTPException:
         log.exception("Bulk delete failed in channel %s", channel.id)
-        return await respond("❌ Discord rejected that delete. Try again in a moment, or clear a smaller number.")
+        return await respond(
+            "❌ Discord rejected that delete. Try again in a moment, or clear a smaller number."
+        )
     bot.database.audit(
         channel.guild.id,
         channel.id,
@@ -907,23 +1468,36 @@ async def _report_clear(respond, channel, actor, count: int | None, reason: str)
         f"channel={channel.id}; deleted={deleted}; {'everything' if count is None else f'limit={count}'}; {discord.utils.escape_markdown(reason)[:360]}",
     )
     if count is None:
-        summary = f"Deleted **{deleted}** message(s) in {channel.mention} — the channel is clear." if not stopped else (
-            f"Deleted **{deleted}** message(s) in {channel.mention} and stopped after {int(_CLEAR_SECONDS)} seconds "
-            "to stay responsive. Run the command again to continue."
+        summary = (
+            f"Deleted **{deleted}** message(s) in {channel.mention} — the channel is clear."
+            if not stopped
+            else (
+                f"Deleted **{deleted}** message(s) in {channel.mention} and stopped after {int(_CLEAR_SECONDS)} seconds "
+                "to stay responsive. Run the command again to continue."
+            )
         )
     else:
         summary = f"Deleted **{deleted}** message(s) in {channel.mention}."
     result = embed("🧹 Messages removed", summary)
-    result.set_footer(text="Messages older than 14 days cannot be bulk-deleted, so those are removed one at a time.")
+    result.set_footer(
+        text="Messages older than 14 days cannot be bulk-deleted, so those are removed one at a time."
+    )
     await respond(embed=result)
 
-@bot.command(name="clear", help="Delete the newest messages, or the whole channel when you give no count (staff only).")
+
+@bot.command(
+    name="clear", help="Delete the newest messages, or the whole channel when you give no count (staff only)."
+)
 @commands.cooldown(2, 60.0, commands.BucketType.user)
 async def prefix_clear(ctx, count: int | None = None, *, reason: str = "No reason provided"):
-    if not await _require_staff_prefix(ctx): return
-    if not isinstance(ctx.channel, discord.TextChannel): return await ctx.send("❌ Clear needs a normal text channel.")
+    if not await _require_staff_prefix(ctx):
+        return
+    if not isinstance(ctx.channel, discord.TextChannel):
+        return await ctx.send("❌ Clear needs a normal text channel.")
     if count is not None and not 1 <= count <= 10000:
-        return await ctx.send("❌ Give a count between 1 and 10000, or leave the count out to empty the channel completely.")
+        return await ctx.send(
+            "❌ Give a count between 1 and 10000, or leave the count out to empty the channel completely."
+        )
     if count is not None:
         return await _report_clear(ctx.send, ctx.channel, ctx.author, count, reason)
     prompt = embed(
@@ -933,40 +1507,93 @@ async def prefix_clear(ctx, count: int | None = None, *, reason: str = "No reaso
         f"{int(_CLEAR_SECONDS)} seconds, reporting what is left.\n\nThis cannot be undone.",
     )
     prompt.set_footer(text="Only you can answer this prompt, and it expires after 90 seconds.")
+
     async def confirmed(interaction: discord.Interaction) -> None:
         await interaction.response.edit_message(
             embed=embed("🧹 Clearing…", f"Deleting every message in {ctx.channel.mention}."), view=None
         )
+
         async def reply(embed=None, **kwargs):
             await interaction.followup.send(embed=embed, ephemeral=True, **kwargs)
+
         await _report_clear(reply, ctx.channel, ctx.author, None, reason)
+
     view = ConfirmView(confirmed, author_id=ctx.author.id, confirm_label="Delete everything")
     view.message = await ctx.send(embed=prompt, view=view)
 
+
 @bot.command(name="slowmode", help="Set this channel's slowmode in seconds (staff only, 0 disables).")
 async def prefix_slowmode(ctx, seconds: int, *, reason: str = "No reason provided"):
-    if not await _require_staff_prefix(ctx): return
-    if not isinstance(ctx.channel, discord.TextChannel): return await ctx.send("❌ Slowmode needs a normal text channel.")
-    if not 0 <= seconds <= 21600: return await ctx.send("❌ Slowmode must be between 0 and 21600 seconds (6 hours). Use 0 to turn it off.")
-    try: await ctx.channel.edit(slowmode_delay=seconds, reason=f"{reason} • Moderator: {ctx.author}")
-    except (discord.Forbidden, discord.HTTPException): return await ctx.send("❌ I cannot change this channel's slowmode. Check Manage Channels.")
-    bot.database.audit(ctx.guild.id, ctx.channel.id, ctx.author.id, "slowmode", f"seconds={seconds}; {discord.utils.escape_markdown(reason)[:400]}")
+    if not await _require_staff_prefix(ctx):
+        return
+    if not isinstance(ctx.channel, discord.TextChannel):
+        return await ctx.send("❌ Slowmode needs a normal text channel.")
+    if not 0 <= seconds <= 21600:
+        return await ctx.send(
+            "❌ Slowmode must be between 0 and 21600 seconds (6 hours). Use 0 to turn it off."
+        )
+    try:
+        await ctx.channel.edit(slowmode_delay=seconds, reason=f"{reason} • Moderator: {ctx.author}")
+    except (discord.Forbidden, discord.HTTPException):
+        return await ctx.send("❌ I cannot change this channel's slowmode. Check Manage Channels.")
+    bot.database.audit(
+        ctx.guild.id,
+        ctx.channel.id,
+        ctx.author.id,
+        "slowmode",
+        f"seconds={seconds}; {discord.utils.escape_markdown(reason)[:400]}",
+    )
     state = "turned off" if seconds == 0 else f"set to **{seconds}** second(s)"
     await ctx.send(embed=embed("🐌 Slowmode updated", f"Slowmode in {ctx.channel.mention} is now {state}."))
 
 
-@setup_group.command(name="roles", description="Set the five distinct staff permission roles")
+@setup_group.command(name="roles", description="Choose the five staff roles")
 @app_commands.default_permissions(administrator=True)
 @server_owner_only()
-@app_commands.describe(owner_role="Owner staff role", co_owner_role="Co-owner staff role", head_admin_role="Head administrator staff role", admin_role="Administrator staff role", moderator_role="Moderator staff role")
-async def setup_roles(i: discord.Interaction, owner_role: discord.Role, co_owner_role: discord.Role, head_admin_role: discord.Role, admin_role: discord.Role, moderator_role: discord.Role):
+@app_commands.describe(
+    owner_role="Owner staff role",
+    co_owner_role="Co-owner staff role",
+    head_admin_role="Head administrator staff role",
+    admin_role="Administrator staff role",
+    moderator_role="Moderator staff role",
+)
+async def setup_roles(
+    i: discord.Interaction,
+    owner_role: discord.Role,
+    co_owner_role: discord.Role,
+    head_admin_role: discord.Role,
+    admin_role: discord.Role,
+    moderator_role: discord.Role,
+):
     await i.response.defer(ephemeral=True)
-    roles = {"owner_role": owner_role, "co_owner_role": co_owner_role, "head_admin_role": head_admin_role, "admin_role": admin_role, "moderator_role": moderator_role}
-    invalid = [role.mention for role in roles.values() if role.guild.id != i.guild.id or role.is_default() or role.managed]
-    if invalid: return await i.followup.send(embed=embed("💜 Role setup not saved", "❌ These roles cannot be used: " + ", ".join(invalid)), ephemeral=True)
-    if len({role.id for role in roles.values()}) != len(roles): return await i.followup.send(embed=embed("💜 Role setup not saved", "❌ Each permission level must use a different role."), ephemeral=True)
+    roles = {
+        "owner_role": owner_role,
+        "co_owner_role": co_owner_role,
+        "head_admin_role": head_admin_role,
+        "admin_role": admin_role,
+        "moderator_role": moderator_role,
+    }
+    invalid = [
+        role.mention
+        for role in roles.values()
+        if role.guild.id != i.guild.id or role.is_default() or role.managed
+    ]
+    if invalid:
+        return await i.followup.send(
+            embed=embed("💙 Role setup not saved", "❌ These roles cannot be used: " + ", ".join(invalid)),
+            ephemeral=True,
+        )
+    if len({role.id for role in roles.values()}) != len(roles):
+        return await i.followup.send(
+            embed=embed("💙 Role setup not saved", "❌ Each permission level must use a different role."),
+            ephemeral=True,
+        )
     bot.database.upsert_config(i.guild.id, **{name: role.id for name, role in roles.items()})
-    e = embed(f"💜 {BRAND_SHORT} • Permission roles saved", "✅ Staff access roles are now configured for this server.", discord.Colour.from_rgb(177, 77, 255))
+    e = embed(
+        f"💙 {BRAND_SHORT} • Permission roles saved",
+        "✅ Staff access roles are now configured for this server.",
+        BLUE,
+    )
     e.add_field(name="👑 Owner", value=owner_role.mention, inline=True)
     e.add_field(name="🤝 Co-owner", value=co_owner_role.mention, inline=True)
     e.add_field(name="🛡️ Head admin", value=head_admin_role.mention, inline=True)
@@ -975,11 +1602,15 @@ async def setup_roles(i: discord.Interaction, owner_role: discord.Role, co_owner
     e.set_footer(text=f"{BRAND_SHORT} • Permission configuration • Changes saved to SQLite")
     await i.followup.send(embed=e, ephemeral=True)
 
-@setup_group.command(name="logo", description="Set the picture shown on this server's panels and messages")
+
+@setup_group.command(name="logo", description="Set the picture shown on panels and messages")
 @app_commands.default_permissions(manage_guild=True)
 @app_commands.guild_only()
 @admin()
-@app_commands.describe(image="PNG, JPEG, GIF, or WebP picture up to 512 KB", clear="Remove the uploaded picture and go back to the bundled SpinBack mark")
+@app_commands.describe(
+    image="PNG, JPEG, GIF, or WebP picture up to 512 KB",
+    clear="Remove the uploaded picture and go back to the bundled SpinBack mark",
+)
 async def setup_logo(i: discord.Interaction, image: discord.Attachment | None = None, clear: bool = False):
     """Store this server's own logo, or drop it and fall back to the bundled SpinBack mark."""
     g = guild(i)
@@ -989,15 +1620,25 @@ async def setup_logo(i: discord.Interaction, image: discord.Attachment | None = 
         bot.database.upsert_config(g.id, panel_fingerprint=None)
         await bot.refresh_guild_panel(g)
         note = "Your uploaded picture was removed" if removed else "This server never uploaded a picture"
-        return await i.followup.send(f"✅ {note}. Panels and messages use the bundled SpinBack mark again.", ephemeral=True)
+        return await i.followup.send(
+            f"✅ {note}. Panels and messages use the bundled SpinBack mark again.", ephemeral=True
+        )
     if image is None:
-        return await i.followup.send("❓ Attach a picture to use as this server's logo, or set `clear: True` to go back to the bundled mark.", ephemeral=True)
+        return await i.followup.send(
+            "❓ Attach a picture to use as this server's logo, or set `clear: True` to go back to the bundled mark.",
+            ephemeral=True,
+        )
     if image.size > logo.MAX_LOGO_BYTES:
-        return await i.followup.send(f"❌ That picture is {image.size // 1024} KB. Keep logos under {logo.MAX_LOGO_KB} KB.", ephemeral=True)
+        return await i.followup.send(
+            f"❌ That picture is {image.size // 1024} KB. Keep logos under {logo.MAX_LOGO_KB} KB.",
+            ephemeral=True,
+        )
     try:
         data = await image.read()
     except discord.DiscordException:
-        return await i.followup.send("❌ Discord did not hand over that attachment. Try uploading it again.", ephemeral=True)
+        return await i.followup.send(
+            "❌ Discord did not hand over that attachment. Try uploading it again.", ephemeral=True
+        )
     try:
         data, filename, content_type = logo.validate_upload(data)
     except logo.LogoRejected as error:
@@ -1009,13 +1650,22 @@ async def setup_logo(i: discord.Interaction, image: discord.Attachment | None = 
         await bot.rules.refresh_panel(g)
     except Exception:
         log.exception("Could not refresh the rules panel in guild %s after a logo change", g.id)
-    preview = embed(f"🎨 {BRAND_SHORT} • Server logo saved", f"Every panel and message on **{g.name}** now carries this picture. Servers that never upload one keep the bundled SpinBack mark.", discord.Colour.from_rgb(*BRAND_ACCENT))
-    preview.add_field(name="📷 Picture", value=f"{image.filename} • {len(data) // 1024} KB • {content_type}", inline=False)
+    preview = embed(
+        f"🎨 {BRAND_SHORT} • Server logo saved",
+        f"Every panel and message on **{g.name}** now carries this picture. Servers that never upload one keep the bundled SpinBack mark.",
+        BLUE,
+    )
+    preview.add_field(
+        name="📷 Picture", value=f"{image.filename} • {len(data) // 1024} KB • {content_type}", inline=False
+    )
     preview.set_image(url=logo.logo_url(filename))
-    preview.set_footer(text="Posted panels were refreshed; run /setup tickets or /rules post to publish one that is not posted yet")
+    preview.set_footer(
+        text="Posted panels were refreshed; run /setup tickets or /rules post to publish one that is not posted yet"
+    )
     await i.followup.send(embed=preview, file=logo.logo_file(g.id, bot.database), ephemeral=True)
 
-@setup_group.command(name="status", description="Check which parts of this server's setup are finished")
+
+@setup_group.command(name="status", description="See which parts of setup are done")
 @app_commands.default_permissions(manage_guild=True)
 @app_commands.guild_only()
 @admin()
@@ -1023,15 +1673,21 @@ async def setup_status(interaction: discord.Interaction) -> None:
     """Report the saved setup so a new server knows exactly what to run next."""
     guild = interaction.guild
     if guild is None:
-        return await interaction.response.send_message("❌ Setup only applies inside a server.", ephemeral=True)
+        return await interaction.response.send_message(
+            "❌ Setup only applies inside a server.", ephemeral=True
+        )
     config = bot.database.config(guild.id)
     labels = ("Owner", "Co-owner", "Head admin", "Admin", "Moderator")
     role_lines = []
-    for field, label in zip(bot.database.PERMISSION_ROLE_FIELDS, labels):
+    for field, label in zip(bot.database.PERMISSION_ROLE_FIELDS, labels, strict=True):
         role_id = config[field] if config else None
-        role_lines.append(f"{'✅' if role_id else '❌'} {label}: " + (f"<@&{int(role_id)}>" if role_id else "not set"))
+        role_lines.append(
+            f"{'✅' if role_id else '❌'} {label}: " + (f"<@&{int(role_id)}>" if role_id else "not set")
+        )
+
     def mark(name: str, ok: bool) -> str:
         return f"{'✅' if ok else '❌'} {name}"
+
     places = [
         mark("Moderation log channel", bool(config and config["logs_channel"])),
         mark("Report channel", bool(config and config["report_channel"])),
@@ -1043,8 +1699,10 @@ async def setup_status(interaction: discord.Interaction) -> None:
     ]
     missing = bot.database.missing_permission_roles(guild.id)
     if missing:
-        nxt = ("The server owner must run /setup roles and pick all five staff roles — until then no staff "
-               "command works for anyone but the server owner.")
+        nxt = (
+            "The server owner must run /setup roles and pick all five staff roles — until then no staff "
+            "command works for anyone but the server owner."
+        )
     else:
         nxt = "All staff roles are saved. Staff commands now answer only members holding one of them."
     result = embed(
@@ -1057,46 +1715,138 @@ async def setup_status(interaction: discord.Interaction) -> None:
     result.set_footer(text="Run /setup roles, /setup tickets, or /setup welcomer to fill in what is missing.")
     await interaction.response.send_message(embed=result, ephemeral=True)
 
-@bot.tree.command(name="verifypanel", description="Publish a verification panel and assignable role")
+
+@bot.tree.command(name="verifypanel", description="Post the verification panel")
 @app_commands.default_permissions(manage_guild=True)
 @app_commands.guild_only()
 @admin()
-@app_commands.describe(channel="Text channel where the public panel will appear", role="Role granted after successful verification")
+@app_commands.describe(
+    channel="Text channel where the public panel will appear",
+    role="Role granted after successful verification",
+)
 async def verifypanel(i: discord.Interaction, channel: discord.TextChannel, role: discord.Role):
-    if role.is_default(): return await i.response.send_message("❌ You cannot use @everyone as the verification role.", ephemeral=True)
-    if not i.guild.me or role >= i.guild.me.top_role: return await i.response.send_message(f"❌ Move {BRAND_SHORT}'s bot role above the verification role first.", ephemeral=True)
-    panel = embed(f"💜 {BRAND_SHORT} • Secure Verification", "✨ Complete the short verification check to unlock the server.\n\n📜 Rules confirmation\n✅ Verified role for eligible members\n\nDiscord-wide moderation history is private and unavailable to bots.", discord.Colour.from_rgb(177, 77, 255))
-    panel.add_field(name="🔐 Verification steps", value="1️⃣ Start verification\n2️⃣ Review your result\n3️⃣ Confirm the rules\n4️⃣ Receive access", inline=False)
-    panel.add_field(name="💬 Need help?", value="If you need help, please open a support ticket.", inline=False)
+    if role.is_default():
+        return await i.response.send_message(
+            "❌ You cannot use @everyone as the verification role.", ephemeral=True
+        )
+    if not i.guild.me or role >= i.guild.me.top_role:
+        return await i.response.send_message(
+            f"❌ Move {BRAND_SHORT}'s bot role above the verification role first.", ephemeral=True
+        )
+    panel = embed(
+        f"💙 {BRAND_SHORT} • Secure Verification",
+        "✨ Complete the short verification check to unlock the server.\n\n📜 Rules confirmation\n✅ Verified role for eligible members\n\nDiscord-wide moderation history is private and unavailable to bots.",
+        BLUE,
+    )
+    panel.add_field(
+        name="🔐 Verification steps",
+        value="1️⃣ Start verification\n2️⃣ Review your result\n3️⃣ Confirm the rules\n4️⃣ Receive access",
+        inline=False,
+    )
+    panel.add_field(
+        name="💬 Need help?", value="If you need help, please open a support ticket.", inline=False
+    )
     panel.set_footer(text=f"{BRAND_SHORT} • Secure, fair, Discord-only verification")
     await i.response.defer(ephemeral=True)
     message = await channel.send(embed=panel, view=VerifyPanel(bot.database))
-    bot.database.upsert_config(i.guild.id, verify_panel_channel=channel.id, verify_panel_message=message.id, verify_role=role.id)
-    await i.followup.send(embed=embed("💜 Verification panel created", f"✅ Panel posted in {channel.mention}.\n🎭 Role: {role.mention}"), ephemeral=True)
+    bot.database.upsert_config(
+        i.guild.id, verify_panel_channel=channel.id, verify_panel_message=message.id, verify_role=role.id
+    )
+    await i.followup.send(
+        embed=embed(
+            "💙 Verification panel created", f"✅ Panel posted in {channel.mention}.\n🎭 Role: {role.mention}"
+        ),
+        ephemeral=True,
+    )
 
 
-@ticket_group.command(name="remove", description="Remove a member from the current ticket")
+@ticket_group.command(name="add", description="Give a member access to this ticket")
+@app_commands.default_permissions(manage_messages=True)
+@staff()
+@app_commands.describe(user="Member who should see and reply in this ticket")
+async def ticket_add(i: discord.Interaction, user: discord.Member):
+    if not isinstance(i.channel, discord.TextChannel) or not is_ticket(i.channel):
+        return await i.response.send_message("❌ This only works inside an active ticket.", ephemeral=True)
+    row = bot.database.ticket_by_channel(i.channel.id)
+    if not row:
+        return await i.response.send_message(
+            "⚠️ This ticket is already closed or unavailable.", ephemeral=True
+        )
+    if user.bot:
+        return await i.response.send_message("❌ Bots cannot be added to tickets.", ephemeral=True)
+    if i.channel.permissions_for(user).view_channel:
+        return await i.response.send_message(f"ℹ️ {user.mention} can already see this ticket.", ephemeral=True)
+    await i.response.defer(ephemeral=True)
+    try:
+        await i.channel.set_permissions(
+            user,
+            overwrite=discord.PermissionOverwrite(
+                view_channel=True, send_messages=True, read_message_history=True, attach_files=True
+            ),
+            reason=f"Added to ticket by {i.user}",
+        )
+    except discord.Forbidden:
+        return await i.followup.send(
+            "❌ I cannot add that member. Check that I have Manage Channels and Manage Permissions.",
+            ephemeral=True,
+        )
+    bot.database.audit(
+        i.guild.id, row["ticket_id"], i.user.id, "member_added", json.dumps({"member_id": user.id})
+    )
+    await i.channel.send(
+        f"➕ {user.mention} was added to this ticket by {i.user.mention}.",
+        allowed_mentions=discord.AllowedMentions(users=[user]),
+    )
+    await i.followup.send(f"✅ Added {user.mention} to this ticket.", ephemeral=True)
+
+
+@ticket_group.command(name="remove", description="Remove a member from this ticket")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.describe(user="Member who should lose access to this ticket")
 async def ticket_remove(i: discord.Interaction, user: discord.Member):
-    if not isinstance(i.channel, discord.TextChannel) or not is_ticket(i.channel): return await i.response.send_message("❌ This only works inside an active ticket.", ephemeral=True)
+    if not isinstance(i.channel, discord.TextChannel) or not is_ticket(i.channel):
+        return await i.response.send_message("❌ This only works inside an active ticket.", ephemeral=True)
     row = bot.database.ticket_by_channel(i.channel.id)
-    if not row: return await i.response.send_message("⚠️ This ticket is already closed or unavailable.", ephemeral=True)
-    if user.id == row["owner_id"]: return await i.response.send_message("❌ You cannot remove the ticket owner.", ephemeral=True)
+    if not row:
+        return await i.response.send_message(
+            "⚠️ This ticket is already closed or unavailable.", ephemeral=True
+        )
+    if user.id == row["owner_id"]:
+        return await i.response.send_message("❌ You cannot remove the ticket owner.", ephemeral=True)
+    if i.guild.me and user.id == i.guild.me.id:
+        return await i.response.send_message("❌ I need to stay in the ticket to run it.", ephemeral=True)
     await i.response.defer(ephemeral=True)
-    try: await i.channel.set_permissions(user, overwrite=discord.PermissionOverwrite(view_channel=False, send_messages=False, read_message_history=False), reason=f"Removed from ticket by {i.user}")
-    except discord.Forbidden: return await i.followup.send("❌ I cannot remove that user from this ticket. Check Manage Channels/Permissions.", ephemeral=True)
-    bot.database.audit(i.guild.id, row["ticket_id"], i.user.id, "member_removed", json.dumps({"member_id": user.id}))
+    try:
+        await i.channel.set_permissions(
+            user,
+            overwrite=discord.PermissionOverwrite(
+                view_channel=False, send_messages=False, read_message_history=False
+            ),
+            reason=f"Removed from ticket by {i.user}",
+        )
+    except discord.Forbidden:
+        return await i.followup.send(
+            "❌ I cannot remove that member. Check that I have Manage Channels and Manage Permissions.",
+            ephemeral=True,
+        )
+    bot.database.audit(
+        i.guild.id, row["ticket_id"], i.user.id, "member_removed", json.dumps({"member_id": user.id})
+    )
     await i.followup.send(f"✅ Removed {user.mention} from this ticket.", ephemeral=True)
 
-wipe_group = app_commands.Group(name="wipe", description="Configure wipe announcements and the wipe schedule")
+
+wipe_group = app_commands.Group(name="wipe", description="Plan and announce wipes")
 bot.tree.add_command(wipe_group)
+
 
 def _wipe_embed(title: str, rows: list, empty: str):
     """Shared listing embed for the wipe commands and the !wipe prefix command."""
     upcoming, past, hidden = wipe_sections(rows)
-    result = embed(title, f"**{len(rows)}** wipe{'s' if len(rows) != 1 else ''} on file. Times below follow each member's own timezone.")
+    result = embed(
+        title,
+        f"**{len(rows)}** wipe{'s' if len(rows) != 1 else ''} on file. Times below follow each member's own timezone.",
+    )
     result.add_field(name="Next wipes", value="\n".join(upcoming) or empty, inline=False)
     if past:
         result.add_field(name="Already wiped", value="\n".join(past), inline=False)
@@ -1104,14 +1854,17 @@ def _wipe_embed(title: str, rows: list, empty: str):
         result.set_footer(text=f"…and {hidden} more not shown. Raise the limit to see them.")
     return result
 
-@wipe_group.command(name="config", description="Open the wipe panel: channel, ping role, auto-posting, schedule")
+
+@wipe_group.command(name="config", description="Open the wipe settings")
 @app_commands.default_permissions(manage_guild=True)
 @app_commands.guild_only()
 @admin()
 async def wipe_config(i: discord.Interaction):
-    if not i.guild: return await i.response.send_message("❌ The wipe panel only works inside a server.", ephemeral=True)
+    if not i.guild:
+        return await i.response.send_message("❌ The wipe panel only works inside a server.", ephemeral=True)
     view = WipeDashboardView(bot.wipes, i.guild.id, i.user.id, i.guild)
     await i.response.send_message(embed=view.panel(), view=view, ephemeral=True)
+
 
 @wipe_group.command(name="add", description="Schedule a wipe")
 @app_commands.default_permissions(manage_guild=True)
@@ -1123,22 +1876,40 @@ async def wipe_config(i: discord.Interaction):
     title="What this wipe is, for example Weekly wipe",
 )
 async def wipe_add(i: discord.Interaction, region: str, when: str, title: str):
-    if not i.guild: return await i.response.send_message("❌ Wipes can only be scheduled inside a server.", ephemeral=True)
-    try: row = bot.wipes.schedule(i.guild.id, region=region, title=title, when_text=when, actor_id=i.user.id)
-    except ValueError as error: return await i.response.send_message(f"❌ {error}", ephemeral=True)
+    if not i.guild:
+        return await i.response.send_message(
+            "❌ Wipes can only be scheduled inside a server.", ephemeral=True
+        )
+    try:
+        row = bot.wipes.schedule(i.guild.id, region=region, title=title, when_text=when, actor_id=i.user.id)
+    except ValueError as error:
+        return await i.response.send_message(f"❌ {error}", ephemeral=True)
     moment = parse_wipe_time(row["scheduled_at"])
     stamp = f"<t:{int(moment.timestamp())}:F>" if moment else "soon"
-    result = embed("🌍 Wipe scheduled", f"**{row['title']}** for {row['region']} at {stamp} ({row['wipe_id']}).\n\nPost it with /wipe announce, or let automatic posting handle it.")
+    result = embed(
+        "🌍 Wipe scheduled",
+        f"**{row['title']}** for {row['region']} at {stamp} ({row['wipe_id']}).\n\nPost it with /wipe announce, or let automatic posting handle it.",
+    )
     result.set_footer(text="Members can read the schedule with /wipe list or !wipe.")
     await i.response.send_message(embed=result, ephemeral=True)
 
-@wipe_group.command(name="list", description="Show every wipe this server has scheduled")
+
+@wipe_group.command(name="list", description="Show scheduled wipes")
 @app_commands.guild_only()
 @app_commands.describe(limit="How many wipes to show (1–50)")
 async def wipe_list(i: discord.Interaction, limit: app_commands.Range[int, 1, 50] = 15):
-    if not i.guild: return await i.response.send_message("❌ Wipe schedules only exist inside a server.", ephemeral=True)
+    if not i.guild:
+        return await i.response.send_message("❌ Wipe schedules only exist inside a server.", ephemeral=True)
     rows = bot.wipes.listing(i.guild.id, limit=int(limit))
-    await i.response.send_message(embed=_wipe_embed(f"🌍 Wipe schedule — {i.guild.name}", rows, "Nothing is scheduled yet. Staff can add one with /wipe add."), ephemeral=True)
+    await i.response.send_message(
+        embed=_wipe_embed(
+            f"🌍 Wipe schedule — {i.guild.name}",
+            rows,
+            "Nothing is scheduled yet. Staff can add one with /wipe add.",
+        ),
+        ephemeral=True,
+    )
+
 
 @wipe_group.command(name="remove", description="Delete a scheduled wipe")
 @app_commands.default_permissions(manage_guild=True)
@@ -1146,22 +1917,43 @@ async def wipe_list(i: discord.Interaction, limit: app_commands.Range[int, 1, 50
 @admin()
 @app_commands.describe(wipe_id="Start typing to pick a scheduled wipe, or paste its ID")
 async def wipe_remove(i: discord.Interaction, wipe_id: str):
-    if not i.guild: return await i.response.send_message("❌ Wipes can only be managed inside a server.", ephemeral=True)
+    if not i.guild:
+        return await i.response.send_message("❌ Wipes can only be managed inside a server.", ephemeral=True)
     row = bot.database.wipe(i.guild.id, wipe_id)
-    if not row: return await i.response.send_message("⚠️ I could not find that wipe in this server. Pick one from the autocomplete list.", ephemeral=True)
+    if not row:
+        return await i.response.send_message(
+            "⚠️ I could not find that wipe in this server. Pick one from the autocomplete list.",
+            ephemeral=True,
+        )
+
     async def confirmed(interaction: discord.Interaction) -> None:
         removed = bot.wipes.cancel(i.guild.id, row["wipe_id"], interaction.user.id)
-        if not removed: return await interaction.response.edit_message(embed=embed("⚠️ Already gone", "That wipe was removed before this button was pressed."), view=None)
-        await interaction.response.edit_message(embed=embed("🗑️ Wipe removed", f"**{removed['title']}** ({removed['wipe_id']}) is no longer scheduled."), view=None)
-    prompt = embed("🗑️ Delete this wipe?", f"**{row['title']}** for {row['region']}, scheduled {timestamp_marker(row['scheduled_at'])} ({row['wipe_id']}).\n\nThis cannot be undone.")
+        if not removed:
+            return await interaction.response.edit_message(
+                embed=embed("⚠️ Already gone", "That wipe was removed before this button was pressed."),
+                view=None,
+            )
+        await interaction.response.edit_message(
+            embed=embed(
+                "🗑️ Wipe removed", f"**{removed['title']}** ({removed['wipe_id']}) is no longer scheduled."
+            ),
+            view=None,
+        )
+
+    prompt = embed(
+        "🗑️ Delete this wipe?",
+        f"**{row['title']}** for {row['region']}, scheduled {timestamp_marker(row['scheduled_at'])} ({row['wipe_id']}).\n\nThis cannot be undone.",
+    )
     prompt.set_footer(text="Only you can answer this prompt, and it expires after 90 seconds.")
     view = ConfirmView(confirmed, author_id=i.user.id, confirm_label="Delete this wipe")
     await i.response.send_message(embed=prompt, view=view, ephemeral=True)
     view.message = await i.original_response()
 
+
 @wipe_remove.autocomplete("wipe_id")
 async def wipe_remove_autocomplete(i: discord.Interaction, current: str):
-    if not i.guild: return []
+    if not i.guild:
+        return []
     return [
         app_commands.Choice(name=label, value=value)
         for label, value in build_choices(
@@ -1172,22 +1964,32 @@ async def wipe_remove_autocomplete(i: discord.Interaction, current: str):
         )
     ]
 
-@wipe_group.command(name="announce", description="Post a wipe now")
+
+@wipe_group.command(name="announce", description="Announce a wipe now")
 @app_commands.default_permissions(manage_guild=True)
 @app_commands.guild_only()
 @admin()
 @app_commands.describe(wipe_id="Start typing to pick a wipe, or paste its ID")
 async def wipe_announce(i: discord.Interaction, wipe_id: str):
-    if not i.guild: return await i.response.send_message("❌ Wipes can only be announced inside a server.", ephemeral=True)
+    if not i.guild:
+        return await i.response.send_message(
+            "❌ Wipes can only be announced inside a server.", ephemeral=True
+        )
     row = bot.database.wipe(i.guild.id, wipe_id)
-    if not row: return await i.response.send_message("⚠️ I could not find that wipe in this server. Pick one from the autocomplete list.", ephemeral=True)
+    if not row:
+        return await i.response.send_message(
+            "⚠️ I could not find that wipe in this server. Pick one from the autocomplete list.",
+            ephemeral=True,
+        )
     await i.response.defer(ephemeral=True)
     result = await bot.wipes.announce_one(i.guild, row, actor_id=i.user.id)
     await i.followup.send(result["message"], ephemeral=True)
 
+
 @wipe_announce.autocomplete("wipe_id")
 async def wipe_announce_autocomplete(i: discord.Interaction, current: str):
-    if not i.guild: return []
+    if not i.guild:
+        return []
     return [
         app_commands.Choice(name=label, value=value)
         for label, value in build_choices(
@@ -1198,22 +2000,35 @@ async def wipe_announce_autocomplete(i: discord.Interaction, current: str):
         )
     ]
 
+
 @bot.command(name="wipe", help="Show every wipe this server has scheduled.")
 async def prefix_wipe(ctx, limit: int = 15):
-    if not ctx.guild: return await ctx.send("❌ Wipe schedules only exist inside a server.")
+    if not ctx.guild:
+        return await ctx.send("❌ Wipe schedules only exist inside a server.")
     count = max(1, min(int(limit), 50))
     rows = bot.wipes.listing(ctx.guild.id, limit=count)
-    await ctx.send(embed=_wipe_embed(f"🌍 Wipe schedule — {ctx.guild.name}", rows, "Nothing is scheduled yet. Staff can add one with /wipe add."))
+    await ctx.send(
+        embed=_wipe_embed(
+            f"🌍 Wipe schedule — {ctx.guild.name}",
+            rows,
+            "Nothing is scheduled yet. Staff can add one with /wipe add.",
+        )
+    )
 
-info_group = app_commands.Group(name="info", description="View server information")
+
+info_group = app_commands.Group(name="info", description="Server, member and bot info")
 bot.tree.add_command(info_group)
 register_info_commands(bot, info_group)
 
-@info_group.command(name="server", description="View server members, channels, roles, and settings")
+
+@info_group.command(name="server", description="Show this server's members, channels and roles")
 @app_commands.checks.cooldown(5, 60.0, key=lambda i: (i.guild_id, i.user.id))
 async def info_server(i: discord.Interaction):
     g = i.guild
-    if not g: return await i.response.send_message("❌ This command can only be used inside a server.", ephemeral=True)
+    if not g:
+        return await i.response.send_message(
+            "❌ This command can only be used inside a server.", ephemeral=True
+        )
     owner = g.owner.mention if g.owner else f"<@{g.owner_id}>"
     created = discord.utils.format_dt(g.created_at, style="F")
     member_count = g.member_count or len(g.members)
@@ -1223,26 +2038,49 @@ async def info_server(i: discord.Interaction):
     voice_channels = len(g.voice_channels)
     categories = len(g.categories)
     role_count = max(0, len(g.roles) - 1)
-    boost_level = getattr(g.premium_tier, "name", str(g.premium_tier))
     icon = g.icon.url if g.icon else None
-    e = embed(f"💜 {g.name} • Server information", "✨ A detailed overview of this Discord server.", discord.Colour.from_rgb(177, 77, 255))
-    if icon: e.set_thumbnail(url=icon)
+    e = embed(
+        f"💙 {g.name} • Server information",
+        "✨ A detailed overview of this Discord server.",
+        BLUE,
+    )
+    if icon:
+        e.set_thumbnail(url=icon)
     e.add_field(name="👑 Owner", value=owner, inline=True)
     e.add_field(name="🆔 Server ID", value=f"`{g.id}`", inline=True)
     e.add_field(name="📅 Created", value=created, inline=True)
-    e.add_field(name="👥 Members", value=f"`{member_count:,}` total\n`{humans:,}` humans • `{bots:,}` bots", inline=True)
-    e.add_field(name="💬 Channels", value=f"`{text_channels}` text\n`{voice_channels}` voice\n`{categories}` categories", inline=True)
+    e.add_field(
+        name="👥 Members",
+        value=f"`{member_count:,}` total\n`{humans:,}` humans • `{bots:,}` bots",
+        inline=True,
+    )
+    e.add_field(
+        name="💬 Channels",
+        value=f"`{text_channels}` text\n`{voice_channels}` voice\n`{categories}` categories",
+        inline=True,
+    )
     e.add_field(name="🎭 Roles", value=f"`{role_count}` custom roles", inline=True)
-    e.add_field(name="🚀 Boosts", value=f"Level `{g.premium_tier}`\n`{g.premium_subscription_count or 0}` boosts", inline=True)
+    e.add_field(
+        name="🚀 Boosts",
+        value=f"Level `{g.premium_tier}`\n`{g.premium_subscription_count or 0}` boosts",
+        inline=True,
+    )
     mfa_status = "Enabled" if g.mfa_level else "Not required"
-    e.add_field(name="🛡️ Security", value=f"Verification: `{g.verification_level.name.title()}`\n2FA moderation: `{mfa_status}`", inline=True)
+    e.add_field(
+        name="🛡️ Security",
+        value=f"Verification: `{g.verification_level.name.title()}`\n2FA moderation: `{mfa_status}`",
+        inline=True,
+    )
     e.add_field(name="🧩 Server features", value=f"`{len(g.features)}` enabled Discord features", inline=True)
     e.set_footer(text=f"{BRAND_SHORT} • Server information")
     await i.response.send_message(embed=e)
 
-roles_group = app_commands.Group(name="roles", description="Display and publish the server role directory")
+
+roles_group = app_commands.Group(name="roles", description="Post the role directory")
 bot.tree.add_command(roles_group)
-@roles_group.command(name="setchannel", description="Post the server role directory in a text channel")
+
+
+@roles_group.command(name="setchannel", description="Post the role directory in a channel")
 @app_commands.default_permissions(manage_guild=True)
 @app_commands.guild_only()
 @admin()
@@ -1252,104 +2090,251 @@ async def roles_setchannel(i: discord.Interaction, channel: discord.TextChannel)
     roles.sort(key=lambda role: role.position, reverse=True)
     lines = [f"{role.mention} — {len(role.members)} members" for role in roles]
     description = "\n".join(lines)[:4000] if lines else "No custom roles found."
-    e = embed(f"💜 {BRAND_SHORT} • Server role directory", "✨ All custom server roles, arranged from highest to lowest.\n\n" + description, discord.Colour.from_rgb(177, 77, 255))
+    e = embed(
+        f"💙 {BRAND_SHORT} • Server role directory",
+        "✨ All custom server roles, arranged from highest to lowest.\n\n" + description,
+        BLUE,
+    )
     e.set_footer(text=f"{len(roles)} custom roles • {BRAND_NAME}")
     await i.response.defer(ephemeral=True)
-    try: await channel.send(embed=e)
-    except discord.Forbidden: return await i.followup.send("❌ I cannot post in that channel.", ephemeral=True)
+    try:
+        await channel.send(embed=e)
+    except discord.Forbidden:
+        return await i.followup.send("❌ I cannot post in that channel.", ephemeral=True)
     await i.followup.send(f"✅ Role directory posted in {channel.mention}.", ephemeral=True)
 
-@setup_group.command(name="tickets", description="Configure ticket channels and publish the support panel")
+
+@setup_group.command(name="tickets", description="Set up ticket channels and post the support panel")
 @app_commands.default_permissions(manage_guild=True)
 @admin()
-@app_commands.describe(panel_channel="Public channel for the support panel", logs_channel="Private channel for ticket logs", category="Category used for newly opened tickets", inactivity_hours="Hours before the ticket inactivity reminder (1–720)")
-async def setup_tickets(i, panel_channel: discord.TextChannel, logs_channel: discord.TextChannel, category: discord.CategoryChannel, inactivity_hours: app_commands.Range[int,1,720]):
+@app_commands.describe(
+    panel_channel="Public channel for the support panel",
+    logs_channel="Private channel for ticket logs",
+    category="Category used for newly opened tickets",
+    inactivity_hours="Hours before the ticket inactivity reminder (1–720)",
+)
+async def setup_tickets(
+    i,
+    panel_channel: discord.TextChannel,
+    logs_channel: discord.TextChannel,
+    category: discord.CategoryChannel,
+    inactivity_hours: app_commands.Range[int, 1, 720],
+):
     await i.response.defer(ephemeral=True)
     g = guild(i)
     previous = bot.database.config(g.id)
-    bot.database.upsert_config(g.id, panel_channel=panel_channel.id, logs_channel=logs_channel.id, ticket_category=category.id, inactivity_hours=inactivity_hours)
+    bot.database.upsert_config(
+        g.id,
+        panel_channel=panel_channel.id,
+        logs_channel=logs_channel.id,
+        ticket_category=category.id,
+        inactivity_hours=inactivity_hours,
+    )
     message = None
     if previous and previous["panel_channel"] == panel_channel.id and previous["panel_message"]:
         try:
             message = await panel_channel.fetch_message(previous["panel_message"])
-            await message.edit(embed=support_panel(g, bot.database), view=TicketPanel(bot.tickets), attachments=[logo.logo_file(g.id, bot.database)])
+            await message.edit(
+                embed=support_panel(g, bot.database),
+                view=TicketPanel(bot.tickets),
+                attachments=[logo.logo_file(g.id, bot.database)],
+            )
         except discord.NotFound:
             message = None
         except discord.DiscordException:
-            return await i.followup.send("❌ I could not update the existing panel. Check Manage Messages and Embed Links permissions.", ephemeral=True)
+            return await i.followup.send(
+                "❌ I could not update the existing panel. Check Manage Messages and Embed Links permissions.",
+                ephemeral=True,
+            )
     if message is None:
         try:
-            message = await panel_channel.send(embed=support_panel(g, bot.database), view=TicketPanel(bot.tickets), file=logo.logo_file(g.id, bot.database))
+            message = await panel_channel.send(
+                embed=support_panel(g, bot.database),
+                view=TicketPanel(bot.tickets),
+                file=logo.logo_file(g.id, bot.database),
+            )
         except discord.Forbidden:
-            return await i.followup.send("⚠️ Settings were saved, but I could not post the support panel. Grant the bot View Channel, Send Messages, and Embed Links in the panel channel, then retry `/setup tickets`.", ephemeral=True)
+            return await i.followup.send(
+                "⚠️ Settings were saved, but I could not post the support panel. Grant the bot View Channel, Send Messages, and Embed Links in the panel channel, then retry `/setup tickets`.",
+                ephemeral=True,
+            )
         except discord.HTTPException as error:
             log.exception("Could not publish the support panel in guild %s: %s", g.id, error)
-            return await i.followup.send("⚠️ Settings were saved, but Discord could not post the panel. Please retry in a moment or ask an admin to check bot permissions.", ephemeral=True)
+            return await i.followup.send(
+                "⚠️ Settings were saved, but Discord could not post the panel. Please retry in a moment or ask an admin to check bot permissions.",
+                ephemeral=True,
+            )
     bot.database.upsert_config(g.id, panel_message=message.id)
-    await i.followup.send(f"✅ {BRAND_SHORT} support panel updated in {panel_channel.mention}; logs go to {logs_channel.mention}.", ephemeral=True)
+    await i.followup.send(
+        f"✅ {BRAND_SHORT} support panel updated in {panel_channel.mention}; logs go to {logs_channel.mention}.",
+        ephemeral=True,
+    )
 
-@setup_group.command(name="welcomer", description="Configure welcome, shop, links, and community channels")
+
+@setup_group.command(name="welcomer", description="Choose the welcome, links, shop and verify channels")
 @app_commands.default_permissions(manage_guild=True)
 @admin()
-@app_commands.describe(welcome_channel="Channel for new-member greetings", link_channel="Channel containing server links", bot_commands_channel="Channel for bot commands", shop_channel="Channel for store information", verify_channel="Channel for verification guidance")
-async def setup_welcomer(i,welcome_channel:discord.TextChannel,link_channel:discord.TextChannel,bot_commands_channel:discord.TextChannel,shop_channel:discord.TextChannel,verify_channel:discord.TextChannel): bot.database.upsert_config(guild(i).id,welcome_channel=welcome_channel.id,link_channel=link_channel.id,bot_commands_channel=bot_commands_channel.id,shop_channel=shop_channel.id,verify_channel=verify_channel.id); await i.response.send_message(f"✅ Welcomer configured for {welcome_channel.mention}.",ephemeral=True)
+@app_commands.describe(
+    welcome_channel="Channel for new-member greetings",
+    link_channel="Channel containing server links",
+    bot_commands_channel="Channel for bot commands",
+    shop_channel="Channel for store information",
+    verify_channel="Channel for verification guidance",
+)
+async def setup_welcomer(
+    i,
+    welcome_channel: discord.TextChannel,
+    link_channel: discord.TextChannel,
+    bot_commands_channel: discord.TextChannel,
+    shop_channel: discord.TextChannel,
+    verify_channel: discord.TextChannel,
+):
+    bot.database.upsert_config(
+        guild(i).id,
+        welcome_channel=welcome_channel.id,
+        link_channel=link_channel.id,
+        bot_commands_channel=bot_commands_channel.id,
+        shop_channel=shop_channel.id,
+        verify_channel=verify_channel.id,
+    )
+    await i.response.send_message(f"✅ Welcomer configured for {welcome_channel.mention}.", ephemeral=True)
+
+
 @welcomer_group.command(name="preview", description="Preview the welcome message privately")
 @app_commands.default_permissions(manage_guild=True)
 @admin()
 async def welcomer_preview(i):
-    config=bot.database.config(guild(i).id); problems=missing(guild(i),config)
-    if problems: return await i.response.send_message(embed=embed("⚠️ Welcomer is not set up","\n".join(f"• {p}" for p in problems),discord.Colour.red()),ephemeral=True)
-    await i.response.send_message(embed=welcome_embed(bot,guild(i),i.user,config),file=logo.logo_file(guild(i).id,bot.database),ephemeral=True)
+    config = bot.database.config(guild(i).id)
+    problems = missing(guild(i), config)
+    if problems:
+        return await i.response.send_message(
+            embed=embed("⚠️ Welcomer is not set up", "\n".join(f"• {p}" for p in problems), DANGER),
+            ephemeral=True,
+        )
+    await i.response.send_message(
+        embed=welcome_embed(bot, guild(i), i.user, config),
+        file=logo.logo_file(guild(i).id, bot.database),
+        ephemeral=True,
+    )
+
+
 @welcomer_group.command(name="test", description="Send a test welcome message to the configured channel")
 @app_commands.default_permissions(manage_guild=True)
 @admin()
 async def welcomer_test(i):
-    config=bot.database.config(guild(i).id); problems=missing(guild(i),config)
-    if problems: return await i.response.send_message("⚠️ Welcomer is not configured correctly. Run `/dashboard` and choose Welcome system to review the channel selections.",ephemeral=True)
-    channel=guild(i).get_channel(config['welcome_channel'])
-    if not isinstance(channel,discord.TextChannel): return await i.response.send_message("❌ The configured welcome channel is missing. Update it in `/dashboard`.",ephemeral=True)
+    config = bot.database.config(guild(i).id)
+    problems = missing(guild(i), config)
+    if problems:
+        return await i.response.send_message(
+            "⚠️ Welcomer is not configured correctly. Run `/dashboard` and choose Welcome system to review the channel selections.",
+            ephemeral=True,
+        )
+    channel = guild(i).get_channel(config["welcome_channel"])
+    if not isinstance(channel, discord.TextChannel):
+        return await i.response.send_message(
+            "❌ The configured welcome channel is missing. Update it in `/dashboard`.", ephemeral=True
+        )
     await i.response.defer(ephemeral=True)
-    await channel.send(embed=welcome_embed(bot,guild(i),i.user,config),file=logo.logo_file(guild(i).id,bot.database)); await i.followup.send(f"✅ Welcome test sent to {channel.mention}.",ephemeral=True)
-@ticket_group.command(name="claim", description="Claim the current support ticket")
+    await channel.send(
+        embed=welcome_embed(bot, guild(i), i.user, config), file=logo.logo_file(guild(i).id, bot.database)
+    )
+    await i.followup.send(f"✅ Welcome test sent to {channel.mention}.", ephemeral=True)
+
+
+@ticket_group.command(name="claim", description="Claim this ticket")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
-async def ticket_claim(i): await claim(i,bot.tickets)
-@ticket_group.command(name="transfer", description="Assign the current ticket to another staff member")
+async def ticket_claim(i):
+    await claim(i, bot.tickets)
+
+
+@ticket_group.command(name="transfer", description="Hand this ticket to another staff member")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.describe(target_member="Staff member who should receive the ticket")
-async def ticket_transfer(i,target_member:discord.Member): await claim(i,bot.tickets,target_member)
-@ticket_group.command(name="requestclose", description="Request closure of the current ticket with a reason")
-@app_commands.describe(reason="Why the ticket should be closed")
-async def ticket_requestclose(i,reason:str):
-    if not isinstance(i.channel, discord.TextChannel) or not is_ticket(i.channel): return await i.response.send_message("❌ This command only works inside an active ticket.",ephemeral=True)
-    if not staff_member(i.user, bot.database): return await i.response.send_message("🔒 Only ticket staff can request closure.",ephemeral=True)
+async def ticket_transfer(i, target_member: discord.Member):
+    await claim(i, bot.tickets, target_member)
+
+
+@ticket_group.command(name="requestclose", description="Ask for this ticket to be closed")
+@app_commands.describe(reason="Why the ticket can be closed")
+async def ticket_requestclose(i, reason: str):
+    if not isinstance(i.channel, discord.TextChannel) or not is_ticket(i.channel):
+        return await i.response.send_message("❌ This only works inside an active ticket.", ephemeral=True)
     row = bot.database.ticket_by_channel(i.channel.id)
-    if not row: return await i.response.send_message("⚠️ This ticket is already closed or unavailable.",ephemeral=True)
-    if row['status'] == 'close_requested': return await i.response.send_message("⏳ A closure request is already recorded for this ticket.",ephemeral=True)
-    if not bot.database.request_ticket_close(row['ticket_id'],i.user.id): return await i.response.send_message("⚠️ This ticket closed while the request was being submitted.",ephemeral=True)
-    bot.database.audit(guild(i).id,row['ticket_id'],i.user.id,'close_requested',json.dumps({'reason':discord.utils.escape_markdown(reason)[:500]}))
-    await i.response.send_message(embed=embed("🔒 Ticket closure requested", f"A staff member requested closure.\n\n**Reason:** {discord.utils.escape_markdown(reason)[:500]}"))
-@ticket_group.command(name="close", description="Save the transcript and close the current ticket")
+    if not row:
+        return await i.response.send_message(
+            "⚠️ This ticket is already closed or unavailable.", ephemeral=True
+        )
+    is_staff = staff_member(i.user, bot.database)
+    if not is_staff and not active_ticket_owner(row, i.user.id):
+        return await i.response.send_message(
+            "🔒 Only the ticket owner or staff can ask for closure.", ephemeral=True
+        )
+    if row["status"] == "close_requested":
+        return await i.response.send_message("⏳ Closure has already been requested.", ephemeral=True)
+    if not bot.database.request_ticket_close(row["ticket_id"], i.user.id):
+        return await i.response.send_message(
+            "⚠️ This ticket closed while the request was being sent.", ephemeral=True
+        )
+    clean_reason = discord.utils.escape_markdown(reason)[:500]
+    bot.database.audit(
+        guild(i).id,
+        row["ticket_id"],
+        i.user.id,
+        "close_requested" if is_staff else "owner_close_requested",
+        json.dumps({"reason": clean_reason}),
+    )
+    who = "A staff member" if is_staff else i.user.mention
+    await i.response.send_message(
+        embed=embed(
+            "🔒 Closure requested", f"{who} asked for this ticket to be closed.\n\n**Reason:** {clean_reason}"
+        ),
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+    if not is_staff:
+        await bot.tickets.notify_staff(
+            i.guild, i.channel, row["ticket_id"], notice="The ticket owner asked to close"
+        )
+
+
+@ticket_group.command(name="close", description="Save the transcript and close this ticket")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.describe(reason="Resolution or closure reason saved with the transcript")
-async def ticket_close(i,reason:str="No reason provided"): await bot.tickets.close(i,reason)
+async def ticket_close(i, reason: str = "No reason provided"):
+    await bot.tickets.close(i, reason)
+
+
 @ticket_group.command(name="priority", description="Set how urgent this ticket is")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.describe(priority="Priority this ticket should be worked at")
-@app_commands.choices(priority=[app_commands.Choice(name=PRIORITY_LABELS[value], value=value) for value in PRIORITIES])
+@app_commands.choices(
+    priority=[app_commands.Choice(name=PRIORITY_LABELS[value], value=value) for value in PRIORITIES]
+)
 async def ticket_priority(i: discord.Interaction, priority: app_commands.Choice[str]):
-    if not isinstance(i.channel, discord.TextChannel) or not is_ticket(i.channel): return await i.response.send_message("❌ This command only works inside an active ticket.", ephemeral=True)
+    if not isinstance(i.channel, discord.TextChannel) or not is_ticket(i.channel):
+        return await i.response.send_message("❌ This only works inside an active ticket.", ephemeral=True)
     row = bot.database.ticket_by_channel(i.channel.id)
-    if not row: return await i.response.send_message("⚠️ This ticket is already closed or unavailable.", ephemeral=True)
-    if row["priority"] == priority.value: return await i.response.send_message(f"ℹ️ This ticket is already **{PRIORITY_LABELS[priority.value]}**.", ephemeral=True)
-    if not bot.database.set_priority(row["ticket_id"], priority.value, i.user.id): return await i.response.send_message("⚠️ This ticket closed while the priority was being set.", ephemeral=True)
+    if not row:
+        return await i.response.send_message(
+            "⚠️ This ticket is already closed or unavailable.", ephemeral=True
+        )
+    if row["priority"] == priority.value:
+        return await i.response.send_message(
+            f"ℹ️ This ticket is already **{PRIORITY_LABELS[priority.value]}**.", ephemeral=True
+        )
+    if not bot.database.set_priority(row["ticket_id"], priority.value, i.user.id):
+        return await i.response.send_message(
+            "⚠️ This ticket closed while the priority was being set.", ephemeral=True
+        )
     await i.response.send_message(embed=priority_embed(priority.value, i.user))
     if await bot.tickets.sync_channel_name(i.channel, row, priority.value):
         await i.followup.send("🏷️ Renamed the channel to match its new priority.", ephemeral=True)
-@ticket_group.command(name="list", description="List this server's open tickets, most urgent first")
+
+
+@ticket_group.command(name="list", description="Show open tickets, most urgent first")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.checks.cooldown(5, 60.0, key=lambda i: (i.guild_id, i.user.id))
@@ -1370,103 +2355,167 @@ async def ticket_list(i: discord.Interaction):
     if hidden:
         result.set_footer(text=f"…and {hidden} more not shown. Clear the oldest tickets first.")
     await i.response.send_message(embed=result, ephemeral=True)
-@ticket_group.command(name="note", description="Save an internal staff note on this ticket")
+
+
+@ticket_group.command(name="note", description="Add a staff-only note to this ticket")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.describe(text="Note only staff can read; the ticket owner never sees it")
 async def ticket_note(i: discord.Interaction, text: str):
     if not isinstance(i.channel, discord.TextChannel) or not is_ticket(i.channel):
-        return await i.response.send_message("❌ This command only works inside an active ticket.", ephemeral=True)
+        return await i.response.send_message("❌ This only works inside an active ticket.", ephemeral=True)
     row = bot.database.ticket_by_channel(i.channel.id)
     if not row:
-        return await i.response.send_message("⚠️ This ticket is already closed or unavailable.", ephemeral=True)
+        return await i.response.send_message(
+            "⚠️ This ticket is already closed or unavailable.", ephemeral=True
+        )
     try:
         stored = bot.database.add_ticket_note(row["ticket_id"], i.guild.id, i.user.id, text)
     except ValueError as error:
         return await i.response.send_message(f"❌ {error}", ephemeral=True)
     await i.response.send_message(
-        embed=embed("🗒️ Note saved", f"Internal note recorded on this ticket:\n> {stored}\n\nUse /ticket notes to read the history."),
+        embed=embed(
+            "🗒️ Note saved",
+            f"Internal note recorded on this ticket:\n> {stored}\n\nUse /ticket notes to read the history.",
+        ),
         ephemeral=True,
     )
-@ticket_group.command(name="notes", description="Read the internal staff notes on this ticket")
+
+
+@ticket_group.command(name="notes", description="Read this ticket's staff notes")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 async def ticket_notes(i: discord.Interaction):
     if not isinstance(i.channel, discord.TextChannel) or not is_ticket(i.channel):
-        return await i.response.send_message("❌ This command only works inside an active ticket.", ephemeral=True)
+        return await i.response.send_message("❌ This only works inside an active ticket.", ephemeral=True)
     row = bot.database.ticket_by_channel(i.channel.id)
     if not row:
-        return await i.response.send_message("⚠️ This ticket is already closed or unavailable.", ephemeral=True)
+        return await i.response.send_message(
+            "⚠️ This ticket is already closed or unavailable.", ephemeral=True
+        )
     lines = note_lines(bot.database.ticket_notes(i.guild.id, row["ticket_id"]))
     result = embed("🗂️ Internal ticket notes", f"Staff-only notes on {i.channel.mention}, newest first.")
-    result.add_field(name="Notes", value="\n".join(lines) or "No notes yet. Add one with /ticket note.", inline=False)
+    result.add_field(
+        name="Notes", value="\n".join(lines) or "No notes yet. Add one with /ticket note.", inline=False
+    )
     await i.response.send_message(embed=result, ephemeral=True)
-@ticket_group.command(name="stats", description="Show ticket workload, response times, and top claimers")
+
+
+@ticket_group.command(name="stats", description="Show ticket workload, response times and top staff")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.checks.cooldown(5, 60.0, key=lambda i: (i.guild_id, i.user.id))
 async def ticket_stats(i: discord.Interaction):
     g = guild(i)
-    if g is None: return await i.response.send_message("❌ Statistics are only available inside a server.", ephemeral=True)
+    if g is None:
+        return await i.response.send_message(
+            "❌ Statistics are only available inside a server.", ephemeral=True
+        )
     await i.response.defer(ephemeral=True)
-    await i.followup.send(embed=ticket_stats_embed(g, collect_ticket_stats(bot.database, g.id)), ephemeral=True)
-@ticket_group.command(name="transcript", description="Get a plain-text transcript without closing the ticket")
+    await i.followup.send(
+        embed=ticket_stats_embed(g, collect_ticket_stats(bot.database, g.id)), ephemeral=True
+    )
+
+
+@ticket_group.command(name="transcript", description="Get a transcript without closing the ticket")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.checks.cooldown(3, 60.0, key=lambda i: (i.guild_id, i.user.id))
 async def ticket_transcript(i: discord.Interaction):
-    if not isinstance(i.channel, discord.TextChannel) or not is_ticket(i.channel): return await i.response.send_message("❌ This command only works inside an active ticket.", ephemeral=True)
+    if not isinstance(i.channel, discord.TextChannel) or not is_ticket(i.channel):
+        return await i.response.send_message("❌ This only works inside an active ticket.", ephemeral=True)
     await i.response.defer(ephemeral=True)
-    try: text = await bot.tickets.transcript(i.channel)
+    try:
+        text = await bot.tickets.transcript(i.channel)
     except discord.DiscordException:
         log.warning("Could not render an on-demand transcript for channel %s", i.channel.id)
-        return await i.followup.send("❌ I could not read this channel's history. Please retry.", ephemeral=True)
-    await i.followup.send(f"📄 Transcript for {i.channel.mention}. The ticket stays open.", file=discord.File(io.BytesIO(text.encode("utf-8")), filename=f"{i.channel.name}-transcript.txt"), ephemeral=True)
-@ticket_group.command(name="summary", description="AI summary of this ticket")
+        return await i.followup.send(
+            "❌ I could not read this channel's history. Please retry.", ephemeral=True
+        )
+    await i.followup.send(
+        f"📄 Transcript for {i.channel.mention}. The ticket stays open.",
+        file=discord.File(io.BytesIO(text.encode("utf-8")), filename=f"{i.channel.name}-transcript.txt"),
+        ephemeral=True,
+    )
+
+
+@ticket_group.command(name="summary", description="Get an AI summary of this ticket")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.checks.cooldown(3, 60.0, key=lambda i: (i.guild_id, i.user.id))
 async def ticket_summary(i: discord.Interaction):
     row = bot.database.ticket_by_channel(i.channel.id) if isinstance(i.channel, discord.TextChannel) else None
-    if not row or not is_ticket(i.channel): return await i.response.send_message("❌ This command only works inside an active ticket.", ephemeral=True)
-    if not bot.assistant.available: return await i.response.send_message("⚠️ The AI helper is not set up on this bot. The host needs to add `ANTHROPIC_API_KEY` in Railway variables.", ephemeral=True)
+    if not row or not is_ticket(i.channel):
+        return await i.response.send_message("❌ This only works inside an active ticket.", ephemeral=True)
+    if not bot.assistant.available:
+        return await i.response.send_message(
+            "⚠️ The AI helper is not set up on this bot. The host needs to add `ANTHROPIC_API_KEY` in Railway variables.",
+            ephemeral=True,
+        )
     await i.response.defer(ephemeral=True)
-    try: text = await bot.assistant.summarise(i.channel, row)
+    try:
+        text = await bot.assistant.summarise(i.channel, row)
     except Exception:
         log.exception("AI summary failed for ticket %s", row["ticket_id"])
-        return await i.followup.send("⚠️ The AI helper could not summarise this ticket right now. Please try again shortly.", ephemeral=True)
-    if not text: return await i.followup.send("⚠️ The AI helper had nothing to summarise yet.", ephemeral=True)
+        return await i.followup.send(
+            "⚠️ The AI helper could not summarise this ticket right now. Please try again shortly.",
+            ephemeral=True,
+        )
+    if not text:
+        return await i.followup.send("⚠️ The AI helper had nothing to summarise yet.", ephemeral=True)
     await i.followup.send(embed=embed(f"🤖 Ticket {row['ticket_id']} summary", text[:4000]), ephemeral=True)
 
 
-@ticket_group.command(name="draft", description="AI-suggested reply to the player")
+@ticket_group.command(name="draft", description="Get an AI-drafted reply to the player")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.checks.cooldown(5, 60.0, key=lambda i: (i.guild_id, i.user.id))
 async def ticket_draft(i: discord.Interaction):
     row = bot.database.ticket_by_channel(i.channel.id) if isinstance(i.channel, discord.TextChannel) else None
-    if not row or not is_ticket(i.channel): return await i.response.send_message("❌ This command only works inside an active ticket.", ephemeral=True)
-    if not bot.assistant.available: return await i.response.send_message("⚠️ The AI helper is not set up on this bot. The host needs to add `ANTHROPIC_API_KEY` in Railway variables.", ephemeral=True)
+    if not row or not is_ticket(i.channel):
+        return await i.response.send_message("❌ This only works inside an active ticket.", ephemeral=True)
+    if not bot.assistant.available:
+        return await i.response.send_message(
+            "⚠️ The AI helper is not set up on this bot. The host needs to add `ANTHROPIC_API_KEY` in Railway variables.",
+            ephemeral=True,
+        )
     await i.response.defer(ephemeral=True)
-    try: text = await bot.assistant.draft(i.channel, row)
+    try:
+        text = await bot.assistant.draft(i.channel, row)
     except Exception:
         log.exception("AI draft failed for ticket %s", row["ticket_id"])
-        return await i.followup.send("⚠️ The AI helper could not draft a reply right now. Please try again shortly.", ephemeral=True)
-    if not text: return await i.followup.send("⚠️ The AI helper had nothing to draft yet.", ephemeral=True)
-    await i.followup.send(f"✏️ **Suggested reply** — copy, edit and send it yourself:\n```\n{text[:1800]}\n```", ephemeral=True)
+        return await i.followup.send(
+            "⚠️ The AI helper could not draft a reply right now. Please try again shortly.", ephemeral=True
+        )
+    if not text:
+        return await i.followup.send("⚠️ The AI helper had nothing to draft yet.", ephemeral=True)
+    await i.followup.send(
+        f"✏️ **Suggested reply** — copy, edit and send it yourself:\n```\n{text[:1800]}\n```", ephemeral=True
+    )
 
 
-@ticket_group.command(name="assistant", description="AI helper on/off here")
+@ticket_group.command(name="assistant", description="Turn the AI helper on or off in this ticket")
 @app_commands.default_permissions(manage_messages=True)
 @staff()
 @app_commands.describe(enabled="On lets the AI helper keep answering the player until staff claim the ticket")
 async def ticket_assistant(i: discord.Interaction, enabled: bool):
     row = bot.database.ticket_by_channel(i.channel.id) if isinstance(i.channel, discord.TextChannel) else None
-    if not row or not is_ticket(i.channel): return await i.response.send_message("❌ This command only works inside an active ticket.", ephemeral=True)
-    bot.database.set_ticket_ai_paused(row["ticket_id"], not enabled)
-    bot.database.audit(i.guild.id, row["ticket_id"], i.user.id, "ai_ticket_toggle", json.dumps({"enabled": enabled}))
-    note = "on — it answers the player until a staff member claims the ticket" if enabled else "off for this ticket"
-    await i.response.send_message(f"🤖 AI helper is {note}.", ephemeral=True)
+    if not row or not is_ticket(i.channel):
+        return await i.response.send_message("❌ This only works inside an active ticket.", ephemeral=True)
+    if enabled:
+        bot.database.resume_ticket_ai(row["ticket_id"])
+    else:
+        bot.database.set_ticket_ai_paused(row["ticket_id"], True)
+    bot.database.audit(
+        i.guild.id, row["ticket_id"], i.user.id, "ai_ticket_toggle", json.dumps({"enabled": enabled})
+    )
+    if enabled and row["claimed_by"]:
+        note = "on, but it stays quiet while a staff member has the ticket claimed."
+    elif enabled:
+        note = "back on. It answers the player's next message."
+    else:
+        note = "off for this ticket. It also turns off by itself when staff reply here."
+    await i.response.send_message(f"🤖 AI helper is {note}", ephemeral=True)
 
 
 ai_group = app_commands.Group(name="ai", description="Set up the AI helper that answers players in tickets")
@@ -1481,7 +2530,7 @@ class AiInfoModal(discord.ui.Modal, title="AI helper: server information"):
         self.info = discord.ui.TextInput(
             label="What should the helper know?",
             style=discord.TextStyle.paragraph,
-            placeholder="Servers and regions, wipe days, group limits, store link, how to link with the RCE bot, common fixes...",
+            placeholder="Servers, wipe days, group limits, store link, how to link with the RCE bot",
             default=current[:4000] or None,
             max_length=4000,
             required=False,
@@ -1489,26 +2538,36 @@ class AiInfoModal(discord.ui.Modal, title="AI helper: server information"):
         self.add_item(self.info)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        bot.database.set_ai_settings(interaction.guild.id, knowledge=str(self.info.value or ""), actor_id=interaction.user.id)
+        bot.database.set_ai_settings(
+            interaction.guild.id, knowledge=str(self.info.value or ""), actor_id=interaction.user.id
+        )
         bot.database.audit(interaction.guild.id, None, interaction.user.id, "ai_info_updated")
-        await interaction.response.send_message("✅ Saved. The AI helper uses this in every new reply.", ephemeral=True)
+        await interaction.response.send_message(
+            "✅ Saved. The AI helper uses this in every new reply.", ephemeral=True
+        )
 
 
-@ai_group.command(name="setup", description="Ticket AI helper on/off")
+@ai_group.command(name="setup", description="Turn the AI helper on or off for tickets")
 @app_commands.default_permissions(manage_guild=True)
 @admin()
 @app_commands.guild_only()
-@app_commands.describe(enabled="On: new tickets get an instant AI reply and players can chat with it until staff claim")
+@app_commands.describe(
+    enabled="On: new tickets get an instant AI reply and players can chat with it until staff claim"
+)
 async def ai_setup(i: discord.Interaction, enabled: bool):
     bot.database.set_ai_settings(i.guild.id, enabled=enabled, actor_id=i.user.id)
     bot.database.audit(i.guild.id, None, i.user.id, "ai_settings", json.dumps({"enabled": enabled}))
-    message = "✅ The AI helper is **on** for tickets." if enabled else "✅ The AI helper is **off**; tickets work as before."
+    message = (
+        "✅ The AI helper is **on** for tickets."
+        if enabled
+        else "✅ The AI helper is **off**; tickets work as before."
+    )
     if enabled and not bot.assistant.available:
         message += "\n⚠️ It will stay quiet until the host adds `ANTHROPIC_API_KEY` in Railway variables."
     await i.response.send_message(message + "\nUse `/ai info` to tell it about your servers.", ephemeral=True)
 
 
-@ai_group.command(name="info", description="Teach the AI helper your server info")
+@ai_group.command(name="info", description="Tell the AI helper about your server")
 @app_commands.default_permissions(manage_guild=True)
 @admin()
 @app_commands.guild_only()
@@ -1516,7 +2575,7 @@ async def ai_info(i: discord.Interaction):
     await i.response.send_modal(AiInfoModal(str(bot.database.ai_settings(i.guild.id)["knowledge"])))
 
 
-@ai_group.command(name="status", description="AI helper status")
+@ai_group.command(name="status", description="Check the AI helper's setup")
 @app_commands.default_permissions(manage_guild=True)
 @admin()
 @app_commands.guild_only()
@@ -1530,6 +2589,11 @@ async def ai_status(i: discord.Interaction):
         f"**Replies per ticket:** up to {bot.assistant.settings.max_replies} before staff take over",
         f"**Server info:** {len(str(current['knowledge']))} characters saved (edit with `/ai info`)",
     ]
+    if bot.assistant.problem:
+        when = f" (<t:{int(bot.assistant.problem_at)}:R>)" if bot.assistant.problem_at else ""
+        lines.append(f"\n⚠️ **Last problem{when}:** {bot.assistant.problem}")
+    elif bot.assistant.available:
+        lines.append("\n✅ **Working:** no problems since the bot started.")
     await i.response.send_message(embed=embed("🤖 AI helper", "\n".join(lines)), ephemeral=True)
 
 
@@ -1546,19 +2610,23 @@ async def on_command_error(ctx, error):
         return
     prefix = settings.prefix
     if isinstance(error, commands.MissingRequiredArgument):
-        await ctx.send(f"❌ {prefix}{ctx.command.qualified_name} still needs **{error.param.name}**. Try {prefix}help.")
+        await ctx.send(
+            f"❌ {prefix}{ctx.command.qualified_name} still needs **{error.param.name}**. Try {prefix}help."
+        )
         return
     if isinstance(error, (commands.MemberNotFound, commands.UserNotFound)):
         await ctx.send("❌ I could not find that member. Mention them, or paste their user ID.")
         return
     if isinstance(error, commands.BadArgument):
-        await ctx.send(f"❌ That argument did not fit {prefix}{ctx.command.qualified_name}. Try {prefix}help.")
+        await ctx.send(
+            f"❌ That argument did not fit {prefix}{ctx.command.qualified_name}. Try {prefix}help."
+        )
         return
     if isinstance(error, (commands.MissingPermissions, commands.CheckFailure)):
         await ctx.send(_access_notice(ctx.guild if ctx.guild else None))
         return
     if isinstance(error, commands.NoPrivateMessage):
-        await ctx.send("❌ That command only works inside a server.")
+        await ctx.send("❌ This only works inside a server.")
         return
     if isinstance(error, commands.CommandOnCooldown):
         await ctx.send(f"⏳ Slow down a moment — try again in {error.retry_after:.0f}s.")
@@ -1575,54 +2643,107 @@ async def on_ready():
 _anti_link_warning_cooldown = {}
 _ANTI_LINK_COOLDOWN_SECONDS = 30
 
+
 def _prune_anti_link_cooldown(now):
     cutoff = now - _ANTI_LINK_COOLDOWN_SECONDS
     for key, seen in list(_anti_link_warning_cooldown.items()):
-        if seen < cutoff: _anti_link_warning_cooldown.pop(key, None)
+        if seen < cutoff:
+            _anti_link_warning_cooldown.pop(key, None)
+
+
 async def _scan_link_message(message):
-    if message.author.bot or not message.guild or not isinstance(message.channel, discord.TextChannel) or not isinstance(message.author, discord.Member): return
-    config=bot.database.config(message.guild.id)
-    if not config or not config["anti_links_enabled"]: return
-    member=message.author; perms=member.guild_permissions; bypass=set(safe_json_list(config["anti_links_bypass_roles"], int)); allowed=set(safe_json_list(config["anti_links_allowed_roles"], int))
-    if member.id in {message.guild.owner_id, settings.owner_id} or perms.administrator or perms.manage_messages or any(r.id in bypass for r in member.roles): return
-    if any(r.id in allowed for r in member.roles): return
-    links=detected_external_links(message.content or "", tuple(safe_json_list(config["anti_links_whitelist_domains"], str)))
-    if not links: return
-    try: await message.delete(reason="Anti-links protection")
-    except (discord.Forbidden, discord.NotFound, discord.HTTPException): log.warning("Could not delete anti-link message %s", message.id)
-    mode=config["anti_links_action"] if config["anti_links_action"] in {"delete", "delete_warn", "delete_log"} else "delete_warn"; key=(message.guild.id,message.channel.id,member.id); now=time.monotonic(); _prune_anti_link_cooldown(now)
+    if (
+        message.author.bot
+        or not message.guild
+        or not isinstance(message.channel, discord.TextChannel)
+        or not isinstance(message.author, discord.Member)
+    ):
+        return
+    config = bot.database.config(message.guild.id)
+    if not config or not config["anti_links_enabled"]:
+        return
+    member = message.author
+    perms = member.guild_permissions
+    bypass = set(safe_json_list(config["anti_links_bypass_roles"], int))
+    allowed = set(safe_json_list(config["anti_links_allowed_roles"], int))
+    if (
+        member.id in {message.guild.owner_id, settings.owner_id}
+        or perms.administrator
+        or perms.manage_messages
+        or any(r.id in bypass for r in member.roles)
+    ):
+        return
+    if any(r.id in allowed for r in member.roles):
+        return
+    links = detected_external_links(
+        message.content or "", tuple(safe_json_list(config["anti_links_whitelist_domains"], str))
+    )
+    if not links:
+        return
+    try:
+        await message.delete(reason="Anti-links protection")
+    except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+        log.warning("Could not delete anti-link message %s", message.id)
+    mode = (
+        config["anti_links_action"]
+        if config["anti_links_action"] in {"delete", "delete_warn", "delete_log"}
+        else "delete_warn"
+    )
+    key = (message.guild.id, message.channel.id, member.id)
+    now = time.monotonic()
+    _prune_anti_link_cooldown(now)
     if mode == "delete_log" and config["anti_links_log_channel"]:
-        log_channel=message.guild.get_channel(config["anti_links_log_channel"])
+        log_channel = message.guild.get_channel(config["anti_links_log_channel"])
         if isinstance(log_channel, discord.TextChannel):
             try:
                 safe_domains = discord.utils.escape_markdown(", ".join(links))[:900]
-                await log_channel.send(f"🛡️ Deleted external link from {member.mention} in {message.channel.mention}. Domains: `{safe_domains}`", allowed_mentions=discord.AllowedMentions.none())
-            except discord.DiscordException: log.warning("Could not write anti-link log for %s", message.id)
-    if mode == "delete_warn" and now-_anti_link_warning_cooldown.get(key,0)>_ANTI_LINK_COOLDOWN_SECONDS:
-        _anti_link_warning_cooldown[key]=now
-        try: await message.channel.send(f"{member.mention}, external links are not allowed here.", delete_after=8, allowed_mentions=discord.AllowedMentions(users=[member]))
-        except discord.DiscordException: pass
+                await log_channel.send(
+                    f"🛡️ Deleted external link from {member.mention} in {message.channel.mention}. Domains: `{safe_domains}`",
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except discord.DiscordException:
+                log.warning("Could not write anti-link log for %s", message.id)
+    if mode == "delete_warn" and now - _anti_link_warning_cooldown.get(key, 0) > _ANTI_LINK_COOLDOWN_SECONDS:
+        _anti_link_warning_cooldown[key] = now
+        try:
+            await message.channel.send(
+                f"{member.mention}, external links are not allowed here.",
+                delete_after=8,
+                allowed_mentions=discord.AllowedMentions(users=[member]),
+            )
+        except discord.DiscordException:
+            pass
+
+
 @bot.event
 async def on_message(message: discord.Message):
     if not message.author.bot and isinstance(message.channel, discord.TextChannel):
         await _scan_link_message(message)
-        row=bot.database.ticket_by_channel(message.channel.id)
+        row = bot.database.ticket_by_channel(message.channel.id)
         if row:
             bot.database.mark_activity(row["ticket_id"])
-            # The ticket owner chatting before staff claim the ticket gets an AI helper reply.
-            if message.author.id == row["owner_id"] and not message.content.startswith(settings.prefix):
-                bot.tickets.start_assistant(message.channel, row)
+            if not message.content.startswith(settings.prefix):
+                bot.tickets.on_ticket_message(message, row)
     await bot.process_commands(message)
-@bot.event
-async def on_message_edit(before, after):
-    if after.content != before.content: await _scan_link_message(after)
+
 
 @bot.event
-async def on_member_join(member): await send_welcome(bot,bot.database,member)
+async def on_message_edit(before, after):
+    if after.content != before.content:
+        await _scan_link_message(after)
+
+
+@bot.event
+async def on_member_join(member):
+    await send_welcome(bot, bot.database, member)
+
+
 @bot.event
 async def on_member_remove(member):
     ticket_ids = bot.database.mark_owner_left(member.guild.id, member.id)
-    for ticket_id in ticket_ids: bot.database.audit(member.guild.id, ticket_id, 0, 'owner_left')
+    for ticket_id in ticket_ids:
+        bot.database.audit(member.guild.id, ticket_id, 0, "owner_left")
+
 
 def _wait_text(seconds: float) -> str:
     """Short human duration used by cooldown feedback."""
@@ -1676,14 +2797,21 @@ async def on_app_command_error(i, error):
         msg = "⏳ Discord rate-limited this request. Please wait a moment and try again."
     elif isinstance(error, app_commands.BotMissingPermissions):
         needed = ", ".join(error.missing_permissions) or "the required permission"
-        msg = f"🔒 I am missing **{needed}** here, so I cannot do that. A server administrator can grant it." + _help_pointer(error)
+        msg = (
+            f"🔒 I am missing **{needed}** here, so I cannot do that. A server administrator can grant it."
+            + _help_pointer(error)
+        )
     elif isinstance(error, app_commands.NoPrivateMessage):
-        msg = "❌ That command only works inside a server."
+        msg = "❌ This only works inside a server."
     elif isinstance(error, app_commands.MissingPermissions):
         msg = "🔒 You do not have the Discord permissions required for that command." + _help_pointer(error)
     elif isinstance(error, (OwnerConfigurationError, OwnerOnlyError)):
         msg = f"⚠️ {error}"
-    elif isinstance(error, app_commands.CheckFailure) and getattr(error, "command", None) and error.command.name == "dashboard":
+    elif (
+        isinstance(error, app_commands.CheckFailure)
+        and getattr(error, "command", None)
+        and error.command.name == "dashboard"
+    ):
         msg = "🔒 Dashboard access requires the configured Owner or Co-owner role. The server owner can initialize them with `/setup roles`."
     elif isinstance(error, StaffAccessError):
         msg = f"{error}" + _help_pointer(error)
@@ -1692,21 +2820,25 @@ async def on_app_command_error(i, error):
     elif isinstance(original, RuntimeError):
         msg = f"⚠️ {error}"
     else:
-        msg = ("❌ That command could not be completed. Check its setup, your permissions, and the bot's "
-               "channel/role permissions; run `/help` for guidance.")
+        msg = (
+            "❌ That command could not be completed. Check its setup, your permissions, and the bot's "
+            "channel/role permissions; run `/help` for guidance."
+        )
     try:
-        if i.response.is_done(): await i.followup.send(msg, ephemeral=True)
-        else: await i.response.send_message(msg, ephemeral=True)
+        if i.response.is_done():
+            await i.followup.send(msg, ephemeral=True)
+        else:
+            await i.response.send_message(msg, ephemeral=True)
     except discord.NotFound:
         log.warning("Could not deliver application-command error response; interaction expired")
 
 
 # --- Suggestions and reimbursement -------------------------------------------
-suggestion_group = app_commands.Group(name="suggestion", description="Send, read, and configure member suggestions")
+suggestion_group = app_commands.Group(name="suggestion", description="Share and vote on ideas")
 bot.tree.add_command(suggestion_group)
 
 
-@suggestion_group.command(name="send", description="Send an idea and let the server vote on it")
+@suggestion_group.command(name="send", description="Suggest an idea for the server to vote on")
 @app_commands.guild_only()
 @app_commands.checks.cooldown(3, 600.0, key=lambda i: (i.guild_id, i.user.id))
 async def suggestion_send(i: discord.Interaction):
@@ -1714,7 +2846,7 @@ async def suggestion_send(i: discord.Interaction):
     await i.response.send_modal(SuggestionModal(bot.suggestions))
 
 
-@suggestion_group.command(name="list", description="Show the newest suggestions and how the server voted")
+@suggestion_group.command(name="list", description="Show the newest suggestions and votes")
 @app_commands.guild_only()
 @app_commands.checks.cooldown(4, 60.0, key=lambda i: (i.guild_id, i.user.id))
 async def suggestion_list(i: discord.Interaction):
@@ -1722,7 +2854,9 @@ async def suggestion_list(i: discord.Interaction):
         return await i.response.send_message("💡 Suggestions only exist inside a server.", ephemeral=True)
     rows = bot.suggestions.listing(i.guild.id, limit=10)
     if not rows:
-        return await i.response.send_message("💡 No suggestions yet. Use /suggestion send to add the first one.", ephemeral=True)
+        return await i.response.send_message(
+            "💡 No suggestions yet. Use /suggestion send to add the first one.", ephemeral=True
+        )
     counts = bot.database.suggestion_votes_many([row["suggestion_id"] for row in rows])
     panel = embed(
         f"💡 Suggestions — {i.guild.name}",
@@ -1739,12 +2873,16 @@ async def suggestion_list(i: discord.Interaction):
     if current:
         fields.append(current)
     for index, value in enumerate(fields):
-        panel.add_field(name="Newest first" if index == 0 else f"More suggestions ({index + 1})", value=value[:1024], inline=False)
+        panel.add_field(
+            name="Newest first" if index == 0 else f"More suggestions ({index + 1})",
+            value=value[:1024],
+            inline=False,
+        )
     panel.set_footer(text="Vote on a suggestion in the channel where it was posted")
     await i.response.send_message(embed=panel)
 
 
-@suggestion_group.command(name="config", description="Choose the channel that receives new suggestions (admin)")
+@suggestion_group.command(name="config", description="Choose the suggestions channel")
 @app_commands.default_permissions(manage_guild=True)
 @admin()
 @app_commands.guild_only()
@@ -1759,7 +2897,7 @@ async def suggestion_config(i: discord.Interaction, channel: discord.TextChannel
     )
 
 
-@bot.tree.command(name="reimburse", description="Ask staff for reimbursement of lost items or progress")
+@bot.tree.command(name="reimburse", description="Ask staff to reimburse lost items or progress")
 @app_commands.guild_only()
 @app_commands.checks.cooldown(3, 900.0, key=lambda i: (i.guild_id, i.user.id))
 async def reimburse(i: discord.Interaction):
@@ -1768,11 +2906,11 @@ async def reimburse(i: discord.Interaction):
 
 
 # --- Rules panel (SpinBack branding) -----------------------------------------
-rules_group = app_commands.Group(name="rules", description="Post and edit the SpinBack rules panel")
+rules_group = app_commands.Group(name="rules", description="Post and edit the rules panel")
 bot.tree.add_command(rules_group)
 
 
-@rules_group.command(name="post", description="Post the rules panel with its Discord and Game buttons")
+@rules_group.command(name="post", description="Post the rules panel")
 @app_commands.default_permissions(manage_guild=True)
 @admin()
 @app_commands.guild_only()
@@ -1781,12 +2919,17 @@ async def rules_post(i: discord.Interaction, channel: discord.TextChannel):
     await bot.rules.post(i, channel)
 
 
-@rules_group.command(name="edit", description="Replace the text of one rules section and refresh the panel")
+@rules_group.command(name="edit", description="Rewrite one rules section")
 @app_commands.default_permissions(manage_guild=True)
 @admin()
 @app_commands.guild_only()
 @app_commands.describe(section="Which set of rules to rewrite")
-@app_commands.choices(section=[app_commands.Choice(name=f"{label} {emoji}".strip(), value=key) for key, label, emoji, _summary in RULES_SECTIONS])
+@app_commands.choices(
+    section=[
+        app_commands.Choice(name=f"{label} {emoji}".strip(), value=key)
+        for key, label, emoji, _summary in RULES_SECTIONS
+    ]
+)
 async def rules_edit(i: discord.Interaction, section: app_commands.Choice[str]):
     if not i.guild:
         return await i.response.send_message("❌ Edit the rules inside a server.", ephemeral=True)
@@ -1794,18 +2937,23 @@ async def rules_edit(i: discord.Interaction, section: app_commands.Choice[str]):
     await i.response.send_modal(RulesEditModal(bot.rules, section.value).with_current_text(current))
 
 
-@rules_group.command(name="preview", description="Show the rules panel privately before you post it")
+@rules_group.command(name="preview", description="Preview the rules panel privately")
 @app_commands.default_permissions(manage_guild=True)
 @admin()
 @app_commands.guild_only()
 async def rules_preview(i: discord.Interaction):
-    await i.response.send_message(view=bot.rules.panel(i.guild), file=logo.logo_file(getattr(i.guild, "id", 0), bot.database), ephemeral=True)
+    await i.response.send_message(
+        view=bot.rules.panel(i.guild),
+        file=logo.logo_file(getattr(i.guild, "id", 0), bot.database),
+        ephemeral=True,
+    )
 
 
 def run():
     if not settings.token:
         raise RuntimeError("DISCORD_TOKEN is missing. Copy .env.example to .env and set it outside Discord.")
     bot.run(settings.token, log_handler=None)
+
 
 if __name__ == "__main__":
     run()

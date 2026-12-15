@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import discord
 from discord import app_commands
@@ -14,6 +14,7 @@ from .database import Database
 from .embeds import embed
 from .guides import build_choices
 from .stats import timestamp_marker
+from .theme import BLUE, DANGER, ICE, MUTED, SUCCESS, WARNING
 from .utils import utcnow
 from .views import ConfirmView
 
@@ -41,7 +42,7 @@ def giveaway_embed(giveaway, entrant_count: int) -> discord.Embed:
             if ended
             else "🎉 Click **Enter Giveaway** below for one entry. Winners are selected randomly when the giveaway ends."
         ),
-        colour=discord.Colour.gold() if not ended else discord.Colour.dark_grey(),
+        colour=ICE if not ended else MUTED,
     )
     result.add_field(name="🏆 Winners", value=str(giveaway["winner_count"]), inline=True)
     result.add_field(name="🎟️ Entries", value=str(entrant_count), inline=True)
@@ -49,7 +50,7 @@ def giveaway_embed(giveaway, entrant_count: int) -> discord.Embed:
     try:
         end_time = datetime.fromisoformat(timestamp_value)
         if end_time.tzinfo is None:
-            end_time = end_time.replace(tzinfo=timezone.utc)
+            end_time = end_time.replace(tzinfo=UTC)
         label = "Ended" if ended else "Ends"
         result.add_field(name=f"⏰ {label}", value=f"<t:{int(end_time.timestamp())}:R>", inline=True)
     except (TypeError, ValueError, OverflowError):
@@ -58,6 +59,7 @@ def giveaway_embed(giveaway, entrant_count: int) -> discord.Embed:
         winners = giveaway["winners_json"]
         if isinstance(winners, str):
             import json
+
             try:
                 winners = json.loads(winners)
             except (TypeError, ValueError):
@@ -73,7 +75,7 @@ def giveaway_embed(giveaway, entrant_count: int) -> discord.Embed:
 
 
 class _GiveawayEnterButton(discord.ui.Button):
-    def __init__(self, service: "GiveawayService", giveaway_id: str, *, disabled: bool = False):
+    def __init__(self, service: GiveawayService, giveaway_id: str, *, disabled: bool = False):
         self.service = service
         self.giveaway_id = giveaway_id
         super().__init__(
@@ -87,9 +89,13 @@ class _GiveawayEnterButton(discord.ui.Button):
     async def callback(self, interaction: discord.Interaction) -> None:
         guild = interaction.guild
         if guild is None:
-            return await interaction.response.send_message("❌ Giveaway entries are only available inside the server.", ephemeral=True)
+            return await interaction.response.send_message(
+                "❌ Giveaway entries are only available inside the server.", ephemeral=True
+            )
         if interaction.user.bot:
-            return await interaction.response.send_message("🤖 Bot accounts cannot enter giveaways.", ephemeral=True)
+            return await interaction.response.send_message(
+                "🤖 Bot accounts cannot enter giveaways.", ephemeral=True
+            )
         await interaction.response.defer(ephemeral=True)
         state = self.service.database.enter_giveaway(
             guild.id,
@@ -101,9 +107,13 @@ class _GiveawayEnterButton(discord.ui.Button):
             return await interaction.followup.send("⚠️ This giveaway no longer exists.", ephemeral=True)
         if state == "ended":
             await self.service.finish(guild, self.giveaway_id, ended_by=0, force=False)
-            return await interaction.followup.send("🔒 This giveaway has ended; entries are closed.", ephemeral=True)
+            return await interaction.followup.send(
+                "🔒 This giveaway has ended; entries are closed.", ephemeral=True
+            )
         if state == "already_entered":
-            return await interaction.followup.send("✅ You already have an entry in this giveaway.", ephemeral=True)
+            return await interaction.followup.send(
+                "✅ You already have an entry in this giveaway.", ephemeral=True
+            )
 
         await self.service.refresh_message(guild, self.giveaway_id, interaction.message)
         await interaction.followup.send("🎟️ Your entry is recorded. Good luck!", ephemeral=True)
@@ -112,7 +122,7 @@ class _GiveawayEnterButton(discord.ui.Button):
 class GiveawayEntryView(discord.ui.View):
     """Persistent join button restored for open giveaways after restarts."""
 
-    def __init__(self, service: "GiveawayService", giveaway_id: str, *, disabled: bool = False):
+    def __init__(self, service: GiveawayService, giveaway_id: str, *, disabled: bool = False):
         super().__init__(timeout=None)
         self.add_item(_GiveawayEnterButton(service, giveaway_id, disabled=disabled))
 
@@ -159,7 +169,9 @@ class GiveawayService:
             raise RuntimeError("Giveaway record could not be loaded after creation.")
 
         content = ping_role.mention if ping_role else None
-        allowed_mentions = discord.AllowedMentions(roles=[ping_role]) if ping_role else discord.AllowedMentions.none()
+        allowed_mentions = (
+            discord.AllowedMentions(roles=[ping_role]) if ping_role else discord.AllowedMentions.none()
+        )
         message = None
         try:
             message = await channel.send(
@@ -175,7 +187,9 @@ class GiveawayService:
                 try:
                     await message.delete(reason="Giveaway setup did not complete")
                 except discord.DiscordException:
-                    log.exception("Could not remove incomplete giveaway message %s", getattr(message, "id", "unknown"))
+                    log.exception(
+                        "Could not remove incomplete giveaway message %s", getattr(message, "id", "unknown")
+                    )
             self.database.discard_unpublished_giveaway(giveaway_id)
             raise
         return giveaway_id, message, ends_at
@@ -279,8 +293,14 @@ class GiveawayDashboardView(discord.ui.View):
         self.user_id = user_id
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.user_id or not interaction.guild or interaction.guild.id != self.guild_id:
-            await interaction.response.send_message("🔒 Open your own giveaway dashboard with `/giveaway config`.", ephemeral=True)
+        if (
+            interaction.user.id != self.user_id
+            or not interaction.guild
+            or interaction.guild.id != self.guild_id
+        ):
+            await interaction.response.send_message(
+                "🔒 Open your own giveaway dashboard with `/giveaway config`.", ephemeral=True
+            )
             return False
         return True
 
@@ -290,7 +310,7 @@ class GiveawayDashboardView(discord.ui.View):
             embed=discord.Embed(
                 title="Step 1: Channel",
                 description="Where should we post this giveaway?",
-                colour=discord.Colour.blurple(),
+                colour=BLUE,
             ),
             view=GiveawayChannelStep(self.service, self.guild_id, self.user_id),
         )
@@ -302,20 +322,20 @@ class GiveawayDashboardView(discord.ui.View):
             result = discord.Embed(
                 title="❌ No Active Giveaways",
                 description="There are no active giveaways. Use Configure Giveaway to create one.",
-                colour=discord.Colour.red(),
+                colour=DANGER,
             )
             return await interaction.response.edit_message(embed=result, view=self)
         result = discord.Embed(
             title="🎁 Active Giveaways",
             description=f"There are **{len(rows)}** active giveaway(s). Use `/giveaway end` to close one early.",
-            colour=discord.Colour.gold(),
+            colour=ICE,
         )
         for row in rows[:25]:
             entries = self.service.database.giveaway_entry_count(row["giveaway_id"])
             try:
                 end = datetime.fromisoformat(row["ends_at"])
                 if end.tzinfo is None:
-                    end = end.replace(tzinfo=timezone.utc)
+                    end = end.replace(tzinfo=UTC)
                 end_text = f"<t:{int(end.timestamp())}:R>"
             except (TypeError, ValueError, OverflowError):
                 end_text = "end time unavailable"
@@ -336,8 +356,14 @@ class GiveawayChannelStep(discord.ui.View):
         self.add_item(_GiveawayChannelSelect(self))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.user_id or not interaction.guild or interaction.guild.id != self.guild_id:
-            await interaction.response.send_message("🔒 This giveaway setup belongs to someone else.", ephemeral=True)
+        if (
+            interaction.user.id != self.user_id
+            or not interaction.guild
+            or interaction.guild.id != self.guild_id
+        ):
+            await interaction.response.send_message(
+                "🔒 This giveaway setup belongs to someone else.", ephemeral=True
+            )
             return False
         return True
 
@@ -362,28 +388,36 @@ class _GiveawayChannelSelect(discord.ui.ChannelSelect):
                 channel = None
         if not isinstance(channel, discord.TextChannel):
             return await interaction.response.edit_message(
-                embed=discord.Embed(title="⚠️ Channel unavailable", description="Choose a text channel the bot can access.", colour=discord.Colour.orange()),
+                embed=discord.Embed(
+                    title="⚠️ Channel unavailable",
+                    description="Choose a text channel the bot can access.",
+                    colour=WARNING,
+                ),
                 view=self.wizard,
             )
         await interaction.response.edit_message(
             embed=discord.Embed(
                 title="Step 2: Ping Role",
                 description=f"Selected channel: {channel.mention}\nWhat role should we ping when the giveaway starts? You can skip this.",
-                colour=discord.Colour.blurple(),
+                colour=BLUE,
             ),
-            view=GiveawayPingRoleStep(self.wizard.service, self.wizard.guild_id, self.wizard.user_id, channel),
+            view=GiveawayPingRoleStep(
+                self.wizard.service, self.wizard.guild_id, self.wizard.user_id, channel
+            ),
         )
 
 
 class _GiveawayRoleSelect(discord.ui.RoleSelect):
-    def __init__(self, wizard: "GiveawayPingRoleStep"):
+    def __init__(self, wizard: GiveawayPingRoleStep):
         self.wizard = wizard
         super().__init__(placeholder="Select a ping role…", min_values=1, max_values=1)
 
     async def callback(self, interaction: discord.Interaction) -> None:
         role = self.values[0]
         if role.is_default():
-            return await interaction.response.send_message("⚠️ Choose a specific role or use Skip / No Ping; @everyone is not accepted.", ephemeral=True)
+            return await interaction.response.send_message(
+                "⚠️ Choose a specific role or use Skip / No Ping; @everyone is not accepted.", ephemeral=True
+            )
         await interaction.response.send_modal(
             GiveawayRewardModal(
                 self.wizard.service,
@@ -405,8 +439,14 @@ class GiveawayPingRoleStep(discord.ui.View):
         self.add_item(_GiveawayRoleSelect(self))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.user_id or not interaction.guild or interaction.guild.id != self.guild_id:
-            await interaction.response.send_message("🔒 This giveaway setup belongs to someone else.", ephemeral=True)
+        if (
+            interaction.user.id != self.user_id
+            or not interaction.guild
+            or interaction.guild.id != self.guild_id
+        ):
+            await interaction.response.send_message(
+                "🔒 This giveaway setup belongs to someone else.", ephemeral=True
+            )
             return False
         return True
 
@@ -424,7 +464,14 @@ class GiveawayPingRoleStep(discord.ui.View):
 
 
 class GiveawayRewardModal(discord.ui.Modal):
-    def __init__(self, service: GiveawayService, guild_id: int, user_id: int, channel: discord.TextChannel, ping_role: discord.Role | None):
+    def __init__(
+        self,
+        service: GiveawayService,
+        guild_id: int,
+        user_id: int,
+        channel: discord.TextChannel,
+        ping_role: discord.Role | None,
+    ):
         super().__init__(title="Step 4: Reward Type")
         self.service = service
         self.guild_id = guild_id
@@ -447,8 +494,14 @@ class GiveawayRewardModal(discord.ui.Modal):
         self.add_item(self.duration_input)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        if not interaction.guild or interaction.guild.id != self.guild_id or interaction.user.id != self.user_id:
-            return await interaction.response.send_message("🔒 This giveaway form belongs to a different user or server.", ephemeral=True)
+        if (
+            not interaction.guild
+            or interaction.guild.id != self.guild_id
+            or interaction.user.id != self.user_id
+        ):
+            return await interaction.response.send_message(
+                "🔒 This giveaway form belongs to a different user or server.", ephemeral=True
+            )
         reward = str(self.reward_input.value).strip()
         try:
             duration = int(str(self.duration_input.value).strip())
@@ -459,19 +512,27 @@ class GiveawayRewardModal(discord.ui.Modal):
         if not reward:
             return await interaction.response.send_message("❌ Reward type cannot be empty.", ephemeral=True)
         if self.ping_role and self.ping_role.guild.id != self.guild_id:
-            return await interaction.response.send_message("❌ The selected ping role belongs to another server.", ephemeral=True)
+            return await interaction.response.send_message(
+                "❌ The selected ping role belongs to another server.", ephemeral=True
+            )
         if interaction.guild.me:
             permissions = self.channel.permissions_for(interaction.guild.me)
             if not permissions.view_channel or not permissions.send_messages or not permissions.embed_links:
-                return await interaction.response.send_message("⚠️ The bot needs View Channel, Send Messages, and Embed Links in the selected channel.", ephemeral=True)
+                return await interaction.response.send_message(
+                    "⚠️ The bot needs View Channel, Send Messages, and Embed Links in the selected channel.",
+                    ephemeral=True,
+                )
             if self.ping_role and not self.ping_role.mentionable and not permissions.mention_everyone:
-                return await interaction.response.send_message("⚠️ The selected role is not mentionable, and the bot lacks Mention Everyone. Choose a mentionable role or skip the ping.", ephemeral=True)
+                return await interaction.response.send_message(
+                    "⚠️ The selected role is not mentionable, and the bot lacks Mention Everyone. Choose a mentionable role or skip the ping.",
+                    ephemeral=True,
+                )
 
         await interaction.response.send_message(
             embed=discord.Embed(
                 title="Step 5: Number of Winners",
                 description=f"Reward: **{discord.utils.escape_markdown(reward)}**\nDuration: **{duration} hours**\nChannel: {self.channel.mention}\nPing role: {self.ping_role.mention if self.ping_role else 'No ping'}",
-                colour=discord.Colour.blurple(),
+                colour=BLUE,
             ),
             view=GiveawayWinnerCountStep(
                 self.service,
@@ -487,7 +548,16 @@ class GiveawayRewardModal(discord.ui.Modal):
 
 
 class GiveawayWinnerCountStep(discord.ui.View):
-    def __init__(self, service: GiveawayService, guild_id: int, user_id: int, channel: discord.TextChannel, ping_role: discord.Role | None, reward: str, duration_hours: int):
+    def __init__(
+        self,
+        service: GiveawayService,
+        guild_id: int,
+        user_id: int,
+        channel: discord.TextChannel,
+        ping_role: discord.Role | None,
+        reward: str,
+        duration_hours: int,
+    ):
         super().__init__(timeout=600)
         self.service = service
         self.guild_id = guild_id
@@ -498,8 +568,14 @@ class GiveawayWinnerCountStep(discord.ui.View):
         self.duration_hours = duration_hours
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.user_id or not interaction.guild or interaction.guild.id != self.guild_id:
-            await interaction.response.send_message("🔒 This giveaway setup belongs to someone else.", ephemeral=True)
+        if (
+            interaction.user.id != self.user_id
+            or not interaction.guild
+            or interaction.guild.id != self.guild_id
+        ):
+            await interaction.response.send_message(
+                "🔒 This giveaway setup belongs to someone else.", ephemeral=True
+            )
             return False
         return True
 
@@ -519,7 +595,16 @@ class GiveawayWinnerCountStep(discord.ui.View):
 
 
 class GiveawayWinnerCountModal(discord.ui.Modal):
-    def __init__(self, service: GiveawayService, guild_id: int, user_id: int, channel: discord.TextChannel, ping_role: discord.Role | None, reward: str, duration_hours: int):
+    def __init__(
+        self,
+        service: GiveawayService,
+        guild_id: int,
+        user_id: int,
+        channel: discord.TextChannel,
+        ping_role: discord.Role | None,
+        reward: str,
+        duration_hours: int,
+    ):
         super().__init__(title="Number of Winners")
         self.service = service
         self.guild_id = guild_id
@@ -540,7 +625,9 @@ class GiveawayWinnerCountModal(discord.ui.Modal):
     async def on_submit(self, interaction: discord.Interaction) -> None:
         guild = interaction.guild
         if guild is None or guild.id != self.guild_id or interaction.user.id != self.user_id:
-            return await interaction.response.send_message("🔒 This giveaway form belongs to a different user or server.", ephemeral=True)
+            return await interaction.response.send_message(
+                "🔒 This giveaway form belongs to a different user or server.", ephemeral=True
+            )
         try:
             winner_count = int(str(self.winner_input.value).strip())
             if not 1 <= winner_count <= MAX_GIVEAWAY_WINNERS:
@@ -561,15 +648,20 @@ class GiveawayWinnerCountModal(discord.ui.Modal):
             )
         except discord.Forbidden:
             log.exception("Giveaway publish was denied in channel %s", self.channel.id)
-            return await interaction.followup.send("❌ I could not post the giveaway. Check View Channel, Send Messages, Embed Links, and role-mention permissions.", ephemeral=True)
+            return await interaction.followup.send(
+                "❌ I could not post the giveaway. Check View Channel, Send Messages, Embed Links, and role-mention permissions.",
+                ephemeral=True,
+            )
         except Exception as error:
             log.exception("Giveaway creation failed in guild %s: %s", guild.id, error)
-            return await interaction.followup.send(f"❌ I couldn't create the giveaway: {str(error)[:500]}", ephemeral=True)
+            return await interaction.followup.send(
+                f"❌ I couldn't create the giveaway: {str(error)[:500]}", ephemeral=True
+            )
         await interaction.followup.send(
             embed=discord.Embed(
                 title="✅ Giveaway started",
                 description=f"🎁 **Reward:** {discord.utils.escape_markdown(self.reward)}\n🏆 **Winners:** {winner_count}\n📣 **Channel:** {self.channel.mention}\n⏰ **Ends:** <t:{int(ends_at.timestamp())}:R>\n[Jump to giveaway]({message.jump_url})\nID: `{giveaway_id}`",
-                colour=discord.Colour.green(),
+                colour=SUCCESS,
             ),
             ephemeral=True,
         )
@@ -577,9 +669,10 @@ class GiveawayWinnerCountModal(discord.ui.Modal):
 
 def register_giveaway_commands(bot, giveaway_group, *, admin) -> None:
     """Attach the /giveaway command group to the shared command tree."""
+
     @giveaway_group.command(
         name="list",
-        description="List this server's active giveaways with entry counts",
+        description="Show running giveaways and their entries",
     )
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
@@ -625,13 +718,14 @@ def register_giveaway_commands(bot, giveaway_group, *, admin) -> None:
             inline=False,
         )
         if len(shown) < len(rows):
-            listing.set_footer(text=f"…and {len(rows) - len(shown)} more not shown. End the soonest ones first.")
+            listing.set_footer(
+                text=f"…and {len(rows) - len(shown)} more not shown. End the soonest ones first."
+            )
         await interaction.response.send_message(embed=listing, ephemeral=True)
-
 
     @giveaway_group.command(
         name="config",
-        description="Open the private giveaway setup and active list",
+        description="Open the giveaway settings",
     )
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.guild_only()
@@ -639,22 +733,23 @@ def register_giveaway_commands(bot, giveaway_group, *, admin) -> None:
     async def giveaway_config(interaction: discord.Interaction) -> None:
         guild = interaction.guild
         if guild is None:
-            return await interaction.response.send_message("❌ Giveaways are only available inside a server.", ephemeral=True)
+            return await interaction.response.send_message(
+                "❌ Giveaways are only available inside a server.", ephemeral=True
+            )
         active = bot.database.active_giveaways(guild.id)
         dashboard = discord.Embed(
             title=f"🎁 Giveaway Dashboard — {guild.name}",
             description="Create a giveaway, optionally ping a role, set the free-text reward and winner count, and draw winners automatically after its timer expires.",
-            colour=discord.Colour.gold(),
+            colour=ICE,
         )
         dashboard.add_field(name="Active giveaways", value=str(len(active)), inline=True)
         dashboard.add_field(name="Default duration", value="24 hours", inline=True)
         view = GiveawayDashboardView(bot.giveaways, guild.id, interaction.user.id)
         await interaction.response.send_message(embed=dashboard, view=view, ephemeral=True)
 
-
     @giveaway_group.command(
         name="end",
-        description="End an active giveaway and draw its winners now",
+        description="End a giveaway and draw the winners now",
     )
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
@@ -663,10 +758,14 @@ def register_giveaway_commands(bot, giveaway_group, *, admin) -> None:
     async def giveaway_end(interaction: discord.Interaction, giveaway_id: str) -> None:
         guild = interaction.guild
         if guild is None:
-            return await interaction.response.send_message("❌ Giveaways can only be managed inside a server.", ephemeral=True)
+            return await interaction.response.send_message(
+                "❌ Giveaways can only be managed inside a server.", ephemeral=True
+            )
         normalized_id = giveaway_id.strip().upper()
         if not bot.database.giveaway_for_guild(guild.id, normalized_id):
-            return await interaction.response.send_message("⚠️ I could not find that giveaway in this server.", ephemeral=True)
+            return await interaction.response.send_message(
+                "⚠️ I could not find that giveaway in this server.", ephemeral=True
+            )
         entries = bot.database.giveaway_entry_count(normalized_id)
 
         async def draw_winners(target: discord.Interaction) -> None:
@@ -680,7 +779,9 @@ def register_giveaway_commands(bot, giveaway_group, *, admin) -> None:
                 )
             except Exception:
                 log.exception("Manual giveaway end failed for %s", normalized_id)
-                return await target.followup.send("❌ I could not end that giveaway. Check its public panel and try again.", ephemeral=True)
+                return await target.followup.send(
+                    "❌ I could not end that giveaway. Check its public panel and try again.", ephemeral=True
+                )
             if state == "already_ended":
                 return await target.followup.send("ℹ️ That giveaway has already ended.", ephemeral=True)
             if state != "ended":
@@ -689,7 +790,9 @@ def register_giveaway_commands(bot, giveaway_group, *, admin) -> None:
             message = f"✅ Giveaway `{normalized_id}` ended. Winners: {winner_text}"
             if not panel_updated:
                 message += " The winner draw was saved, but I could not refresh the public panel."
-            await target.followup.send(message, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+            await target.followup.send(
+                message, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+            )
 
         view = ConfirmView(draw_winners, author_id=interaction.user.id, confirm_label="Draw winners now")
         await interaction.response.send_message(
@@ -705,7 +808,6 @@ def register_giveaway_commands(bot, giveaway_group, *, admin) -> None:
             view.message = await interaction.original_response()
         except discord.HTTPException:
             log.debug("Could not capture the giveaway confirmation prompt for its timeout message")
-
 
     @giveaway_end.autocomplete("giveaway_id")
     async def giveaway_end_autocomplete(
