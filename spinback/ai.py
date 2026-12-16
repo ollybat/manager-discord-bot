@@ -187,6 +187,14 @@ staff have been notified, and put one or two factual lines for staff in staff_su
 staff_summary empty.
 </hand_over>
 
+<knowledge_gaps>
+Set unknown_question when the player asked something about THIS server that you could not answer from the \
+server information, saved answers or channel posts (for example wipe days, server rules, prices, how to get a \
+role, event times). Write it as one short, general question in English with no names, e.g. "How often does the \
+EU 3x server wipe?". Staff use these to teach you. Leave it empty for game questions you answered, problems \
+that only staff can act on, and anything already answered.
+</knowledge_gaps>
+
 <priority>
 suggested_priority: urgent only for a raid or cheating happening right now or anything about someone's \
 safety; high for a fresh raid or lost base, a store purchase not received, or a game-breaking bug; low for \
@@ -207,8 +215,20 @@ REPLY_SCHEMA: dict[str, Any] = {
             "type": "boolean",
             "description": "The player's latest message mocks or insults the AI.",
         },
+        "unknown_question": {
+            "type": "string",
+            "description": "A server question the server information could not answer, as one short English "
+            "question; empty otherwise.",
+        },
     },
-    "required": ["reply", "needs_staff", "staff_summary", "suggested_priority", "mocking_bot"],
+    "required": [
+        "reply",
+        "needs_staff",
+        "staff_summary",
+        "suggested_priority",
+        "mocking_bot",
+        "unknown_question",
+    ],
     "additionalProperties": False,
 }
 
@@ -319,6 +339,7 @@ class AssistantReply:
     staff_summary: str = ""
     suggested_priority: str = "normal"
     mocking_bot: bool = False
+    unknown_question: str = ""
 
 
 @dataclass
@@ -349,6 +370,7 @@ def parse_reply(text: str) -> AssistantReply:
         staff_summary=str(data.get("staff_summary") or "").strip(),
         suggested_priority=priority,
         mocking_bot=data.get("mocking_bot") is True,
+        unknown_question=" ".join(str(data.get("unknown_question") or "").split())[:200],
     )
 
 
@@ -952,6 +974,14 @@ class TicketAssistant:
             owner = channel.guild.get_member(row["owner_id"])
             answer = await self._handle_mocking(channel, owner, row, answer)
         self.db.count_ticket_ai_reply(row["ticket_id"])
+        if answer.unknown_question:
+            self.db.audit(
+                row["guild_id"],
+                row["ticket_id"],
+                0,
+                "ai_knowledge_gap",
+                json.dumps({"question": answer.unknown_question}),
+            )
         if answer.needs_staff:
             self.db.mark_ticket_ai_handed_off(row["ticket_id"])
         kwargs: dict[str, Any] = {
