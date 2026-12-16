@@ -507,6 +507,16 @@ class Database:
             total=int(counts["total"] or 0),
         )
 
+    def has_audit(self, ticket_id: str, action: str) -> bool:
+        """True when this ticket already has an audit event of this kind."""
+        with self.connect() as db:
+            return (
+                db.execute(
+                    "SELECT 1 FROM audit_log WHERE ticket_id=? AND action=? LIMIT 1", (ticket_id, action)
+                ).fetchone()
+                is not None
+            )
+
     def ticket_notes(self, guild_id: int, ticket_id: str, limit: int = 10) -> list[sqlite3.Row]:
         """Return a ticket's internal notes newest first."""
         with self.connect() as db:

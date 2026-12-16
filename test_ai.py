@@ -380,7 +380,9 @@ class AiUpgradeTests(unittest.TestCase):
             self.assertEqual(renamed, ["urgent"])
             self.assertIn("urgent priority", pings[0])
             self.assertIn("Raid now at G12", cards[0].description)  # handover card rides on the ping
-            self.assertEqual(channel.sent, [])  # nothing extra posted
+            # the summary rides on the ping; the only other message is the player's place in line
+            self.assertEqual([kw["embed"].title for _, kw in channel.sent], ["🕒 Waiting for staff"])
+            self.assertIn("next in line", channel.sent[0][1]["embed"].description)
             # A lower suggestion never downgrades what staff or the player set.
             asyncio.run(
                 service.on_assistant_answer(

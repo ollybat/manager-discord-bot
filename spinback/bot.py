@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -11,7 +12,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from . import ai_providers, logo
+from . import ai_providers, channel_knowledge, logo, reply_tracker, weekly_report
 from .ai import AssistantReplyView, TicketAssistant
 from .brand import BRAND_NAME, BRAND_SHORT, RULES_SECTIONS
 from .commands import (
@@ -214,6 +215,7 @@ class SpinBackBot(commands.Bot):
         self.poll_expiration_loop.start()
         self.giveaway_expiration_loop.start()
         self.wipe_announcer.start()
+        self.weekly_report_loop.start()
         poll_command = self.tree.get_command("poll")
         if isinstance(poll_command, app_commands.Group):
             poll_subcommands = ", ".join(sorted(command.name for command in poll_command.commands))
@@ -342,6 +344,17 @@ class SpinBackBot(commands.Bot):
                 "Panel refresh encountered a Discord error for guild %s; will retry next cycle", guild.id
             )
 
+    @tasks.loop(minutes=30)
+    async def weekly_report_loop(self):
+        """Post last week's support report to each server's ticket logs channel on Monday mornings."""
+        try:
+            posted = await weekly_report.post_due(self)
+        except Exception:
+            log.exception("Weekly report pass failed")
+            return
+        if posted:
+            log.info("Posted %s weekly support report(s)", posted)
+
     @tasks.loop(minutes=5)
     async def wipe_announcer(self):
         """Post every wipe that is due whenever the server enabled automatic posting."""
@@ -391,6 +404,14 @@ class SpinBackBot(commands.Bot):
                                 row["ticket_id"],
                             )
                             continue
+                        try:
+                            await self.tickets.remind_unclaimed(guild, channel, row)
+                        except Exception:
+                            log.exception("Unclaimed reminder failed for ticket %s", row["ticket_id"])
+                        try:
+                            await self.tickets.nudge_claimer(channel, row)
+                        except Exception:
+                            log.exception("Claimer nudge failed for ticket %s", row["ticket_id"])
                         indicator, duration = inactivity_indicator(
                             row["last_activity_at"], threshold, bool(row["owner_left"])
                         )
@@ -1455,6 +1476,36 @@ async def prefix_stats(ctx):
     if not await _require_staff_prefix(ctx):
         return
     await ctx.send(embed=ticket_stats_embed(ctx.guild, collect_ticket_stats(bot.database, ctx.guild.id)))
+
+
+@bot.command(
+    name="mytickets", help="List the open tickets you have, the ones waiting on you first (staff only)."
+)
+@commands.cooldown(3, 60.0, commands.BucketType.user)
+async def prefix_mytickets(ctx):
+    if not await _require_staff_prefix(ctx):
+        return
+    rows = [row for row in bot.database.open_tickets(ctx.guild.id) if row["claimed_by"] == ctx.author.id]
+    lines = reply_tracker.my_tickets_lines(bot.database, rows)
+    waiting = sum(1 for line in lines if line.startswith("💬"))
+    title = f"📋 Your tickets ({len(rows)})"
+    if not lines:
+        text = "You don't have any open tickets. Claim one from the queue, or answer in a ticket to take it."
+    else:
+        text = (
+            f"**{waiting} waiting on you.**\n" if waiting else "Nobody is waiting on you. 🎉\n"
+        ) + "\n".join(lines)
+    await ctx.send(embed=embed(title, text[:4000]), allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.command(name="weekly", help="Show the last 7 days of tickets, with the AI's summary (staff only).")
+@commands.cooldown(2, 300.0, commands.BucketType.guild)
+async def prefix_weekly(ctx):
+    if not await _require_staff_prefix(ctx):
+        return
+    async with ctx.typing():
+        card = await weekly_report.build(bot.database, bot.assistant, ctx.guild)
+    await ctx.send(embed=card, allowed_mentions=discord.AllowedMentions.none())
 
 
 async def _report_clear(respond, channel, actor, count: int | None, reason: str) -> None:
@@ -2573,6 +2624,41 @@ async def ai_info(i: discord.Interaction):
     await i.response.send_modal(AiInfoModal(str(bot.database.ai_settings(i.guild.id)["knowledge"])))
 
 
+async def _rce_rules_line(guild: discord.Guild) -> str:
+    if not bot.rce.configured:
+        return "➖ off (needs the RCE bot link)"
+    try:
+        text = await asyncio.wait_for(asyncio.shield(bot.rce.ensure_rules(guild.id)), timeout=1.5)
+    except TimeoutError:
+        return "reading them now, run /ai status again in a moment"
+    if not text:
+        return "⚠️ none yet (update the RCE bot, or check RCE_API_URL)"
+    sets = text.count("Rule set: ")
+    terms = " + website terms" if "Website terms" in text else ""
+    return f"✅ {sets} rule set{'s' if sets != 1 else ''}{terms}"
+
+
+async def _channels_line(guild: discord.Guild) -> str:
+    enabled, _chosen = channel_knowledge.configured()
+    if not enabled:
+        return "off (AI_KNOWLEDGE_CHANNELS is off)"
+    try:
+        # Discord needs an answer within 3 seconds; a slow first read just finishes in the background.
+        await asyncio.wait_for(asyncio.shield(bot.assistant.channels.ensure(guild)), timeout=1.5)
+    except TimeoutError:
+        return "reading them now, run /ai status again in a moment"
+    except Exception:
+        log.exception("Could not read the info channels for /ai status")
+    names, stamp = bot.assistant.channels.status(guild.id)
+    if not names:
+        return (
+            "none found. Name read-only channels like #rules, #announcements or #wipe-info, "
+            "or list them in AI_KNOWLEDGE_CHANNELS"
+        )
+    when = f" (read <t:{int(stamp)}:R>)" if stamp else ""
+    return ", ".join(f"#{name}" for name in names) + when
+
+
 def _mock_timeout_line(guild: discord.Guild) -> str:
     minutes = bot.assistant.mock_timeout_minutes
     if minutes <= 0:
@@ -2599,6 +2685,8 @@ async def ai_status(i: discord.Interaction):
         f"**Replies per ticket:** up to {bot.assistant.settings.max_replies} before staff take over",
         f"**Server info:** {len(str(current['knowledge']))} characters saved (edit with `/ai info`)",
         f"**Topic:** Rust only · {_mock_timeout_line(i.guild)}",
+        f"**Reads your channels:** {await _channels_line(i.guild)}",
+        f"**Rules from the RCE bot:** {await _rce_rules_line(i.guild)}",
     ]
     if bot.assistant.problem:
         when = f" (<t:{int(bot.assistant.problem_at)}:R>)" if bot.assistant.problem_at else ""

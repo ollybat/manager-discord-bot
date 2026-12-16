@@ -5,15 +5,19 @@ import gzip
 import io
 import json
 import logging
+import os
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import discord
 
-from . import logo
+from . import logo, reply_tracker
 from .ai import handover_embed
 from .database import Database
 from .embeds import embed, feedback_embed, inactivity_indicator, ticket_archive_embed, ticket_embed
+from .player_updates import PlayerUpdates
+from .player_updates import enabled as dms_enabled
 from .utils import (
     DEFAULT_PRIORITY,
     TICKET_REGION_VALUES,
@@ -105,6 +109,45 @@ def _spawn(coro) -> None:
         coro.close()
 
 
+def unclaimed_reminder_minutes() -> int:
+    """UNCLAIMED_REMINDER_MINUTES (default 30; 0 turns the reminder off)."""
+    try:
+        return max(0, int(os.getenv("UNCLAIMED_REMINDER_MINUTES", "30")))
+    except ValueError:
+        return 30
+
+
+def queue_messages_on() -> bool:
+    """QUEUE_POSITION (default on): tell players their place in line when their ticket needs staff."""
+    return os.getenv("QUEUE_POSITION", "1").strip().lower() not in {"0", "off", "false", "no"}
+
+
+def queue_embed(position: int, waiting: int, typical_minutes: float | None, dms: bool) -> discord.Embed:
+    """The player-facing "you're in line" card."""
+    from .stats import format_duration
+    from .theme import SKY
+
+    if position <= 1:
+        headline = "You're **next in line**."
+    else:
+        headline = f"You're **#{position}** in line ({waiting} tickets waiting)."
+    lines = [headline]
+    if typical_minutes is not None and typical_minutes >= 1:
+        lines.append(f"Staff usually pick up a ticket in about **{format_duration(typical_minutes)}**.")
+    lines.append("You don't need to do anything. Add any extra details or screenshots here while you wait.")
+    if dms:
+        lines.append("📬 I'll DM you when a staff member takes it, so you can leave this channel.")
+    card = discord.Embed(title="🕒 Waiting for staff", description="\n".join(lines), colour=SKY)
+    card.set_footer(text="Your place updates as staff work through the queue")
+    return card
+
+
+def _member(guild, user_id):
+    """The guild member with this ID, or None (also for test doubles without a member cache)."""
+    get_member = getattr(guild, "get_member", None)
+    return get_member(int(user_id)) if callable(get_member) else None
+
+
 def bot_was_tagged(message: discord.Message) -> bool:
     """True when the message @mentions the bot itself (not a role, and not a reply ping alone)."""
     me = getattr(getattr(message, "guild", None), "me", None)
@@ -154,6 +197,7 @@ class TicketService:
     def __init__(self, database: Database, assistant=None) -> None:
         self.db = database
         self.assistant = assistant
+        self.updates = PlayerUpdates()  # DMs that keep the ticket owner in the loop
 
     def start_assistant(self, channel: discord.TextChannel, row=None, *, immediately: bool = False) -> None:
         """Let the AI helper answer in a ticket in the background, if it is switched on there."""
@@ -179,15 +223,117 @@ class TicketService:
                 )
             return
         if message.author.id == row["owner_id"]:
+            self.updates.owner_wrote(row["ticket_id"])
+            reply_tracker.player_wrote(self.db, row)
             self.start_assistant(message.channel, row)
             return
         if not is_staff:
             return
+        reply_tracker.staff_wrote(self.db, row)
+        owner = _member(getattr(message, "guild", None), row["owner_id"])
+        _spawn(self.updates.staff_replied(owner, message, row["ticket_id"]))
         if not row["claimed_by"]:
             self.auto_claim(message, row)
         if self.assistant is not None and self.assistant.can_reply(row):
             self.db.set_ticket_ai_paused(row["ticket_id"], True)
             self.db.audit(row["guild_id"], row["ticket_id"], message.author.id, "ai_paused_staff_replied")
+
+    def waiting_since(self, row):
+        """When this ticket started waiting for a person, or None while nobody needs to step in yet
+        (it is claimed, or the AI is still helping the player)."""
+        if row["claimed_by"]:
+            return None
+        assistant = self.assistant
+        if assistant is not None and assistant.enabled_for(row["guild_id"]) and assistant.can_reply(row):
+            return None
+        state = self.db.ticket_ai(row["ticket_id"])
+        stamp = state.get("handed_off_at") or row["opened_at"]
+        try:
+            moment = datetime.fromisoformat(str(stamp))
+        except (TypeError, ValueError):
+            return None
+        return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+    def queue_position(self, row) -> tuple[int, int] | None:
+        """(place, how many are waiting) among tickets that need a person, or None if this one doesn't."""
+        if self.waiting_since(row) is None:
+            return None
+        waiting = []
+        for other in self.db.open_tickets(row["guild_id"]):
+            try:
+                since = self.waiting_since(other)
+            except Exception:
+                log.debug("Could not read the queue state of %s", other["ticket_id"])
+                continue
+            if since is not None:
+                waiting.append((since, other["ticket_id"]))
+        waiting.sort()
+        ids = [ticket_id for _, ticket_id in waiting]
+        if row["ticket_id"] not in ids:
+            return None
+        return ids.index(row["ticket_id"]) + 1, len(ids)
+
+    def typical_wait(self, guild_id: int) -> float | None:
+        """Average minutes before staff claim a ticket on this server."""
+        from .stats import collect
+
+        try:
+            return collect(self.db, guild_id).average_claim_minutes
+        except Exception:
+            log.debug("Could not work out the typical wait for %s", guild_id)
+            return None
+
+    async def post_queue_position(self, channel, row) -> bool:
+        """Tell the player where they are in line, once their ticket needs a person."""
+        if not queue_messages_on():
+            return False
+        fresh = self.db.ticket(row["ticket_id"]) or row
+        place = self.queue_position(fresh)
+        if place is None:
+            return False
+        card = queue_embed(place[0], place[1], self.typical_wait(row["guild_id"]), dms_enabled())
+        try:
+            await channel.send(embed=card, allowed_mentions=discord.AllowedMentions.none())
+        except discord.DiscordException:
+            log.info("Could not post the queue position in %s", getattr(channel, "id", "?"))
+            return False
+        return True
+
+    async def nudge_claimer(self, channel, row, now=None) -> bool:
+        """Ping only the staff member who has the ticket when the player has waited too long on them."""
+        waited = reply_tracker.due_for_nudge(self.db, row, now)
+        if waited is None:
+            return False
+        reply_tracker.mark_nudged(self.db, row, now)
+        try:
+            await channel.send(
+                reply_tracker.nudge_text(int(row["claimed_by"]), int(row["owner_id"]), waited),
+                allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=int(row["claimed_by"]))]),
+            )
+        except discord.DiscordException:
+            log.info("Could not nudge the claimer in %s", getattr(channel, "id", "?"))
+            return False
+        self.db.audit(
+            row["guild_id"], row["ticket_id"], 0, "claimed_nudge", json.dumps({"minutes": int(waited)})
+        )
+        return True
+
+    async def remind_unclaimed(self, guild, channel, row, now=None) -> bool:
+        """Ping staff once when a ticket that needs a person has waited too long with nobody on it."""
+        minutes = unclaimed_reminder_minutes()
+        since = self.waiting_since(row) if minutes > 0 else None
+        if since is None:
+            return False
+        waited = ((now or utcnow()) - since).total_seconds() / 60
+        if waited < minutes or self.db.has_audit(row["ticket_id"], "unclaimed_reminder"):
+            return False
+        self.db.audit(
+            guild.id, row["ticket_id"], 0, "unclaimed_reminder", json.dumps({"minutes": int(waited)})
+        )
+        label = f"{int(waited)} min" if waited < 120 else f"{int(waited // 60)} h"
+        return await self.notify_staff(
+            guild, channel, row["ticket_id"], notice=f"⏰ This ticket has waited {label} with nobody on it"
+        )
 
     def auto_claim(self, message: discord.Message, row) -> bool:
         """The first staff member to answer takes the ticket, so nobody has to press Claim."""
@@ -244,6 +390,7 @@ class TicketService:
                 await channel.send(embed=card, allowed_mentions=discord.AllowedMentions.none())
             except discord.DiscordException:
                 log.warning("Could not post the assistant's staff summary in %s", channel.id)
+        await self.post_queue_position(channel, row)
 
     async def create(
         self,
@@ -514,6 +661,12 @@ class TicketService:
         await interaction.followup.send(confirmation, ephemeral=True)
         if welcome_sent:
             self.start_assistant(channel, immediately=True)
+            assistant = self.assistant
+            if assistant is None or not assistant.enabled_for(guild.id):
+                # No AI on this server: the ticket waits for staff straight away.
+                created = self.db.ticket(ticket_id)
+                if created is not None:
+                    await self.post_queue_position(channel, created)
 
     async def notify_staff(
         self,
@@ -859,7 +1012,9 @@ class TicketService:
             )
             return
 
-        await self.request_feedback(channel.guild.get_member(int(row["owner_id"])), ticket_id)
+        owner = _member(channel.guild, row["owner_id"])
+        await self.updates.closed(owner, channel, ticket_id, reason, filename, payload)
+        await self.request_feedback(owner, ticket_id)
 
         try:
             await channel.delete(reason=f"SpinBack Manager ticket {ticket_id} closed")
@@ -951,3 +1106,27 @@ async def claim(
     await interaction.followup.send(
         embed=embed(title, f"Assigned to {target.mention}."),
     )
+    owner = _member(getattr(channel, "guild", None), row["owner_id"])
+    _spawn(service.updates.claimed(owner, target, channel))
+    if member is None:
+        _spawn(claim_catch_up(interaction, service, row))
+
+
+async def claim_catch_up(interaction: discord.Interaction, service: TicketService, row) -> None:
+    """Right after a claim, give the new handler a private AI summary so they can answer straight away."""
+    assistant = service.assistant
+    if assistant is None or not assistant.enabled_for(row["guild_id"]):
+        return
+    try:
+        text = await assistant.summarise(interaction.channel, row)
+    except Exception as error:  # the claim already worked; the summary is a bonus
+        log.info("No catch-up summary for ticket %s: %s", row["ticket_id"], error)
+        return
+    if not text:
+        return
+    try:
+        await interaction.followup.send(
+            embed=embed(f"🧠 Catch-up · {row['ticket_id']}", text[:4000]), ephemeral=True
+        )
+    except discord.DiscordException:
+        log.info("Could not send the catch-up summary for ticket %s", row["ticket_id"])

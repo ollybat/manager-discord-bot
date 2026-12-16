@@ -1663,7 +1663,7 @@ class CoreTests(unittest.TestCase):
             def __init__(self):
                 self.messages = []
 
-            async def send(self, message, ephemeral=False):
+            async def send(self, message, ephemeral=False, view=None):
                 self.messages.append(message)
 
         with tempfile.TemporaryDirectory() as directory:
