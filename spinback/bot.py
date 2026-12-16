@@ -2585,7 +2585,7 @@ async def ai_status(i: discord.Interaction):
         f"**RCE bot link:** {'✅ set — the helper knows linked gamer tags and clans' if bot.rce.configured else '➖ off (set RCE_API_URL and RCE_API_KEY)'}",
         f"**AI service:** {bot.assistant.settings.provider_info.name}"
         + (" (free)" if bot.assistant.settings.provider_info.free else "")
-        + f" · `{bot.assistant.settings.model}`",
+        + f" · `{bot.assistant.model}`",
         f"**Replies per ticket:** up to {bot.assistant.settings.max_replies} before staff take over",
         f"**Server info:** {len(str(current['knowledge']))} characters saved (edit with `/ai info`)",
     ]
