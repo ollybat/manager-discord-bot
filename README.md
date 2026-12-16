@@ -23,7 +23,8 @@ The support panel (posted by `/setup tickets`, and updated in place automaticall
 Every ticket has four buttons: **🙋 Claim**, **🛠️ Staff tools**, **📣 Get staff** and **🔒 Close**.
 
 - **Staff don't have to press anything to start.** The first staff member who types in a ticket claims it, and the AI steps back.
-- **🛠️ Staff tools** opens one private menu: claim or hand back, transfer, set priority, add a member, AI summary, AI draft reply (with a **Send it** button that posts it under your name), add or read staff notes, AI on or off for this ticket, and close with a reason.
+- **🛠️ Staff tools** opens one private menu: claim or hand back, transfer, set priority, add a member, AI summary, AI draft reply (with a **Send it** button that posts it under your name), add or read staff notes, **player history** (their earlier tickets, how each ended, staff notes and ratings), AI on or off for this ticket, and close with a reason.
+- **The AI remembers players.** It reads the player's earlier tickets on your server, so it doesn't ask again for what's already known, spots a repeat problem, and hands over to staff when the same request (like a reimbursement) was handled recently. Staff notes are never shown to the AI. The AI summary adds a *Past tickets* line when it matters.
 - **📣 Get staff** lets the player call staff (or the staff member who has the ticket), at most once every 10 minutes. **🔒 Close** closes with a reason for staff, and asks staff to close it for the player.
 - **Tag the bot** (`@SpinBack Manager …`) in a ticket and the AI answers, even after staff claimed it. Staff get a staff-facing answer ("summarise this", "what should I say?"). Outside tickets, or in DMs, the bot replies that it only helps inside tickets and points to the support panel.
 
