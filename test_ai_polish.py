@@ -46,3 +46,61 @@ class PolishTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TidyChatTests(unittest.TestCase):
+    def test_only_the_newest_ai_reply_keeps_buttons(self):
+        import asyncio
+        import tempfile
+
+        from spinback.ai import AssistantReply, TicketAssistant
+        from test_ai import FakeChannel, make_db, msg, open_ticket, settings
+
+        class Posted:
+            def __init__(self):
+                self.views = []
+
+            async def edit(self, **kwargs):
+                self.views.append(kwargs.get("view", "unchanged"))
+
+        class Channel(FakeChannel):
+            async def send(self, content=None, **kwargs):
+                self.sent.append((content, kwargs))
+                return Posted()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = make_db(tmp)
+            row = open_ticket(database)
+            assistant = TicketAssistant(database, settings=settings(max_replies=5))
+
+            async def reply(*args):
+                return AssistantReply("Try this.")
+
+            assistant.reply_for = reply
+            channel = Channel([msg(7, "help")], row["channel_id"])
+            asyncio.run(assistant.respond(channel, row, view_factory=lambda: "buttons"))
+            first = assistant._buttons[channel.id]
+            asyncio.run(assistant.respond(channel, row, view_factory=lambda: "buttons"))
+            self.assertEqual(first.views, [None])  # old buttons removed
+            self.assertIsNot(assistant._buttons[channel.id], first)
+
+    def test_handover_ping_carries_the_card(self):
+        import asyncio
+        from unittest import mock
+
+        from spinback.tickets import TicketService
+
+        service = TicketService.__new__(TicketService)
+        service.db = mock.Mock(configured_permission_role_ids=mock.Mock(return_value=[5]))
+        role = SimpleNamespace(mention="@Staff")
+        guild = SimpleNamespace(id=1, get_role=lambda role_id: role)
+        sent = []
+
+        class Channel:
+            async def send(self, content=None, **kwargs):
+                sent.append((content, kwargs))
+
+        card = handover_embed("Raid at G12")
+        self.assertTrue(asyncio.run(service.notify_staff(guild, Channel(), "AB12", notice="Hi", embed=card)))
+        self.assertIn("@Staff", sent[0][0])
+        self.assertIs(sent[0][1]["embed"], card)

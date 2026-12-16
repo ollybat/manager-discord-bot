@@ -574,6 +574,7 @@ class TicketAssistant:
         self._waiting: dict[int, asyncio.Task] = {}
         self._again: set[int] = set()
         self.view_factory = None
+        self._buttons: dict[int, Any] = {}  # channel id -> the AI reply that currently shows buttons
         self.model_override: str | None = None  # set when the configured model was retired by the provider
         self.problem: str | None = None  # why the last request failed, in plain words for /ai status
         self.problem_at: float | None = None
@@ -824,6 +825,16 @@ class TicketAssistant:
                 self._again.discard(channel.id)
                 self.schedule(channel, self.db.ticket_by_channel(channel.id), on_answer)
 
+    async def _clear_old_buttons(self, channel_id: int) -> None:
+        """Only the newest AI reply keeps its buttons, so the ticket does not fill up with old ones."""
+        old = self._buttons.pop(channel_id, None)
+        if old is None:
+            return
+        try:
+            await old.edit(view=None)
+        except discord.DiscordException:
+            log.debug("Could not clear old AI buttons in %s", channel_id)
+
     async def _respond_locked(self, channel: discord.TextChannel, row: Any, on_answer, view_factory) -> bool:
         try:
             async with channel.typing():
@@ -859,11 +870,14 @@ class TicketAssistant:
         factory = view_factory or self.view_factory
         if factory is not None and not answer.needs_staff:
             kwargs["view"] = factory()
+        await self._clear_old_buttons(channel.id)
         try:
-            await channel.send(**kwargs)
+            posted = await channel.send(**kwargs)
         except discord.DiscordException:
             log.exception("Could not post the assistant reply in channel %s", channel.id)
             return False
+        if "view" in kwargs and posted is not None:
+            self._buttons[channel.id] = posted
         self.db.audit(
             row["guild_id"],
             row["ticket_id"],

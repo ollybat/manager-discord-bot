@@ -357,10 +357,11 @@ class AiUpgradeTests(unittest.TestCase):
             database = make_db(tmp)
             row = open_ticket(database)
             service = TicketService(database)
-            pings, renamed = [], []
+            pings, renamed, cards = [], [], []
 
-            async def notify(guild, channel, ticket_id, notice=""):
+            async def notify(guild, channel, ticket_id, notice="", embed=None):
                 pings.append(notice)
+                cards.append(embed)
                 return True
 
             async def rename(channel, ticket_row=None, priority=None):
@@ -378,7 +379,8 @@ class AiUpgradeTests(unittest.TestCase):
             self.assertEqual(database.ticket(row["ticket_id"])["priority"], "urgent")
             self.assertEqual(renamed, ["urgent"])
             self.assertIn("urgent priority", pings[0])
-            self.assertIn("Raid now at G12", channel.sent[0][1]["embed"].description)
+            self.assertIn("Raid now at G12", cards[0].description)  # handover card rides on the ping
+            self.assertEqual(channel.sent, [])  # nothing extra posted
             # A lower suggestion never downgrades what staff or the player set.
             asyncio.run(
                 service.on_assistant_answer(
