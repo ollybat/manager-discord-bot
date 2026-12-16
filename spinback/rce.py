@@ -328,6 +328,29 @@ class RceLink:
         self._cache[key] = (time.monotonic(), profile)
         return profile
 
+    async def unlink(self, guild_id: int, user_id: int) -> dict[str, Any] | None:
+        """Ask the RCE bot to unlink the member's gamer tag. Returns its answer, e.g. {"unlinked": true,
+        "gamerTag": "..."} or {"unlinked": false, "reason": "not_linked"}, or None when it cannot be reached."""
+        if not self.configured:
+            return None
+        try:
+            if self._session is None or self._session.closed:
+                self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS))
+            async with self._session.post(
+                f"{self.url}/internal/unlink",
+                params={"guild": str(guild_id), "user": str(user_id)},
+                headers={"Authorization": f"Bearer {self.key}"},
+            ) as response:
+                if response.status != 200:
+                    log.warning("RCE bot unlink answered %s", response.status)
+                    return None
+                data = await response.json()
+        except (aiohttp.ClientError, TimeoutError, ValueError) as error:
+            log.warning("Could not reach the RCE bot to unlink: %s", type(error).__name__)
+            return None
+        self._cache.pop((int(guild_id), int(user_id)), None)
+        return data if isinstance(data, dict) else None
+
     def rules_text(self, guild_id: int) -> str:
         """The last rules fetched for this server (call ensure_rules first to keep it fresh)."""
         return self._rules.get(int(guild_id), (0.0, "", False))[1]

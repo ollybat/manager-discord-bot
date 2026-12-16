@@ -137,7 +137,8 @@ JSON_INSTRUCTION = (
     '{"reply": "message to the player", "needs_staff": true or false, '
     '"staff_summary": "one or two lines for staff, or empty", '
     '"suggested_priority": "low" or "normal" or "high" or "urgent", "mocking_bot": true or false, '
-    '"unknown_question": "a server question you could not answer, or empty"}'
+    '"unknown_question": "a server question you could not answer, or empty", '
+    '"action": "none" or "close_ticket" or "unlink_account"}'
 )
 
 

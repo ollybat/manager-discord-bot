@@ -67,6 +67,45 @@ class RceLinkTests(unittest.TestCase):
         self.assertEqual(seen[0][0], f"Bearer {KEY}")
         self.assertEqual(seen[0][1], {"guild": "111111111111111111", "user": "222222222222222222"})
 
+    def test_unlink_posts_with_the_key_and_forgets_the_cached_profile(self):
+        seen = []
+
+        async def lookup(request):
+            return web.json_response(LINKED)
+
+        async def unlink(request):
+            seen.append((request.method, request.headers.get("Authorization"), dict(request.query)))
+            return web.json_response({"unlinked": True, "gamerTag": "Olly Raider"})
+
+        async def body(url):
+            link = RceLink(url, KEY)
+            await link.player(1, 2)
+            result = await link.unlink(1, 2)
+            cached = (1, 2) in link._cache
+            missing = await RceLink(None, None).unlink(1, 2)
+            await link.close()
+            return result, cached, missing
+
+        async def serve():
+            app = web.Application()
+            app.router.add_get("/internal/player", lookup)
+            app.router.add_post("/internal/unlink", unlink)
+            runner = web.AppRunner(app)
+            await runner.setup()
+            site = web.TCPSite(runner, "127.0.0.1", 0)
+            await site.start()
+            port = site._server.sockets[0].getsockname()[1]
+            try:
+                return await body(f"http://127.0.0.1:{port}")
+            finally:
+                await runner.cleanup()
+
+        result, cached, missing = asyncio.run(serve())
+        self.assertEqual(result, {"unlinked": True, "gamerTag": "Olly Raider"})
+        self.assertFalse(cached)
+        self.assertIsNone(missing)
+        self.assertEqual(seen, [("POST", f"Bearer {KEY}", {"guild": "1", "user": "2"})])
+
     def test_errors_and_missing_setup_are_skipped_quietly(self):
         async def handler(request):
             return web.json_response({"error": "Unauthorized."}, status=401)
