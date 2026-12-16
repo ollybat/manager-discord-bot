@@ -796,10 +796,18 @@ class TicketFeedbackView(discord.ui.View):
             return await interaction.followup.send(
                 "⚠️ I could not save your rating. Please try again later.", ephemeral=True
             )
+        from .feedback_alerts import FeedbackCommentView, on_rating
+
         await interaction.followup.send(
-            f"{'⭐' * score} Thanks — your rating of **{score}/5** was recorded. Tap another star to change it.",
+            f"{'⭐' * score} Thanks — your rating of **{score}/5** was recorded. Tap another star to change it, "
+            "or press **Tell us more** to add a comment.",
+            view=FeedbackCommentView(self.service.db, self.ticket_id),
             ephemeral=True,
         )
+        try:
+            await on_rating(getattr(interaction, "client", None), self.service.db, row, score)
+        except Exception:
+            log.exception("Could not send the low-rating alert for ticket %s", self.ticket_id)
 
     @discord.ui.button(
         label="1", emoji="⭐", style=discord.ButtonStyle.danger, custom_id="spinback:feedback:1"
