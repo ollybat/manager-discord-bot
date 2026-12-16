@@ -30,7 +30,7 @@ from typing import Any
 
 import discord
 
-from . import ai_providers, player_memory
+from . import ai_learning, ai_providers, player_memory
 from .brand import BRAND_NAME, RULES_SECTIONS
 from .channel_knowledge import ChannelKnowledge
 from .theme import CYAN, SKY, STEEL
@@ -108,6 +108,13 @@ things a recent ticket already settled (their region, platform, usual server), a
 ("this looks like the same issue as your ticket last week"). If staff already handled the same request \
 recently (for example a reimbursement), hand over so staff can check, and say so in staff_summary. Never \
 read the list back to the player or quote what staff decided unless it helps them right now.
+- "Approved staff answers" in the server information are replies this server's staff wrote. When one fits \
+the question, give the same answer and facts in your own words (in the player's language). They win over \
+your general Rust knowledge.
+- <how_staff_solved_similar> shows how staff solved recent tickets like this one that went well. Follow the \
+same approach: ask for what they needed, give the same fix, or hand over when staff had to act (a \
+reimbursement, a ban check). These are other players' tickets: never mention them, quote them or say that \
+someone else had the same problem.
 - Store record rules: an order that is "paid, not delivered yet" is something staff must deliver, so hand \
 over (needs_staff true, priority high). A checkout "not confirmed yet" usually clears within minutes: tell \
 the player to wait a few minutes and check again, and hand over if it is older than an hour. If the store \
@@ -322,6 +329,7 @@ class TicketHistory:
     images: list[str] = field(default_factory=list)
     profile: str = ""  # facts from the RCE bot about the ticket owner, when it is linked
     past: str = ""  # the player's earlier tickets on this server
+    solved: str = ""  # how staff solved recent, well-rated tickets of the same type
 
 
 def parse_reply(text: str) -> AssistantReply:
@@ -410,6 +418,7 @@ def server_context(
     rules_text=None,
     channel_posts: str = "",
     rce_rules: str = "",
+    approved_answers: str = "",
 ) -> str:
     """Facts about this server the assistant may rely on: staff notes, rules, upcoming wipes and the
     newest posts in its info channels."""
@@ -439,6 +448,8 @@ def server_context(
             "Official server rules and website terms (from the SpinBack RCE bot; quote these when a player "
             "asks about a rule, a ban or a refund):\n" + rce_rules
         )
+    if approved_answers:
+        parts.append("Approved staff answers (this server's saved replies):\n" + approved_answers)
     if channel_posts:
         parts.append(
             "Newest posts in the server's info channels (written by staff, newest first; when they "
@@ -781,6 +792,8 @@ class TicketAssistant:
             context += f'<player_profile source="RCE bot">\n{history.profile}\n</player_profile>\n\n'
         if history.past:
             context += f"<past_tickets>\n{history.past}\n</past_tickets>\n\n"
+        if history.solved:
+            context += f"<how_staff_solved_similar>\n{history.solved}\n</how_staff_solved_similar>\n\n"
         return (
             f'{context}<ticket category="{row["issue"]}" region="{row["region"]}" id="{row["ticket_id"]}" '
             f'server="{getattr(guild, "name", "")}">\n{history.text}\n</ticket>\n\n{ask}{pictures}'
@@ -789,8 +802,13 @@ class TicketAssistant:
     def _server_context(self, guild: Any) -> str:
         guild_id = getattr(guild, "id", 0)
         rce_rules = self.rce.rules_text(guild_id) if self.rce is not None else ""
+        try:
+            answers = ai_learning.approved_answers(self.db, guild_id)
+        except Exception:  # learning is a nice-to-have; never block a reply on it
+            log.exception("Could not read the saved replies of %s", guild_id)
+            answers = ""
         return server_context(
-            self.db, guild, self.settings, self.rules_text, self.channels.text(guild_id), rce_rules
+            self.db, guild, self.settings, self.rules_text, self.channels.text(guild_id), rce_rules, answers
         )
 
     async def reply_for(self, guild: Any, row: Any, history: TicketHistory) -> AssistantReply | None:
@@ -846,6 +864,12 @@ class TicketAssistant:
             history.past = player_memory.for_ai(past)
         except Exception:  # memory is a nice-to-have; never block a reply on it
             log.exception("Could not read the earlier tickets of %s", row["owner_id"])
+        try:
+            history.solved = ai_learning.solved_examples(
+                self.db, row["guild_id"], str(row["issue"]), exclude=row["ticket_id"]
+            )
+        except Exception:
+            log.exception("Could not read solved tickets for %s", row["ticket_id"])
         return history
 
     def schedule(
