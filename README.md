@@ -60,6 +60,8 @@ What makes it easy for players:
 
 Setup on Railway: add **one** AI key. Free: `GROQ_API_KEY` (console.groq.com, no card) or `GEMINI_API_KEY` (aistudio.google.com, also reads screenshots). Paid: `ANTHROPIC_API_KEY` (console.anthropic.com). Free keys win when several are set; `AI_PROVIDER` forces one, and `custom` uses any OpenAI-compatible `AI_BASE_URL` + `AI_API_KEY`. Optional: `AI_MODEL` (default depends on the service), `AI_MAX_REPLIES` (default 8), `AI_REPLY_DELAY` (seconds, default 4), `AI_SERVER_INFO`, and `AI_DISABLED=1`. Without a key the bot runs exactly as before.
 
+The AI only talks about Rust: ask it about anything else and it politely steers back. A player who mocks or insults the AI in their ticket is timed out for `AI_MOCK_TIMEOUT_MINUTES` (default 10, `0` turns it off). Swearing at the game, saying an answer was wrong or asking for a human never counts, and staff, admins and members above the bot's role are never timed out. Give the bot the **Timeout Members** permission; `/ai status` warns when it is missing.
+
 ### Link with the SpinBack RCE bot
 
 When both bots run in the same Railway project, the manager bot can ask the RCE bot who a ticket owner is in game. Every new ticket then shows staff the player's linked gamer tag, platform, clan and whether they are on the server now, and the AI helper uses those facts instead of asking the player for them.

@@ -2573,6 +2573,16 @@ async def ai_info(i: discord.Interaction):
     await i.response.send_modal(AiInfoModal(str(bot.database.ai_settings(i.guild.id)["knowledge"])))
 
 
+def _mock_timeout_line(guild: discord.Guild) -> str:
+    minutes = bot.assistant.mock_timeout_minutes
+    if minutes <= 0:
+        return "mocking the AI: no timeout (AI_MOCK_TIMEOUT_MINUTES is 0)"
+    line = f"mocking the AI in a ticket: {minutes} min timeout"
+    if not guild.me.guild_permissions.moderate_members:
+        line += " ⚠️ give the bot **Timeout Members** so this works"
+    return line
+
+
 @ai_group.command(name="status", description="Check the AI helper's setup")
 @app_commands.default_permissions(manage_guild=True)
 @admin()
@@ -2588,6 +2598,7 @@ async def ai_status(i: discord.Interaction):
         + f" · `{bot.assistant.model}`",
         f"**Replies per ticket:** up to {bot.assistant.settings.max_replies} before staff take over",
         f"**Server info:** {len(str(current['knowledge']))} characters saved (edit with `/ai info`)",
+        f"**Topic:** Rust only · {_mock_timeout_line(i.guild)}",
     ]
     if bot.assistant.problem:
         when = f" (<t:{int(bot.assistant.problem_at)}:R>)" if bot.assistant.problem_at else ""
