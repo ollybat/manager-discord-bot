@@ -14,6 +14,7 @@ from . import logo
 from .ai import handover_embed
 from .database import Database
 from .embeds import embed, feedback_embed, inactivity_indicator, ticket_archive_embed, ticket_embed
+from .player_updates import PlayerUpdates
 from .utils import (
     DEFAULT_PRIORITY,
     TICKET_REGION_VALUES,
@@ -105,6 +106,12 @@ def _spawn(coro) -> None:
         coro.close()
 
 
+def _member(guild, user_id):
+    """The guild member with this ID, or None (also for test doubles without a member cache)."""
+    get_member = getattr(guild, "get_member", None)
+    return get_member(int(user_id)) if callable(get_member) else None
+
+
 def bot_was_tagged(message: discord.Message) -> bool:
     """True when the message @mentions the bot itself (not a role, and not a reply ping alone)."""
     me = getattr(getattr(message, "guild", None), "me", None)
@@ -154,6 +161,7 @@ class TicketService:
     def __init__(self, database: Database, assistant=None) -> None:
         self.db = database
         self.assistant = assistant
+        self.updates = PlayerUpdates()  # DMs that keep the ticket owner in the loop
 
     def start_assistant(self, channel: discord.TextChannel, row=None, *, immediately: bool = False) -> None:
         """Let the AI helper answer in a ticket in the background, if it is switched on there."""
@@ -179,10 +187,13 @@ class TicketService:
                 )
             return
         if message.author.id == row["owner_id"]:
+            self.updates.owner_wrote(row["ticket_id"])
             self.start_assistant(message.channel, row)
             return
         if not is_staff:
             return
+        owner = _member(getattr(message, "guild", None), row["owner_id"])
+        _spawn(self.updates.staff_replied(owner, message, row["ticket_id"]))
         if not row["claimed_by"]:
             self.auto_claim(message, row)
         if self.assistant is not None and self.assistant.can_reply(row):
@@ -859,7 +870,9 @@ class TicketService:
             )
             return
 
-        await self.request_feedback(channel.guild.get_member(int(row["owner_id"])), ticket_id)
+        owner = _member(channel.guild, row["owner_id"])
+        await self.updates.closed(owner, channel, ticket_id, reason, filename, payload)
+        await self.request_feedback(owner, ticket_id)
 
         try:
             await channel.delete(reason=f"SpinBack Manager ticket {ticket_id} closed")
@@ -951,3 +964,27 @@ async def claim(
     await interaction.followup.send(
         embed=embed(title, f"Assigned to {target.mention}."),
     )
+    owner = _member(getattr(channel, "guild", None), row["owner_id"])
+    _spawn(service.updates.claimed(owner, target, channel))
+    if member is None:
+        _spawn(claim_catch_up(interaction, service, row))
+
+
+async def claim_catch_up(interaction: discord.Interaction, service: TicketService, row) -> None:
+    """Right after a claim, give the new handler a private AI summary so they can answer straight away."""
+    assistant = service.assistant
+    if assistant is None or not assistant.enabled_for(row["guild_id"]):
+        return
+    try:
+        text = await assistant.summarise(interaction.channel, row)
+    except Exception as error:  # the claim already worked; the summary is a bonus
+        log.info("No catch-up summary for ticket %s: %s", row["ticket_id"], error)
+        return
+    if not text:
+        return
+    try:
+        await interaction.followup.send(
+            embed=embed(f"🧠 Catch-up · {row['ticket_id']}", text[:4000]), ephemeral=True
+        )
+    except discord.DiscordException:
+        log.info("Could not send the catch-up summary for ticket %s", row["ticket_id"])
