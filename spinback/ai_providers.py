@@ -136,7 +136,7 @@ JSON_INSTRUCTION = (
     "\n\nAnswer with only a JSON object, no other text, in exactly this shape: "
     '{"reply": "message to the player", "needs_staff": true or false, '
     '"staff_summary": "one or two lines for staff, or empty", '
-    '"suggested_priority": "low" or "normal" or "high" or "urgent"}'
+    '"suggested_priority": "low" or "normal" or "high" or "urgent", "mocking_bot": true or false}'
 )
 
 
