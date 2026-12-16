@@ -2574,6 +2574,20 @@ async def ai_info(i: discord.Interaction):
     await i.response.send_modal(AiInfoModal(str(bot.database.ai_settings(i.guild.id)["knowledge"])))
 
 
+async def _rce_rules_line(guild: discord.Guild) -> str:
+    if not bot.rce.configured:
+        return "➖ off (needs the RCE bot link)"
+    try:
+        text = await asyncio.wait_for(asyncio.shield(bot.rce.ensure_rules(guild.id)), timeout=1.5)
+    except TimeoutError:
+        return "reading them now, run /ai status again in a moment"
+    if not text:
+        return "⚠️ none yet (update the RCE bot, or check RCE_API_URL)"
+    sets = text.count("Rule set: ")
+    terms = " + website terms" if "Website terms" in text else ""
+    return f"✅ {sets} rule set{'s' if sets != 1 else ''}{terms}"
+
+
 async def _channels_line(guild: discord.Guild) -> str:
     enabled, _chosen = channel_knowledge.configured()
     if not enabled:
@@ -2622,6 +2636,7 @@ async def ai_status(i: discord.Interaction):
         f"**Server info:** {len(str(current['knowledge']))} characters saved (edit with `/ai info`)",
         f"**Topic:** Rust only · {_mock_timeout_line(i.guild)}",
         f"**Reads your channels:** {await _channels_line(i.guild)}",
+        f"**Rules from the RCE bot:** {await _rce_rules_line(i.guild)}",
     ]
     if bot.assistant.problem:
         when = f" (<t:{int(bot.assistant.problem_at)}:R>)" if bot.assistant.problem_at else ""

@@ -3,7 +3,9 @@
 Both bots run in the same Railway project. The RCE bot answers a private, read-only lookup
 (`GET /internal/player`) with a member's linked gamer tag, platform, clan and whether they are on
 the server now, plus their recent store orders, gems and VIP. The ticket AI uses it so players never
-have to type their gamer tag or an order number, and staff see it on every new ticket.
+have to type their gamer tag or an order number, and staff see it on every new ticket. A second
+lookup (`GET /internal/rules`) shares every rule set from /send rules and the website's Terms page,
+so the AI answers rule, ban and refund questions in the server's own words.
 
 Set RCE_API_URL (for example http://rust-console-discord-bot.railway.internal:8080) and RCE_API_KEY
 (the same value as the RCE bot's PARTNER_API_KEY). Without both, lookups are simply skipped.
@@ -23,6 +25,11 @@ log = logging.getLogger("spinback-rce")
 
 TIMEOUT_SECONDS = 6.0
 CACHE_SECONDS = 60.0
+RULES_CACHE_SECONDS = 15 * 60.0
+RULES_RETRY_SECONDS = 2 * 60.0  # after a failed rules lookup, try again sooner
+RULE_SET_CHARS = 2500
+RULES_TOTAL_CHARS = 7000
+TERMS_CHARS = 3500
 PLATFORM_NAMES = {"xbox": "Xbox", "playstation": "PlayStation"}
 
 
@@ -214,6 +221,50 @@ class PlayerProfile:
         return "\n".join(facts) + store
 
 
+def format_rules(data: Any) -> str:
+    """The RCE bot's rule sets and website terms, as the AI reads them. Empty when there is nothing."""
+    if not isinstance(data, dict):
+        return ""
+    blocks: list[str] = []
+    used = 0
+    for rule_set in data.get("sets") or []:
+        if not isinstance(rule_set, dict):
+            continue
+        head = " ".join(
+            part for part in (str(rule_set.get("emoji") or ""), str(rule_set.get("name") or "Rules")) if part
+        )
+        title = str(rule_set.get("title") or "").strip()
+        lines = [f"Rule set: {head}" + (f" ({title})" if title else "")]
+        if rule_set.get("intro"):
+            lines.append(str(rule_set["intro"]).strip())
+        group = ""
+        for section in rule_set.get("sections") or []:
+            if not isinstance(section, dict):
+                continue
+            if section.get("group") and section["group"] != group:
+                group = str(section["group"])
+                lines.append(f"[{group}]")
+            if section.get("title"):
+                lines.append(f"{section['title']}:")
+            if section.get("body"):
+                lines.append(str(section["body"]).strip())
+        if rule_set.get("outro"):
+            lines.append(str(rule_set["outro"]).strip())
+        block = "\n".join(lines)
+        if len(block) > RULE_SET_CHARS:
+            block = block[:RULE_SET_CHARS].rsplit("\n", 1)[0] + "\n(more rules in the rules channel)"
+        if used + len(block) > RULES_TOTAL_CHARS:
+            break
+        blocks.append(block)
+        used += len(block)
+    terms = str(data.get("terms") or "").strip()
+    if terms:
+        if len(terms) > TERMS_CHARS:
+            terms = terms[:TERMS_CHARS].rsplit("\n", 1)[0]
+        blocks.append("Website terms (store, refunds, bans):\n" + terms)
+    return "\n\n".join(blocks)
+
+
 class RceLink:
     """Asks the RCE bot about one member at a time, with a short cache."""
 
@@ -221,6 +272,7 @@ class RceLink:
         self.url = (url if url is not None else os.getenv("RCE_API_URL", "")).strip().rstrip("/")
         self.key = (key if key is not None else os.getenv("RCE_API_KEY", "")).strip()
         self._cache: dict[tuple[int, int], tuple[float, PlayerProfile | None]] = {}
+        self._rules: dict[int, tuple[float, str, bool]] = {}  # guild -> (when, text, worked)
         self._session: aiohttp.ClientSession | None = None
 
     @property
@@ -255,6 +307,39 @@ class RceLink:
             profile = None
         self._cache[key] = (time.monotonic(), profile)
         return profile
+
+    def rules_text(self, guild_id: int) -> str:
+        """The last rules fetched for this server (call ensure_rules first to keep it fresh)."""
+        return self._rules.get(int(guild_id), (0.0, "", False))[1]
+
+    async def ensure_rules(self, guild_id: int) -> str:
+        """The server's rules and website terms from the RCE bot, re-read at most every 15 minutes."""
+        if not self.configured:
+            return ""
+        guild_id = int(guild_id)
+        cached = self._rules.get(guild_id)
+        if cached:
+            age = time.monotonic() - cached[0]
+            if age < (RULES_CACHE_SECONDS if cached[2] else RULES_RETRY_SECONDS):
+                return cached[1]
+        text, worked = (cached[1] if cached else ""), False
+        try:
+            if self._session is None or self._session.closed:
+                self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS))
+            async with self._session.get(
+                f"{self.url}/internal/rules",
+                params={"guild": str(guild_id)},
+                headers={"Authorization": f"Bearer {self.key}"},
+            ) as response:
+                if response.status == 200:
+                    text, worked = format_rules(await response.json()), True
+                else:
+                    # 404 means the RCE bot is older than this feature: keep quiet and retry later.
+                    log.info("RCE bot rules lookup answered %s", response.status)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as error:
+            log.warning("Could not reach the RCE bot for rules: %s", type(error).__name__)
+        self._rules[guild_id] = (time.monotonic(), text, worked)
+        return text
 
     async def close(self) -> None:
         if self._session is not None and not self._session.closed:

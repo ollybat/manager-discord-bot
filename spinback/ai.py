@@ -390,7 +390,12 @@ def format_history(messages: list[Any], owner_id: int, bot_id: int | None) -> Ti
 
 
 def server_context(
-    database: Any, guild: Any, settings: AssistantSettings, rules_text=None, channel_posts: str = ""
+    database: Any,
+    guild: Any,
+    settings: AssistantSettings,
+    rules_text=None,
+    channel_posts: str = "",
+    rce_rules: str = "",
 ) -> str:
     """Facts about this server the assistant may rely on: staff notes, rules, upcoming wipes and the
     newest posts in its info channels."""
@@ -414,6 +419,11 @@ def server_context(
         parts.append(
             "Scheduled wipes (UTC):\n"
             + "\n".join(f"- {row['region']}: {row['title']} at {row['scheduled_at']}" for row in wipes[:5])
+        )
+    if rce_rules:
+        parts.append(
+            "Official server rules and website terms (from the SpinBack RCE bot; quote these when a player "
+            "asks about a rule, a ban or a refund):\n" + rce_rules
         )
     if channel_posts:
         parts.append(
@@ -741,7 +751,7 @@ class TicketAssistant:
         self, guild: Any, row: Any, history: TicketHistory, ask: str, *, with_context: bool = True
     ) -> str:
         context = (
-            f"<server_information>\n{server_context(self.db, guild, self.settings, self.rules_text, self.channels.text(getattr(guild, 'id', 0)))}\n</server_information>\n\n"
+            f"<server_information>\n{self._server_context(guild)}\n</server_information>\n\n"
             if with_context
             else ""
         )
@@ -757,6 +767,13 @@ class TicketAssistant:
         return (
             f'{context}<ticket category="{row["issue"]}" region="{row["region"]}" id="{row["ticket_id"]}" '
             f'server="{getattr(guild, "name", "")}">\n{history.text}\n</ticket>\n\n{ask}{pictures}'
+        )
+
+    def _server_context(self, guild: Any) -> str:
+        guild_id = getattr(guild, "id", 0)
+        rce_rules = self.rce.rules_text(guild_id) if self.rce is not None else ""
+        return server_context(
+            self.db, guild, self.settings, self.rules_text, self.channels.text(guild_id), rce_rules
         )
 
     async def reply_for(self, guild: Any, row: Any, history: TicketHistory) -> AssistantReply | None:
@@ -782,6 +799,8 @@ class TicketAssistant:
         history = format_history(messages, int(row["owner_id"]), getattr(me, "id", None))
         try:
             await self.channels.ensure(channel.guild)
+            if self.rce is not None:
+                await self.rce.ensure_rules(row["guild_id"])
         except Exception:  # channel posts are a nice-to-have; never block a reply on them
             log.exception("Could not read the info channels of %s", getattr(channel.guild, "id", 0))
         if self.rce is not None:
