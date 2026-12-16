@@ -392,6 +392,10 @@ class SpinBackBot(commands.Bot):
                                 row["ticket_id"],
                             )
                             continue
+                        try:
+                            await self.tickets.remind_unclaimed(guild, channel, row)
+                        except Exception:
+                            log.exception("Unclaimed reminder failed for ticket %s", row["ticket_id"])
                         indicator, duration = inactivity_indicator(
                             row["last_activity_at"], threshold, bool(row["owner_left"])
                         )

@@ -17,13 +17,16 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import discord
 
+from . import saved_replies
 from .embeds import embed, priority_embed
 from .player_memory import for_staff
 from .stats import note_lines
+from .theme import BLUE
 from .utils import PRIORITIES, PRIORITY_LABELS, active_ticket_owner, is_ticket, staff_member
 
 log = logging.getLogger(__name__)
@@ -40,6 +43,7 @@ TOOLS: tuple[tuple[str, str, str, str], ...] = (
     ("note", "🗒️", "Add staff note", "A private note only staff can read"),
     ("notes", "📚", "Read staff notes", "Every note on this ticket"),
     ("history", "📜", "Player history", "This player's earlier tickets and how they ended"),
+    ("saved", "💬", "Saved replies", "Send a ready-made answer, or add your own"),
     ("ai", "🤖", "AI on / off here", "Let the AI keep answering the player, or stop it"),
     ("close", "🔒", "Close with reason", "Save the transcript and close the ticket"),
 )
@@ -153,20 +157,119 @@ class SendDraftView(discord.ui.View):
 
     @discord.ui.button(label="Send it", emoji="📨", style=discord.ButtonStyle.success)
     async def send_it(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        reply = discord.Embed(description=self.text[:4000], colour=discord.Colour.blue())
-        reply.set_author(name=interaction.user.display_name, icon_url=interaction.user.display_avatar.url)
-        await interaction.channel.send(embed=reply)
+        await post_as_staff(self.service, interaction, self.text)
         button.disabled = True
         await interaction.response.edit_message(content="✅ Sent.", view=self)
-        row = _ticket_row(self.service, interaction)
-        if row:
-            self.service.db.mark_activity(row["ticket_id"])
-            if not row["claimed_by"]:
-                self.service.db.assign_ticket(
-                    row["ticket_id"], interaction.user.id, actor_id=interaction.user.id, allow_reassign=False
+
+
+async def post_as_staff(service: Any, interaction: discord.Interaction, text: str) -> None:
+    """Post a message in the ticket under the staff member's name, as if they had typed it: it claims
+    an unclaimed ticket, pauses the AI and lets an away player know by DM."""
+    reply = discord.Embed(description=text[:4000], colour=BLUE)
+    reply.set_author(name=interaction.user.display_name, icon_url=interaction.user.display_avatar.url)
+    await interaction.channel.send(embed=reply, allowed_mentions=discord.AllowedMentions.none())
+    row = _ticket_row(service, interaction)
+    if not row:
+        return
+    service.db.mark_activity(row["ticket_id"])
+    if not row["claimed_by"]:
+        service.db.assign_ticket(
+            row["ticket_id"], interaction.user.id, actor_id=interaction.user.id, allow_reassign=False
+        )
+    if service.assistant is not None and service.assistant.can_reply(row):
+        service.db.set_ticket_ai_paused(row["ticket_id"], True)
+    updates = getattr(service, "updates", None)
+    if updates is not None and interaction.guild is not None:
+        owner = interaction.guild.get_member(int(row["owner_id"]))
+        sent = SimpleNamespace(content=text, author=interaction.user, channel=interaction.channel)
+        await updates.staff_replied(owner, sent, row["ticket_id"])
+
+
+class SavedReplyModal(discord.ui.Modal, title="New saved reply"):
+    name = discord.ui.TextInput(label="Name (what staff pick from the list)", max_length=60)
+    body = discord.ui.TextInput(
+        label="Message",
+        style=discord.TextStyle.paragraph,
+        max_length=1800,
+        placeholder="Use {player} for the player's mention and {staff} for your name.",
+    )
+
+    def __init__(self, service: Any):
+        super().__init__()
+        self.service = service
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        try:
+            name = saved_replies.save_reply(
+                self.service.db,
+                interaction.guild.id,
+                str(self.name.value),
+                str(self.body.value),
+                interaction.user.id,
+            )
+        except ValueError as error:
+            return await interaction.response.send_message(f"❌ {error}", ephemeral=True)
+        await interaction.response.send_message(
+            f"✅ Saved **{name}**. Find it under Staff tools → Saved replies.", ephemeral=True
+        )
+
+
+class SavedReplyPicker(discord.ui.Select):
+    def __init__(self, service: Any, replies: list[tuple[str, str]], *, removing: bool = False):
+        self.service = service
+        self.removing = removing
+        super().__init__(
+            placeholder="Pick a reply to remove" if removing else "Pick a reply to send",
+            options=[
+                discord.SelectOption(
+                    label=name[:100], value=name[:100], description=" ".join(body.split())[:100]
                 )
-            if self.service.assistant is not None and self.service.assistant.can_reply(row):
-                self.service.db.set_ticket_ai_paused(row["ticket_id"], True)
+                for name, body in replies[:25]
+            ],
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        name = self.values[0]
+        if self.removing:
+            saved_replies.delete_reply(self.service.db, interaction.guild.id, name)
+            return await interaction.response.edit_message(content=f"🗑️ Removed **{name}**.", view=None)
+        row = _ticket_row(self.service, interaction)
+        if not row:
+            return await _gone(interaction)
+        body = saved_replies.get_reply(self.service.db, interaction.guild.id, name)
+        if body is None:
+            return await interaction.response.edit_message(
+                content="⚠️ That reply was just removed.", view=None
+            )
+        await post_as_staff(
+            self.service,
+            interaction,
+            saved_replies.fill(body, row["owner_id"], interaction.user.display_name),
+        )
+        await interaction.response.edit_message(content=f"✅ Sent **{name}**.", view=None)
+
+
+class SavedRepliesView(discord.ui.View):
+    """Staff tools → Saved replies: send one, add a new one, or remove one."""
+
+    def __init__(self, service: Any, guild_id: int):
+        super().__init__(timeout=300)
+        self.service = service
+        self.replies = saved_replies.all_replies(service.db, guild_id)
+        if self.replies:
+            self.add_item(SavedReplyPicker(service, self.replies))
+
+    @discord.ui.button(label="New reply", emoji="➕", style=discord.ButtonStyle.secondary)
+    async def add(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.send_modal(SavedReplyModal(self.service))
+
+    @discord.ui.button(label="Remove one", emoji="🗑️", style=discord.ButtonStyle.secondary)
+    async def remove(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not self.replies:
+            return await interaction.response.send_message("Nothing to remove yet.", ephemeral=True)
+        view = discord.ui.View(timeout=120)
+        view.add_item(SavedReplyPicker(self.service, self.replies, removing=True))
+        await interaction.response.edit_message(content="Which saved reply should go?", view=view)
 
 
 class NoteModal(discord.ui.Modal, title="Staff note"):
@@ -276,6 +379,14 @@ class StaffToolsSelect(discord.ui.Select):
             return await interaction.response.send_message(
                 embed=embed("📚 Staff notes", text[:4000]), ephemeral=True
             )
+        if choice == "saved":
+            view = SavedRepliesView(service, interaction.guild.id)
+            text = (
+                "💬 **Saved replies.** Pick one to send it here under your name."
+                if view.replies
+                else "💬 No saved replies yet. Press **New reply** to add one."
+            )
+            return await interaction.response.send_message(text, view=view, ephemeral=True)
         if choice == "history":
             past = service.db.player_history(row["guild_id"], row["owner_id"], exclude=row["ticket_id"])
             return await interaction.response.send_message(

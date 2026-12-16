@@ -5,7 +5,9 @@ import gzip
 import io
 import json
 import logging
+import os
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import discord
@@ -106,6 +108,14 @@ def _spawn(coro) -> None:
         coro.close()
 
 
+def unclaimed_reminder_minutes() -> int:
+    """UNCLAIMED_REMINDER_MINUTES (default 30; 0 turns the reminder off)."""
+    try:
+        return max(0, int(os.getenv("UNCLAIMED_REMINDER_MINUTES", "30")))
+    except ValueError:
+        return 30
+
+
 def _member(guild, user_id):
     """The guild member with this ID, or None (also for test doubles without a member cache)."""
     get_member = getattr(guild, "get_member", None)
@@ -199,6 +209,39 @@ class TicketService:
         if self.assistant is not None and self.assistant.can_reply(row):
             self.db.set_ticket_ai_paused(row["ticket_id"], True)
             self.db.audit(row["guild_id"], row["ticket_id"], message.author.id, "ai_paused_staff_replied")
+
+    def waiting_since(self, row):
+        """When this ticket started waiting for a person, or None while nobody needs to step in yet
+        (it is claimed, or the AI is still helping the player)."""
+        if row["claimed_by"]:
+            return None
+        assistant = self.assistant
+        if assistant is not None and assistant.enabled_for(row["guild_id"]) and assistant.can_reply(row):
+            return None
+        state = self.db.ticket_ai(row["ticket_id"])
+        stamp = state.get("handed_off_at") or row["opened_at"]
+        try:
+            moment = datetime.fromisoformat(str(stamp))
+        except (TypeError, ValueError):
+            return None
+        return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+    async def remind_unclaimed(self, guild, channel, row, now=None) -> bool:
+        """Ping staff once when a ticket that needs a person has waited too long with nobody on it."""
+        minutes = unclaimed_reminder_minutes()
+        since = self.waiting_since(row) if minutes > 0 else None
+        if since is None:
+            return False
+        waited = ((now or utcnow()) - since).total_seconds() / 60
+        if waited < minutes or self.db.has_audit(row["ticket_id"], "unclaimed_reminder"):
+            return False
+        self.db.audit(
+            guild.id, row["ticket_id"], 0, "unclaimed_reminder", json.dumps({"minutes": int(waited)})
+        )
+        label = f"{int(waited)} min" if waited < 120 else f"{int(waited // 60)} h"
+        return await self.notify_staff(
+            guild, channel, row["ticket_id"], notice=f"⏰ This ticket has waited {label} with nobody on it"
+        )
 
     def auto_claim(self, message: discord.Message, row) -> bool:
         """The first staff member to answer takes the ticket, so nobody has to press Claim."""
