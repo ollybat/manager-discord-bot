@@ -47,7 +47,7 @@ PROVIDERS: dict[str, Provider] = {
         "groq",
         "Groq",
         "GROQ_API_KEY",
-        "llama-3.3-70b-versatile",
+        "openai/gpt-oss-120b",
         "https://api.groq.com/openai/v1",
         vision=False,
         free=True,
@@ -151,13 +151,64 @@ def explain_provider_error(provider: Provider, status: int, message: str) -> str
     if status == 403:
         return f"{provider.name} refused the request (403): {message[:200]}"
     if status == 404:
-        return f"{provider.name} does not have that model. Remove AI_MODEL in Railway to use the default."
+        return (
+            f"{provider.name} no longer offers that model and no replacement could be found. "
+            "Remove AI_MODEL in Railway to use the default."
+        )
     if status == 429:
         plan = "free " if provider.free else ""
         return f"The {plan}{provider.name} limit is used up for now. Replies resume when it resets."
     if status >= 500:
         return f"{provider.name} is having problems right now. Replies resume when it recovers."
     return f"{provider.name} error {status}: {message[:200]}"
+
+
+# Models to try, best first, when the chosen one is gone. Providers retire models often (Groq retired
+# llama-3.3-70b-versatile in August 2026), so the bot asks the provider what it has instead of failing.
+PREFERRED_MODELS = {
+    "groq": (
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "moonshotai/kimi-k2-instruct",
+        "meta-llama/llama-4-maverick-17b-128e-instruct",
+        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "llama-3.1-8b-instant",
+    ),
+    "gemini": ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"),
+}
+NOT_CHAT = ("whisper", "tts", "guard", "embed", "orpheus", "playai", "distil", "compound", "safeguard")
+
+
+def pick_model(provider_key: str, available: list[str], current: str = "") -> str | None:
+    """The best chat model the provider still offers, other than the one that just failed."""
+    usable = [m for m in available if m != current and not any(word in m.lower() for word in NOT_CHAT)]
+    for wanted in PREFERRED_MODELS.get(provider_key, ()):
+        for model in usable:
+            if model == wanted or model.endswith("/" + wanted):
+                return model
+    return usable[0] if usable else None
+
+
+async def list_models(api_key: str, url: str, session: aiohttp.ClientSession | None = None) -> list[str]:
+    """Model IDs the OpenAI-compatible service offers to this key (empty when it can't say)."""
+    owned = session is None
+    session = session or aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS))
+    try:
+        async with session.get(f"{url}/models", headers={"Authorization": f"Bearer {api_key}"}) as response:
+            if response.status != 200:
+                return []
+            data = await response.json(content_type=None)
+    except (aiohttp.ClientError, TimeoutError, ValueError):
+        return []
+    finally:
+        if owned:
+            await session.close()
+    items = data.get("data") if isinstance(data, dict) else None
+    models = []
+    for item in items or []:
+        if isinstance(item, dict) and item.get("id") and item.get("active", True) is not False:
+            models.append(str(item["id"]).removeprefix("models/"))
+    return models
 
 
 class ProviderError(RuntimeError):
@@ -211,9 +262,12 @@ async def chat(
                 {"role": "system", "content": system + (JSON_INSTRUCTION if structured else "")},
                 {"role": "user", "content": content if len(content) > 1 else prompt},
             ],
-            "max_tokens": 1500,
+            "max_tokens": 2500,
             "temperature": 0.4,
         }
+        if model.startswith("openai/gpt-oss"):
+            # A reasoning model: keep its thinking short so the answer fits and arrives quickly.
+            body["reasoning_effort"] = "low"
         if structured:
             body["response_format"] = {"type": "json_object"}
         async with session.post(

@@ -461,8 +461,14 @@ class TicketAssistant:
         self._waiting: dict[int, asyncio.Task] = {}
         self._again: set[int] = set()
         self.view_factory = None
+        self.model_override: str | None = None  # set when the configured model was retired by the provider
         self.problem: str | None = None  # why the last request failed, in plain words for /ai status
         self.problem_at: float | None = None
+
+    @property
+    def model(self) -> str:
+        """The model actually in use: the configured one, or the replacement picked when it was retired."""
+        return self.model_override or self.settings.model
 
     @property
     def available(self) -> bool:
@@ -530,31 +536,37 @@ class TicketAssistant:
 
         provider = self.settings.provider_info
         api_key = ai_providers.clean_key(os.getenv(provider.key_env, ""), provider)
-        problem = ai_providers.key_problem(provider, api_key)
-        if problem:
-            self._note_problem(problem)
-            raise AssistantUnavailable(self.problem)
+        url = ai_providers.base_url(provider)
 
         async def call(pictures: list[str]) -> str:
             return await ai_providers.chat(
                 provider,
                 api_key=api_key,
-                model=self.settings.model,
+                model=self.model,
                 system=system,
                 prompt=prompt,
                 images=pictures,
                 structured=structured,
-                url=ai_providers.base_url(provider),
+                url=url,
             )
+
+        async def attempt(pictures: list[str]) -> str:
+            try:
+                return await call(pictures)
+            except ai_providers.ProviderError as error:
+                # The model was retired: move to one the provider still has, and try once more.
+                if error.status == 404 and await self._switch_model(provider, api_key, url):
+                    return await call(pictures)
+                raise
 
         try:
             try:
-                text = await call(images)
+                text = await attempt(images)
             except ai_providers.ProviderError as error:
                 if error.status != 400 or not images or not provider.vision:
                     raise
                 log.info("Retrying the ticket assistant without screenshots")
-                text = await call([])
+                text = await attempt([])
         except ai_providers.ProviderError as error:
             log.warning("%s answered %s: %s", provider.name, error.status, error.message[:300])
             self._note_problem(ai_providers.explain_provider_error(provider, error.status, error.message))
@@ -565,6 +577,21 @@ class TicketAssistant:
         self.problem = None
         self.problem_at = None
         return text
+
+    async def _switch_model(self, provider: Any, api_key: str, url: str) -> bool:
+        """The model is gone: ask the provider what it still has and move to the best one."""
+        available = await ai_providers.list_models(api_key, url)
+        replacement = ai_providers.pick_model(provider.key, available, self.model)
+        if not replacement:
+            return False
+        log.warning(
+            "%s no longer offers %s; using %s instead (set AI_MODEL in Railway to choose another)",
+            provider.name,
+            self.model,
+            replacement,
+        )
+        self.model_override = replacement
+        return True
 
     def _note_problem(self, problem: str) -> None:
         if problem != self.problem:
