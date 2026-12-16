@@ -832,7 +832,10 @@ class TicketFeedbackView(discord.ui.View):
         await self._rate(interaction, 5)
 
 
-class TicketControls(discord.ui.View):
+class LegacyTicketControls(discord.ui.View):
+    """The old six-button row. Kept only so buttons on tickets opened before the upgrade still work;
+    each ticket's welcome message switches to the new four-button row the next time it refreshes."""
+
     def __init__(self, service: TicketService):
         super().__init__(timeout=None)
         self.service = service

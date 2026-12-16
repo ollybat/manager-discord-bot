@@ -18,6 +18,15 @@ Server managers can use `/giveaway config` to choose an announcement channel, op
 
 The support panel (posted by `/setup tickets`, and updated in place automatically) is one box: the heading **🎟️ SpinBack Support**, a short intro, the four ticket types (🎮 In-game inquiries, 🛒 Billing, 🗂️ Bounty claims, 🎟️ General), the "What's your ticket about?" picker and a small reply-time note, all inside the box. When `/panel links` has your Discord invite, the note ends with it. Each type asks its own two questions. Tickets opened before the change keep their old type names. Name a server emoji `spinback`, `support` or `ticket` to use it in the heading.
 
+### Inside a ticket: four buttons, one staff menu
+
+Every ticket has four buttons: **🙋 Claim**, **🛠️ Staff tools**, **📣 Get staff** and **🔒 Close**.
+
+- **Staff don't have to press anything to start.** The first staff member who types in a ticket claims it, and the AI steps back.
+- **🛠️ Staff tools** opens one private menu: claim or hand back, transfer, set priority, add a member, AI summary, AI draft reply (with a **Send it** button that posts it under your name), add or read staff notes, AI on or off for this ticket, and close with a reason.
+- **📣 Get staff** lets the player call staff (or the staff member who has the ticket), at most once every 10 minutes. **🔒 Close** closes with a reason for staff, and asks staff to close it for the player.
+- **Tag the bot** (`@SpinBack Manager …`) in a ticket and the AI answers, even after staff claimed it. Staff get a staff-facing answer ("summarise this", "what should I say?"). Outside tickets, or in DMs, the bot replies that it only helps inside tickets and points to the support panel.
+
 ### Bounty board, clan offers and community panels
 
 - **Bounty board.** `/bounty board` posts a live board that updates itself. Staff use `/bounty add` (tag, name, reward, wipes, grid, optional clan role), `/bounty wipe` (count a survived wipe; the bounty ends after the last one), `/bounty claim` (pays a raider and removes it), `/bounty remove` and `/bounty list`. Choose £, € or $ and a note line with `/bounty board`.

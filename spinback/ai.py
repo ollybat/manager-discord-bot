@@ -151,6 +151,12 @@ in Discord markdown, under 900 characters:
 **Suggested next step:** one line
 Use what the attached screenshots show. Do not invent anything that is not in the ticket. Write in English."""
 
+STAFF_ASK_PROMPT = f"""You are {ASSISTANT_NAME}, helping {BRAND_NAME} staff inside a Rust Console support ticket. \
+A staff member tagged you with a question. Answer them directly and briefly (under 900 characters, Discord \
+markdown), using the ticket and the server information. If they ask for a summary, summarise; if they ask what \
+to say or how to reply, give a ready-to-send message for the player. Never invent server facts and never promise \
+refunds, items or unbans. Output only your answer."""
+
 DRAFT_PROMPT = f"""You help {BRAND_NAME} staff answer Rust Console support tickets. Write the next message a \
 staff member could send to the player: friendly, clear, in the player's language, under 600 characters. \
 Answer what was asked, ask for anything still missing, and say what happens next. Never promise a refund, \
@@ -349,6 +355,13 @@ def user_content(prompt: str, images: list[str]) -> list[dict[str, Any]]:
     ]
     blocks.append({"type": "text", "text": prompt})
     return blocks
+
+
+def strip_mentions(text: str) -> str:
+    """The message without <@...> tags, so "@bot what now?" reads as "what now?"."""
+    import re
+
+    return re.sub(r"<@[!&]?\d+>", "", text or "").strip()
 
 
 def assistant_embed(text: str, *, handed_off: bool = False) -> discord.Embed:
@@ -724,6 +737,66 @@ class TicketAssistant:
             ),
         )
         if on_answer is not None:
+            try:
+                await on_answer(channel, row, answer)
+            except Exception:
+                log.exception("Could not finish the assistant hand-over in %s", channel.id)
+        return True
+
+    def can_answer_mention(self, row: Any) -> bool:
+        """A tag always gets an answer while the ticket is open, even if staff claimed it or the
+        automatic replies ran out: someone asked for the AI on purpose."""
+        return (
+            bool(row) and self.enabled_for(row["guild_id"]) and row["status"] in {"open", "close_requested"}
+        )
+
+    async def answer_mention(
+        self, message: discord.Message, row: Any, *, from_staff: bool, on_answer=None
+    ) -> bool:
+        """Answer someone who tagged the bot inside a ticket. Returns True when a reply was posted."""
+        channel = message.channel
+        if not self.can_answer_mention(row):
+            return False
+        lock = self._locks.setdefault(channel.id, asyncio.Lock())
+        async with lock:
+            try:
+                async with channel.typing():
+                    history = await self._history(channel, row)
+                    if from_staff:
+                        question = strip_mentions(message.content) or "Summarise this ticket."
+                        prompt = self._prompt(
+                            channel.guild,
+                            row,
+                            history,
+                            f"Staff member {message.author.display_name} asks you: {question}",
+                        )
+                        text = (
+                            await self._ask(STAFF_ASK_PROMPT, prompt, images=history.images, structured=False)
+                        ).strip()
+                        answer = AssistantReply(reply=text) if text else None
+                    else:
+                        answer = await self.reply_for(channel.guild, row, history)
+            except AssistantUnavailable as error:
+                reply = f"⚠️ The AI helper is offline: {error}" if from_staff else UNAVAILABLE_REPLY
+                answer = AssistantReply(reply=reply, needs_staff=not from_staff)
+            except Exception:
+                log.exception("Ticket assistant failed to answer a tag in channel %s", channel.id)
+                return False
+            if answer is None:
+                return False
+            try:
+                await message.reply(
+                    embed=assistant_embed(answer.reply, handed_off=answer.needs_staff),
+                    mention_author=False,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except discord.DiscordException:
+                log.exception("Could not post the tagged AI reply in channel %s", channel.id)
+                return False
+        self.db.audit(row["guild_id"], row["ticket_id"], message.author.id, "ai_mention_reply")
+        if not from_staff and on_answer is not None:
+            if answer.needs_staff:
+                self.db.mark_ticket_ai_handed_off(row["ticket_id"])
             try:
                 await on_answer(channel, row, answer)
             except Exception:

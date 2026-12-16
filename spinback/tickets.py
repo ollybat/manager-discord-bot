@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import gzip
 import io
 import logging
@@ -94,6 +95,22 @@ def transcript_file(channel_name: str, text: str, limit: int) -> tuple[str, byte
     return f"{channel_name}-transcript.txt.gz", gzip.compress(data)
 
 
+def _spawn(coro) -> None:
+    """Run a coroutine in the background; outside an event loop (tests) it is simply dropped."""
+    try:
+        asyncio.get_running_loop().create_task(coro)
+    except RuntimeError:
+        coro.close()
+
+
+def bot_was_tagged(message: discord.Message) -> bool:
+    """True when the message @mentions the bot itself (not a role, and not a reply ping alone)."""
+    me = getattr(getattr(message, "guild", None), "me", None)
+    if me is None:
+        return False
+    return f"<@{me.id}>" in (message.content or "") or f"<@!{me.id}>" in (message.content or "")
+
+
 def _row_value(row, key: str):
     """Read an optional column from a sqlite row or dict."""
     try:
@@ -144,15 +161,50 @@ class TicketService:
         self.assistant.schedule(channel, row, self.on_assistant_answer, delay=0 if immediately else None)
 
     def on_ticket_message(self, message: discord.Message, row) -> None:
-        """The owner chatting gets an AI reply; staff chatting makes the AI step back."""
+        """Route one message in a ticket.
+
+        - Anyone who tags the bot gets an AI answer (staff get a staff-facing one).
+        - The owner chatting gets the automatic AI reply.
+        - The first staff message claims an unclaimed ticket and makes the AI step back.
+        """
+        is_staff = staff_member(message.author, self.db)
+        if self.assistant is not None and bot_was_tagged(message):
+            if self.assistant.can_answer_mention(row):
+                _spawn(
+                    self.assistant.answer_mention(
+                        message, row, from_staff=is_staff, on_answer=self.on_assistant_answer
+                    )
+                )
+            return
         if message.author.id == row["owner_id"]:
             self.start_assistant(message.channel, row)
             return
-        if self.assistant is None or not staff_member(message.author, self.db):
+        if not is_staff:
             return
-        if self.assistant.can_reply(row):
+        if not row["claimed_by"]:
+            self.auto_claim(message, row)
+        if self.assistant is not None and self.assistant.can_reply(row):
             self.db.set_ticket_ai_paused(row["ticket_id"], True)
             self.db.audit(row["guild_id"], row["ticket_id"], message.author.id, "ai_paused_staff_replied")
+
+    def auto_claim(self, message: discord.Message, row) -> bool:
+        """The first staff member to answer takes the ticket, so nobody has to press Claim."""
+        state, _previous = self.db.assign_ticket(
+            row["ticket_id"], message.author.id, actor_id=message.author.id, allow_reassign=False
+        )
+        if state != "assigned":
+            return False
+        _spawn(self._announce_claim(message))
+        return True
+
+    async def _announce_claim(self, message: discord.Message) -> None:
+        try:
+            await message.channel.send(
+                f"🙋 {message.author.mention} is handling this ticket.",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.DiscordException:
+            log.info("Could not announce the auto-claim in %s", message.channel.id)
 
     async def on_assistant_answer(self, channel: discord.TextChannel, row, answer) -> None:
         """After an AI reply: raise the priority for urgent reports, and hand over to staff when asked."""
@@ -388,7 +440,7 @@ class TicketService:
             )
             return
 
-        from .views import TicketControls
+        from .ticket_tools import TicketControls
 
         welcome = ticket_embed(
             issue,
@@ -403,13 +455,13 @@ class TicketService:
         welcome.description = (
             f"👋 Welcome {interaction.user.mention}! Only you and staff can see this channel.\n"
             "Add screenshots or clips here, they help us sort it faster.\n\n"
-            "**Your buttons:** 🚨 Urgent help • 🟢 Check in • 🙋 Request staff • 🔒 Request closure\n"
-            "**Staff buttons:** 🙋 Staff claim • 🔒 Staff close"
+            "📣 **Get staff** calls a person · 🔒 **Close** when you're sorted"
         )
         if self.assistant is not None and self.assistant.enabled_for(guild.id):
             welcome.description += (
                 "\n\n🤖 **The AI helper will reply in a moment.** It answers quick questions and gathers "
-                "what staff need. A real staff member still reads every ticket."
+                "what staff need. Tag the bot any time to ask it something. A real staff member still reads "
+                "every ticket."
             )
         welcome.set_footer(text=f"🆔 Ticket {ticket_id} • Please keep replies in this channel")
 
@@ -561,7 +613,7 @@ class TicketService:
                 if ticket_embed.to_dict() == original_embed.to_dict():
                     return
 
-                from .views import TicketControls
+                from .ticket_tools import TicketControls
 
                 await message.edit(embed=ticket_embed, view=TicketControls(self))
                 return
