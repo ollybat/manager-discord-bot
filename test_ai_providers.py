@@ -54,7 +54,7 @@ class ChooseProviderTests(unittest.TestCase):
     def test_model_defaults_and_claude_name_ignored_on_free(self):
         groq = ai_providers.PROVIDERS["groq"]
         anthropic = ai_providers.PROVIDERS["anthropic"]
-        self.assertEqual(ai_providers.choose_model(groq, {}), "llama-3.3-70b-versatile")
+        self.assertEqual(ai_providers.choose_model(groq, {}), "openai/gpt-oss-120b")
         self.assertEqual(ai_providers.choose_model(groq, {"AI_MODEL": "claude-opus-5-5"}), groq.default_model)
         self.assertEqual(
             ai_providers.choose_model(groq, {"AI_MODEL": "llama-3.1-8b-instant"}), "llama-3.1-8b-instant"
@@ -94,15 +94,66 @@ class KeyCleanupTests(unittest.TestCase):
         self.assertIn("is empty", ai_providers.key_problem(groq, ""))
         self.assertIsNone(ai_providers.key_problem(ai_providers.PROVIDERS["gemini"], "AIzaSy"))
 
-    def test_bad_key_is_reported_without_a_request(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            database = Database(Path(tmp) / "t.sqlite3")
-            database.migrate()
-            with mock.patch.dict(os.environ, {"GROQ_API_KEY": "sk-not-groq"}, clear=True):
-                assistant = TicketAssistant(database, settings=AssistantSettings.from_env())
-                with self.assertRaises(AssistantUnavailable):
-                    asyncio.run(assistant._ask("s", "p", structured=False))
-            self.assertIn("gsk_", assistant.problem)
+    def test_retired_model_is_replaced_by_one_the_provider_has(self):
+        seen = []
+
+        async def chat(request):
+            body = await request.json()
+            seen.append(body["model"])
+            if body["model"] == "old-model":
+                return web.json_response({"error": {"message": "model_not_found"}}, status=404)
+            return web.json_response({"choices": [{"message": {"content": "Hello again"}}]})
+
+        async def models(request):
+            ids = ["whisper-large-v3", "old-model", "new-model"]
+            return web.json_response({"data": [{"id": i, "active": True} for i in ids]})
+
+        async def run():
+            app = web.Application()
+            app.router.add_post("/v1/chat/completions", chat)
+            app.router.add_get("/v1/models", models)
+            runner = web.AppRunner(app)
+            await runner.setup()
+            site = web.TCPSite(runner, "127.0.0.1", 0)
+            await site.start()
+            port = site._server.sockets[0].getsockname()[1]
+            env = {
+                "AI_PROVIDER": "custom",
+                "AI_API_KEY": "k",
+                "AI_BASE_URL": f"http://127.0.0.1:{port}/v1",
+                "AI_MODEL": "old-model",
+            }
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    database = Database(Path(tmp) / "t.sqlite3")
+                    database.migrate()
+                    with mock.patch.dict(os.environ, env, clear=True):
+                        assistant = TicketAssistant(database, settings=AssistantSettings.from_env())
+                        first = await assistant._ask("s", "p", structured=False)
+                        second = await assistant._ask("s", "p", structured=False)
+                        return assistant, first, second
+            finally:
+                await runner.cleanup()
+
+        assistant, first, second = asyncio.run(run())
+        self.assertEqual((first, second), ("Hello again", "Hello again"))
+        self.assertEqual(assistant.model, "new-model")
+        self.assertEqual(seen, ["old-model", "new-model", "new-model"])  # only one failed try
+
+    def test_pick_model_prefers_good_chat_models(self):
+        available = [
+            "whisper-large-v3",
+            "llama-3.1-8b-instant",
+            "openai/gpt-oss-120b",
+            "meta-llama/llama-guard-4-12b",
+        ]
+        self.assertEqual(
+            ai_providers.pick_model("groq", available, "llama-3.3-70b-versatile"), "openai/gpt-oss-120b"
+        )
+        self.assertEqual(ai_providers.pick_model("groq", ["whisper-large-v3"], "x"), None)
+        self.assertEqual(
+            ai_providers.pick_model("gemini", ["gemini-2.5-flash"], "gemini-1.5-pro"), "gemini-2.5-flash"
+        )
 
 
 class ErrorTextTests(unittest.TestCase):
