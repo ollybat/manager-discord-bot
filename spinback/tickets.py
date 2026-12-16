@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import discord
 
 from . import logo
+from .ai import handover_embed
 from .database import Database
 from .embeds import embed, feedback_embed, inactivity_indicator, ticket_archive_embed, ticket_embed
 from .utils import (
@@ -233,13 +234,14 @@ class TicketService:
                 "ai_staff_summary",
                 json.dumps({"summary": answer.staff_summary[:500]}),
             )
-        sent = await self.notify_staff(channel.guild, channel, row["ticket_id"], notice=notice)
-        if sent and answer.staff_summary:
+        # One message for staff: the ping and the handover card together, so the chat stays tidy.
+        card = (
+            handover_embed(answer.staff_summary, answer.suggested_priority) if answer.staff_summary else None
+        )
+        sent = await self.notify_staff(channel.guild, channel, row["ticket_id"], notice=notice, embed=card)
+        if not sent and card is not None:
             try:
-                await channel.send(
-                    f"📝 **For staff:** {answer.staff_summary[:1500]}",
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
+                await channel.send(embed=card, allowed_mentions=discord.AllowedMentions.none())
             except discord.DiscordException:
                 log.warning("Could not post the assistant's staff summary in %s", channel.id)
 
@@ -519,8 +521,9 @@ class TicketService:
         channel: discord.TextChannel,
         ticket_id: str,
         notice: str = "A support ticket needs attention",
+        embed: discord.Embed | None = None,
     ) -> bool:
-        """Ping configured permission roles without mentioning arbitrary members."""
+        """Ping configured permission roles without mentioning arbitrary members (with an optional card)."""
         roles = [guild.get_role(role_id) for role_id in self.db.configured_permission_role_ids(guild.id)]
         roles = [role for role in roles if role]
         if not roles:
@@ -529,10 +532,8 @@ class TicketService:
         mentions = " ".join(role.mention for role in roles)
         message = f"📣 {mentions} — {notice} (ticket **{ticket_id}**)."
         try:
-            await channel.send(
-                message,
-                allowed_mentions=discord.AllowedMentions(roles=True),
-            )
+            extra = {"embed": embed} if embed is not None else {}
+            await channel.send(message, allowed_mentions=discord.AllowedMentions(roles=True), **extra)
             return True
         except discord.DiscordException as error:
             log.warning("Staff notification failed for ticket %s: %s", ticket_id, error)

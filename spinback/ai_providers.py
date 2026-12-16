@@ -263,11 +263,12 @@ async def chat(
                 {"role": "user", "content": content if len(content) > 1 else prompt},
             ],
             "max_tokens": 2500,
-            "temperature": 0.4,
+            "temperature": 0.3,
         }
         if model.startswith("openai/gpt-oss"):
-            # A reasoning model: keep its thinking short so the answer fits and arrives quickly.
-            body["reasoning_effort"] = "low"
+            # A reasoning model. Player replies (structured) get a little more thinking for a better
+            # answer; summaries and drafts stay quick. Groq answers either in a few seconds.
+            body["reasoning_effort"] = "medium" if structured else "low"
         if structured:
             body["response_format"] = {"type": "json_object"}
         async with session.post(

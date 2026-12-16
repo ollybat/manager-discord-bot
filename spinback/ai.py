@@ -22,6 +22,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
@@ -31,7 +32,7 @@ import discord
 
 from . import ai_providers, player_memory
 from .brand import BRAND_NAME, RULES_SECTIONS
-from .theme import CYAN
+from .theme import CYAN, SKY, STEEL
 from .utils import staff_member
 
 log = logging.getLogger("spinback-ai")
@@ -59,6 +60,14 @@ PRIORITY_RANK = {"low": 0, "normal": 1, "high": 2, "urgent": 3}
 DEFAULT_MOCK_TIMEOUT_MINUTES = 10
 SOLVED_ID = "spinback:ai:solved"
 STAFF_ID = "spinback:ai:staff"
+PRIORITY_EMOJI = {"low": "🟢", "normal": "🔵", "high": "🟠", "urgent": "🔴"}
+# Sign-offs that add nothing; removed from the end of a reply.
+FILLER_ENDING = re.compile(
+    r"\s*(?:i hope (?:this|that) helps[^\n]*|hope (?:this|that) helps[^\n]*|"
+    r"let me know if (?:you (?:need|have)|there(?:'s| is)) anything else[^\n]*|"
+    r"feel free to (?:ask|reach out)[^\n]*)$",
+    re.IGNORECASE,
+)
 
 SYSTEM_PROMPT = f"""You are {ASSISTANT_NAME}, the support helper inside private Discord ticket channels for \
 {BRAND_NAME}, a community that runs Rust Console Edition servers (PlayStation and Xbox). Players open a ticket \
@@ -106,12 +115,35 @@ account they paid. Never promise a refund; staff decide.
 </how_to_help>
 
 <style>
-- Reply in the language the player writes in.
-- Short and warm: two to five sentences, or a short bullet list. No walls of text, no jargon, no filler \
-("Great question!"). Use Discord markdown sparingly: bold for the one thing to do next.
+- Reply in the language the player writes in, and match their tone: relaxed with a relaxed player, calm \
+and steady with an upset one.
+- Answer first. The first sentence either solves the problem or says exactly what happens next. No \
+greetings after the first message, no "Great question!", no "As an AI", no "I hope this helps".
+- Keep it short: usually 40 to 120 words. A fix with several steps is a numbered list (at most 5 steps); \
+questions you need answered are a bullet list (at most 3). Otherwise plain sentences, no headings.
+- Bold only the single most important thing: the next action or the key fact. No other formatting.
+- Be specific to Rust Console: name the actual menu, item, monument or setting when you know it. If you \
+are not sure a detail is right on console, say so in a few words instead of guessing.
+- Speak to the player as "you"; never call them "the player" or "the user".
 - End with the clear next step. When you are waiting for details, say so; when staff are coming, say so.
 - Do not repeat the same greeting or questions you already sent earlier in the ticket.
 </style>
+
+<examples>
+Player: i got raided last night on EU 2 lost everything pls help
+Good reply: That's rough, sorry. Staff handle raid reports, so let's give them everything up front:
+- your **gamertag**
+- the **grid** your base was on, and roughly what time (with your timezone)
+- a clip or screenshot if you have one
+Once you send those, I'll pass it straight to staff.
+
+Player: how do i stop lagging its so bad
+Good reply: Most console lag comes from the connection, not the game. Try these in order:
+1. Restart your console and router.
+2. Use a wired connection if you can.
+3. Pick a server in your own region from the server list.
+If it's still bad on **only our servers**, tell me which one and when, and I'll flag it for staff.
+</examples>
 
 <limits>
 - You cannot do anything in-game or on Discord: no refunds, reimbursements, item or kit spawns, unbans, \
@@ -397,14 +429,49 @@ def strip_mentions(text: str) -> str:
     return re.sub(r"<@[!&]?\d+>", "", text or "").strip()
 
 
-def assistant_embed(text: str, *, handed_off: bool = False) -> discord.Embed:
-    box = discord.Embed(description=text[:REPLY_LIMIT_CHARS], colour=CYAN)
-    box.set_author(name=ASSISTANT_NAME)
-    footer = "🤖 AI helper • a real staff member still reviews every ticket"
+def polish_reply(text: str, limit: int = REPLY_LIMIT_CHARS) -> str:
+    """Tidy a model reply for Discord: no filler sign-off, no stacked blank lines, and if it is too long
+    it is cut at the end of a line or sentence rather than mid-word."""
+    text = (text or "").replace("\r\n", "\n").strip()
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = FILLER_ENDING.sub("", text).rstrip()
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1]
+    stop = max(cut.rfind("\n"), cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+    if stop > limit // 2:
+        cut = cut[: stop + 1]
+    return cut.rstrip() + " …"
+
+
+def assistant_embed(text: str, *, handed_off: bool = False, icon_url: str | None = None) -> discord.Embed:
+    """The AI's reply as a clean card: who is talking, the answer, and one line saying what happens next."""
+    box = discord.Embed(
+        description=polish_reply(text),
+        colour=SKY if handed_off else CYAN,
+        timestamp=discord.utils.utcnow(),
+    )
+    box.set_author(name=ASSISTANT_NAME, icon_url=icon_url or None)
     if handed_off:
-        footer = "🤖 AI helper • staff have been notified"
-    box.set_footer(text=footer)
+        box.set_footer(text="📣 Staff have been notified · they'll reply in this ticket")
+    else:
+        box.set_footer(text="🤖 AI helper · tap a button below, or just keep typing")
     return box
+
+
+def handover_embed(summary: str, priority: str = "normal") -> discord.Embed:
+    """The AI's hand-over note for staff, as its own card so it stands out from the chat."""
+    box = discord.Embed(title="📝 Handover for staff", description=polish_reply(summary, 1500), colour=STEEL)
+    box.add_field(name="Priority", value=PRIORITY_EMOJI.get(priority, "🔵") + " " + priority.title())
+    box.set_footer(text="Written by the AI helper · claim the ticket to take over")
+    return box
+
+
+def bot_icon(guild: Any) -> str | None:
+    """The bot's avatar, for the AI card's author line (None in tests and when it is unknown)."""
+    avatar = getattr(getattr(guild, "me", None), "display_avatar", None)
+    return str(getattr(avatar, "url", "") or "") or None
 
 
 class AssistantReplyView(discord.ui.View):
@@ -507,6 +574,7 @@ class TicketAssistant:
         self._waiting: dict[int, asyncio.Task] = {}
         self._again: set[int] = set()
         self.view_factory = None
+        self._buttons: dict[int, Any] = {}  # channel id -> the AI reply that currently shows buttons
         self.model_override: str | None = None  # set when the configured model was retired by the provider
         self.problem: str | None = None  # why the last request failed, in plain words for /ai status
         self.problem_at: float | None = None
@@ -757,6 +825,16 @@ class TicketAssistant:
                 self._again.discard(channel.id)
                 self.schedule(channel, self.db.ticket_by_channel(channel.id), on_answer)
 
+    async def _clear_old_buttons(self, channel_id: int) -> None:
+        """Only the newest AI reply keeps its buttons, so the ticket does not fill up with old ones."""
+        old = self._buttons.pop(channel_id, None)
+        if old is None:
+            return
+        try:
+            await old.edit(view=None)
+        except discord.DiscordException:
+            log.debug("Could not clear old AI buttons in %s", channel_id)
+
     async def _respond_locked(self, channel: discord.TextChannel, row: Any, on_answer, view_factory) -> bool:
         try:
             async with channel.typing():
@@ -784,15 +862,22 @@ class TicketAssistant:
         self.db.count_ticket_ai_reply(row["ticket_id"])
         if answer.needs_staff:
             self.db.mark_ticket_ai_handed_off(row["ticket_id"])
-        kwargs: dict[str, Any] = {"embed": assistant_embed(answer.reply, handed_off=answer.needs_staff)}
+        kwargs: dict[str, Any] = {
+            "embed": assistant_embed(
+                answer.reply, handed_off=answer.needs_staff, icon_url=bot_icon(channel.guild)
+            )
+        }
         factory = view_factory or self.view_factory
         if factory is not None and not answer.needs_staff:
             kwargs["view"] = factory()
+        await self._clear_old_buttons(channel.id)
         try:
-            await channel.send(**kwargs)
+            posted = await channel.send(**kwargs)
         except discord.DiscordException:
             log.exception("Could not post the assistant reply in channel %s", channel.id)
             return False
+        if "view" in kwargs and posted is not None:
+            self._buttons[channel.id] = posted
         self.db.audit(
             row["guild_id"],
             row["ticket_id"],
@@ -922,7 +1007,9 @@ class TicketAssistant:
                 answer = await self._handle_mocking(channel, message.author, row, answer)
             try:
                 await message.reply(
-                    embed=assistant_embed(answer.reply, handed_off=answer.needs_staff),
+                    embed=assistant_embed(
+                        answer.reply, handed_off=answer.needs_staff, icon_url=bot_icon(channel.guild)
+                    ),
                     mention_author=False,
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
