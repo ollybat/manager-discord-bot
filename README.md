@@ -63,6 +63,8 @@ Setup on Railway: add **one** AI key. Free: `GROQ_API_KEY` (console.groq.com, no
 
 The AI only talks about Rust: ask it about anything else and it politely steers back. A player who mocks or insults the AI in their ticket is timed out for `AI_MOCK_TIMEOUT_MINUTES` (default 10, `0` turns it off). Swearing at the game, saying an answer was wrong or asking for a human never counts, and staff, admins and members above the bot's role are never timed out. Give the bot the **Timeout Members** permission; `/ai status` warns when it is missing.
 
+The AI also reads your info channels by itself: text channels whose name sounds like information (rules, info, announcements, news, updates, wipe, FAQ, changelog, guide, store, shop, events) and that ordinary members cannot post in. It reads the 10 newest posts in each (up to 8 channels), refreshes every 15 minutes, and trusts the newest post when two disagree, so a new wipe announcement replaces an old one. `/ai status` lists the channels it reads. To choose them yourself, set `AI_KNOWLEDGE_CHANNELS` in Railway (channel names or IDs, comma separated), or `off` to turn it off.
+
 ### Link with the SpinBack RCE bot
 
 When both bots run in the same Railway project, the manager bot can ask the RCE bot who a ticket owner is in game. Every new ticket then shows staff the player's linked gamer tag, platform, clan and whether they are on the server now, and the AI helper uses those facts instead of asking the player for them.

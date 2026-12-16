@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -11,7 +12,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from . import ai_providers, logo
+from . import ai_providers, channel_knowledge, logo
 from .ai import AssistantReplyView, TicketAssistant
 from .brand import BRAND_NAME, BRAND_SHORT, RULES_SECTIONS
 from .commands import (
@@ -2573,6 +2574,27 @@ async def ai_info(i: discord.Interaction):
     await i.response.send_modal(AiInfoModal(str(bot.database.ai_settings(i.guild.id)["knowledge"])))
 
 
+async def _channels_line(guild: discord.Guild) -> str:
+    enabled, _chosen = channel_knowledge.configured()
+    if not enabled:
+        return "off (AI_KNOWLEDGE_CHANNELS is off)"
+    try:
+        # Discord needs an answer within 3 seconds; a slow first read just finishes in the background.
+        await asyncio.wait_for(asyncio.shield(bot.assistant.channels.ensure(guild)), timeout=1.5)
+    except TimeoutError:
+        return "reading them now, run /ai status again in a moment"
+    except Exception:
+        log.exception("Could not read the info channels for /ai status")
+    names, stamp = bot.assistant.channels.status(guild.id)
+    if not names:
+        return (
+            "none found. Name read-only channels like #rules, #announcements or #wipe-info, "
+            "or list them in AI_KNOWLEDGE_CHANNELS"
+        )
+    when = f" (read <t:{int(stamp)}:R>)" if stamp else ""
+    return ", ".join(f"#{name}" for name in names) + when
+
+
 def _mock_timeout_line(guild: discord.Guild) -> str:
     minutes = bot.assistant.mock_timeout_minutes
     if minutes <= 0:
@@ -2599,6 +2621,7 @@ async def ai_status(i: discord.Interaction):
         f"**Replies per ticket:** up to {bot.assistant.settings.max_replies} before staff take over",
         f"**Server info:** {len(str(current['knowledge']))} characters saved (edit with `/ai info`)",
         f"**Topic:** Rust only · {_mock_timeout_line(i.guild)}",
+        f"**Reads your channels:** {await _channels_line(i.guild)}",
     ]
     if bot.assistant.problem:
         when = f" (<t:{int(bot.assistant.problem_at)}:R>)" if bot.assistant.problem_at else ""
