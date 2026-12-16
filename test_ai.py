@@ -378,7 +378,7 @@ class AiUpgradeTests(unittest.TestCase):
             self.assertEqual(database.ticket(row["ticket_id"])["priority"], "urgent")
             self.assertEqual(renamed, ["urgent"])
             self.assertIn("urgent priority", pings[0])
-            self.assertIn("Raid now at G12", channel.sent[0][0])
+            self.assertIn("Raid now at G12", channel.sent[0][1]["embed"].description)
             # A lower suggestion never downgrades what staff or the player set.
             asyncio.run(
                 service.on_assistant_answer(

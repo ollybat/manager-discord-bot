@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import discord
 
 from . import logo
+from .ai import handover_embed
 from .database import Database
 from .embeds import embed, feedback_embed, inactivity_indicator, ticket_archive_embed, ticket_embed
 from .utils import (
@@ -237,7 +238,7 @@ class TicketService:
         if sent and answer.staff_summary:
             try:
                 await channel.send(
-                    f"📝 **For staff:** {answer.staff_summary[:1500]}",
+                    embed=handover_embed(answer.staff_summary, answer.suggested_priority),
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
             except discord.DiscordException:
