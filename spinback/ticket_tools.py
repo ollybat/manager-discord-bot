@@ -8,8 +8,8 @@ Every ticket shows four buttons:
     🔒 Close        staff close with a reason; the player asks for it to be closed
 
 The staff tools menu is private to the staff member who opens it: claim or hand back, transfer,
-priority, add a member, notes, the AI summary and draft (with a one-click send), the AI on or off,
-and close.
+priority, add a member, notes, the AI summary and draft (with a one-click send), saved replies,
+translation (read the player in English, answer in their language), the AI on or off, and close.
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ TOOLS: tuple[tuple[str, str, str, str], ...] = (
     ("note", "🗒️", "Add staff note", "A private note only staff can read"),
     ("notes", "📚", "Read staff notes", "Every note on this ticket"),
     ("history", "📜", "Player history", "This player's earlier tickets and how they ended"),
+    ("translate", "🌐", "Translate", "Read the player in English, and answer in their language"),
     ("saved", "💬", "Saved replies", "Send a ready-made answer, or add your own"),
     ("ai", "🤖", "AI on / off here", "Let the AI keep answering the player, or stop it"),
     ("close", "🔒", "Close with reason", "Save the transcript and close the ticket"),
@@ -162,11 +163,13 @@ class SendDraftView(discord.ui.View):
         await interaction.response.edit_message(content="✅ Sent.", view=self)
 
 
-async def post_as_staff(service: Any, interaction: discord.Interaction, text: str) -> None:
+async def post_as_staff(service: Any, interaction: discord.Interaction, text: str, footer: str = "") -> None:
     """Post a message in the ticket under the staff member's name, as if they had typed it: it claims
     an unclaimed ticket, pauses the AI and lets an away player know by DM."""
     reply = discord.Embed(description=text[:4000], colour=BLUE)
     reply.set_author(name=interaction.user.display_name, icon_url=interaction.user.display_avatar.url)
+    if footer:
+        reply.set_footer(text=footer[:2048])
     await interaction.channel.send(embed=reply, allowed_mentions=discord.AllowedMentions.none())
     row = _ticket_row(service, interaction)
     if not row:
@@ -183,6 +186,61 @@ async def post_as_staff(service: Any, interaction: discord.Interaction, text: st
         owner = interaction.guild.get_member(int(row["owner_id"]))
         sent = SimpleNamespace(content=text, author=interaction.user, channel=interaction.channel)
         await updates.staff_replied(owner, sent, row["ticket_id"])
+
+
+class TranslatedReplyModal(discord.ui.Modal, title="Reply in the player's language"):
+    message = discord.ui.TextInput(
+        label="Your reply, in English",
+        style=discord.TextStyle.paragraph,
+        max_length=1500,
+        placeholder="The AI translates it and posts it under your name.",
+    )
+
+    def __init__(self, service: Any):
+        super().__init__()
+        self.service = service
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        service = self.service
+        row = _ticket_row(service, interaction)
+        if not row:
+            return await _gone(interaction)
+        problem = ai_unavailable_text(service.assistant)
+        if problem:
+            return await interaction.response.send_message(problem, ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        english = str(self.message.value).strip()
+        try:
+            translated = await service.assistant.translate_reply(interaction.channel, row, english)
+        except Exception as error:
+            log.warning("Reply translation failed for ticket %s: %s", row["ticket_id"], error)
+            return await interaction.followup.send(
+                f"⚠️ The AI couldn't translate that: {error}", ephemeral=True
+            )
+        if not translated:
+            return await interaction.followup.send("⚠️ The AI sent back nothing. Try again.", ephemeral=True)
+        same = " ".join(translated.split()).lower() == " ".join(english.split()).lower()
+        await post_as_staff(service, interaction, translated, "" if same else f"🌐 English: {english}")
+        await interaction.followup.send("✅ Sent in the player's language.", ephemeral=True)
+
+
+class TranslateView(discord.ui.View):
+    """Under a translation: answer the player in their own language."""
+
+    def __init__(self, service: Any):
+        super().__init__(timeout=600)
+        self.service = service
+
+    @discord.ui.button(label="Reply in their language", emoji="✍️", style=discord.ButtonStyle.primary)
+    async def reply(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.send_modal(TranslatedReplyModal(self.service))
+
+
+def translation_card(ticket_id: str, text: str) -> discord.Embed | None:
+    """The staff-facing translation, or None when the player already writes in English."""
+    if text.strip().strip(".").upper() == "ENGLISH":
+        return None
+    return embed(f"🌐 Ticket {ticket_id} in English", text[:4000])
 
 
 class SavedReplyModal(discord.ui.Modal, title="New saved reply"):
@@ -417,6 +475,24 @@ class StaffToolsSelect(discord.ui.Select):
             from .views import CloseModal
 
             return await interaction.response.send_modal(CloseModal(service))
+        if choice == "translate":
+            problem = ai_unavailable_text(service.assistant)
+            if problem:
+                return await interaction.response.send_message(problem, ephemeral=True)
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            try:
+                text = await service.assistant.translate(interaction.channel, row)
+            except Exception as error:
+                log.warning("AI translate failed for ticket %s: %s", row["ticket_id"], error)
+                return await interaction.followup.send(f"⚠️ The AI couldn't do that: {error}", ephemeral=True)
+            if not text:
+                return await interaction.followup.send("⚠️ Nothing to translate yet.", ephemeral=True)
+            card = translation_card(row["ticket_id"], text)
+            if card is None:
+                return await interaction.followup.send(
+                    "🌐 The player already writes in English.", ephemeral=True
+                )
+            return await interaction.followup.send(embed=card, view=TranslateView(service), ephemeral=True)
         if choice in {"summary", "draft"}:
             problem = ai_unavailable_text(service.assistant)
             if problem:

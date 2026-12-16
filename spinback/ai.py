@@ -228,6 +228,20 @@ reimbursement, unban or punishment outcome; the staff member decides and can edi
 server facts that are not in the server information. Output only the message text."""
 
 
+TRANSLATE_PROMPT = """Translate the ticket owner's messages into English for a staff member. \
+If every message from the player is already in English, output exactly ENGLISH and nothing else. Otherwise use \
+this layout, in Discord markdown, under 1500 characters:
+**Language:** the player's language
+then the player's messages from the ticket, oldest first, up to the last 10, each as one line starting with "> ". \
+Keep gamertags, names, numbers and links exactly as written. Translate only what the player wrote; skip the \
+assistant's and staff's messages. Do not add comments of your own."""
+
+REPLY_TRANSLATE_PROMPT = """Translate the staff member's message (in <staff_message>) into the language the \
+ticket owner writes in, so it reads naturally to a gamer: friendly and clear. Keep names, gamertags, numbers, \
+links, Discord mentions and markdown exactly as they are. Do not add or remove anything. If the player writes in \
+English, return the staff message unchanged except for spelling. Output only the message text."""
+
+
 @dataclass(frozen=True)
 class AssistantSettings:
     api_key_present: bool
@@ -573,6 +587,9 @@ class AssistantReplyView(discord.ui.View):
                 )
             except discord.DiscordException:
                 log.warning("Could not post the hand-over summary in %s", interaction.channel.id)
+        post_queue = getattr(self.tickets, "post_queue_position", None)
+        if post_queue is not None:
+            await post_queue(interaction.channel, row)
         await interaction.followup.send(
             "🙋 Staff have been notified and will reply here. You can keep adding details meanwhile.",
             ephemeral=True,
@@ -791,6 +808,23 @@ class TicketAssistant:
     async def draft_for(self, guild: Any, row: Any, history: TicketHistory) -> str:
         prompt = self._prompt(guild, row, history, "Draft the staff member's next message to the player.")
         return (await self._ask(DRAFT_PROMPT, prompt, images=history.images, structured=False)).strip()
+
+    async def translate_for(self, guild: Any, row: Any, history: TicketHistory) -> str:
+        prompt = self._prompt(guild, row, history, "Translate the player's messages.", with_context=False)
+        return (await self._ask(TRANSLATE_PROMPT, prompt, structured=False)).strip()
+
+    async def translate_reply_for(self, guild: Any, row: Any, history: TicketHistory, message: str) -> str:
+        ask = f"<staff_message>\n{message}\n</staff_message>\n\nTranslate the staff message."
+        prompt = self._prompt(guild, row, history, ask, with_context=False)
+        return (await self._ask(REPLY_TRANSLATE_PROMPT, prompt, structured=False)).strip()
+
+    async def translate(self, channel: discord.TextChannel, row: Any) -> str:
+        """The player's messages in English for staff, or "ENGLISH" when they already write in English."""
+        return await self.translate_for(channel.guild, row, await self._history(channel, row))
+
+    async def translate_reply(self, channel: discord.TextChannel, row: Any, message: str) -> str:
+        """A staff member's English message, in the player's language."""
+        return await self.translate_reply_for(channel.guild, row, await self._history(channel, row), message)
 
     async def _history(self, channel: discord.TextChannel, row: Any) -> TicketHistory:
         messages = [message async for message in channel.history(limit=HISTORY_LIMIT)]
