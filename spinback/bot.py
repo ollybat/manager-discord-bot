@@ -12,7 +12,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from . import ai_providers, channel_knowledge, logo
+from . import ai_providers, channel_knowledge, logo, weekly_report
 from .ai import AssistantReplyView, TicketAssistant
 from .brand import BRAND_NAME, BRAND_SHORT, RULES_SECTIONS
 from .commands import (
@@ -215,6 +215,7 @@ class SpinBackBot(commands.Bot):
         self.poll_expiration_loop.start()
         self.giveaway_expiration_loop.start()
         self.wipe_announcer.start()
+        self.weekly_report_loop.start()
         poll_command = self.tree.get_command("poll")
         if isinstance(poll_command, app_commands.Group):
             poll_subcommands = ", ".join(sorted(command.name for command in poll_command.commands))
@@ -342,6 +343,17 @@ class SpinBackBot(commands.Bot):
             log.warning(
                 "Panel refresh encountered a Discord error for guild %s; will retry next cycle", guild.id
             )
+
+    @tasks.loop(minutes=30)
+    async def weekly_report_loop(self):
+        """Post last week's support report to each server's ticket logs channel on Monday mornings."""
+        try:
+            posted = await weekly_report.post_due(self)
+        except Exception:
+            log.exception("Weekly report pass failed")
+            return
+        if posted:
+            log.info("Posted %s weekly support report(s)", posted)
 
     @tasks.loop(minutes=5)
     async def wipe_announcer(self):
@@ -1460,6 +1472,16 @@ async def prefix_stats(ctx):
     if not await _require_staff_prefix(ctx):
         return
     await ctx.send(embed=ticket_stats_embed(ctx.guild, collect_ticket_stats(bot.database, ctx.guild.id)))
+
+
+@bot.command(name="weekly", help="Show the last 7 days of tickets, with the AI's summary (staff only).")
+@commands.cooldown(2, 300.0, commands.BucketType.guild)
+async def prefix_weekly(ctx):
+    if not await _require_staff_prefix(ctx):
+        return
+    async with ctx.typing():
+        card = await weekly_report.build(bot.database, bot.assistant, ctx.guild)
+    await ctx.send(embed=card, allowed_mentions=discord.AllowedMentions.none())
 
 
 async def _report_clear(respond, channel, actor, count: int | None, reason: str) -> None:
