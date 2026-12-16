@@ -23,6 +23,7 @@ from spinback.config import Settings, validate_runtime
 from spinback.database import SCHEMA_VERSION, Database
 from spinback.embeds import inactivity_indicator
 from spinback.polls import PollVoteView, parse_poll_options, poll_embed
+from spinback.ticket_tools import TicketControls
 from spinback.utils import (
     active_ticket_owner,
     anti_link_config_updates,
@@ -33,7 +34,7 @@ from spinback.utils import (
     sanitize_channel_name,
     ticket_status_title,
 )
-from spinback.views import DashboardView, TicketControls
+from spinback.views import DashboardView, LegacyTicketControls
 
 ROOT = Path(__file__).parent
 
@@ -2509,19 +2510,19 @@ class CoreTests(unittest.TestCase):
 
     def test_ticket_controls_require_active_records_and_offer_owner_closure_request(self):
         controls = TicketControls(object())
-        ids = [item.custom_id for item in controls.children if isinstance(item, discord.ui.Button)]
-        self.assertEqual(len(ids), len(set(ids)))
-        self.assertIn("spinback:ticket:request-close", ids)
         buttons = [item for item in controls.children if isinstance(item, discord.ui.Button)]
-        self.assertIn("Staff close", [item.label for item in buttons])
-        self.assertTrue(all(sum(button.row == row for button in buttons) <= 5 for row in (0, 1)))
-        source = (ROOT / "spinback" / "views.py").read_text(encoding="utf-8")
-        controls = source.split("class TicketControls", 1)[1].split("class CloseModal", 1)[0]
-        self.assertIn("ticket_by_channel(interaction.channel.id)", controls)
-        self.assertIn("active_ticket_owner(row, interaction.user.id)", controls)
-        self.assertIn('custom_id="spinback:ticket:request-close"', controls)
-        self.assertIn("owner_close_requested", controls)
-        self.assertIn("ticket_kept_open", source)
+        self.assertEqual([b.label for b in buttons], ["Claim", "Staff tools", "Get staff", "Close"])
+        ids = [b.custom_id for b in buttons]
+        self.assertEqual(len(ids), len(set(ids)))
+        # Old tickets' buttons keep working until their welcome message refreshes.
+        legacy = [
+            i.custom_id for i in LegacyTicketControls(object()).children if isinstance(i, discord.ui.Button)
+        ]
+        self.assertIn("spinback:ticket:request-close", legacy)
+        source = (ROOT / "spinback" / "ticket_tools.py").read_text(encoding="utf-8")
+        self.assertIn("active_ticket_owner(row, interaction.user.id)", source)
+        self.assertIn("owner_close_requested", source)
+        self.assertIn("ticket_kept_open", (ROOT / "spinback" / "views.py").read_text(encoding="utf-8"))
 
     def test_discord_visibility_matches_the_documented_access(self):
         import spinback.bot as bot_module

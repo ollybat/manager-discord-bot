@@ -49,7 +49,8 @@ from .stats import (
 )
 from .suggestions import SuggestionModal, SuggestionService, SuggestionVoteView, suggestion_line
 from .theme import BLUE, DANGER
-from .tickets import ReimburseModal, TicketService, claim
+from .ticket_tools import TicketControls
+from .tickets import ReimburseModal, TicketService, bot_was_tagged, claim
 from .utils import (
     PRIORITIES,
     PRIORITY_LABELS,
@@ -66,8 +67,8 @@ from .utils import (
 from .views import (
     ConfirmView,
     DashboardView,
+    LegacyTicketControls,
     OwnerInactivityView,
-    TicketControls,
     TicketFeedbackView,
     TicketPanel,
     VerifyPanel,
@@ -177,6 +178,7 @@ class SpinBackBot(commands.Bot):
         # monitors see a 200. Discord traffic never depends on this listener.
         self.health_server.start()
         self.add_persistent_view(lambda: TicketPanel(self.tickets))
+        self.add_persistent_view(lambda: LegacyTicketControls(self.tickets))
         self.add_persistent_view(lambda: TicketControls(self.tickets))
         self.add_view(AssistantReplyView(self.tickets))
         start_community(self, self.community_offers)
@@ -2445,7 +2447,7 @@ async def ticket_summary(i: discord.Interaction):
         return await i.response.send_message("❌ This only works inside an active ticket.", ephemeral=True)
     if not bot.assistant.available:
         return await i.response.send_message(
-            "⚠️ The AI helper is not set up on this bot. The host needs to add `ANTHROPIC_API_KEY` in Railway variables.",
+            "⚠️ The AI helper is not set up on this bot. Add a free `GROQ_API_KEY` in Railway Variables.",
             ephemeral=True,
         )
     await i.response.defer(ephemeral=True)
@@ -2472,7 +2474,7 @@ async def ticket_draft(i: discord.Interaction):
         return await i.response.send_message("❌ This only works inside an active ticket.", ephemeral=True)
     if not bot.assistant.available:
         return await i.response.send_message(
-            "⚠️ The AI helper is not set up on this bot. The host needs to add `ANTHROPIC_API_KEY` in Railway variables.",
+            "⚠️ The AI helper is not set up on this bot. Add a free `GROQ_API_KEY` in Railway Variables.",
             ephemeral=True,
         )
     await i.response.defer(ephemeral=True)
@@ -2559,7 +2561,7 @@ async def ai_setup(i: discord.Interaction, enabled: bool):
         else "✅ The AI helper is **off**; tickets work as before."
     )
     if enabled and not bot.assistant.available:
-        message += "\n⚠️ It will stay quiet until the host adds `ANTHROPIC_API_KEY` in Railway variables."
+        message += "\n⚠️ It will stay quiet until the host adds a free `GROQ_API_KEY` in Railway Variables."
     await i.response.send_message(message + "\nUse `/ai info` to tell it about your servers.", ephemeral=True)
 
 
@@ -2723,7 +2725,43 @@ async def on_message(message: discord.Message):
             bot.database.mark_activity(row["ticket_id"])
             if not message.content.startswith(settings.prefix):
                 bot.tickets.on_ticket_message(message, row)
+        elif bot_was_tagged(message):
+            await _tickets_only_hint(message)
+    elif (
+        not message.author.bot
+        and isinstance(message.channel, discord.DMChannel)
+        and not message.content.startswith(settings.prefix)
+    ):
+        await _tickets_only_hint(message)
     await bot.process_commands(message)
+
+
+_HINT_COOLDOWN_SECONDS = 120.0
+_hinted_at: dict[int, float] = {}
+
+
+async def _tickets_only_hint(message: discord.Message) -> None:
+    """Someone tagged or DMed the bot outside a ticket: point them to the ticket panel (rate limited)."""
+    now = time.monotonic()
+    if now - _hinted_at.get(message.author.id, -_HINT_COOLDOWN_SECONDS) < _HINT_COOLDOWN_SECONDS:
+        return
+    _hinted_at[message.author.id] = now
+    where = "the support panel"
+    if message.guild is not None:
+        config = bot.database.config(message.guild.id)
+        if config and config["panel_channel"]:
+            where = f"<#{config['panel_channel']}>"
+    text = (
+        f"🎟️ Hi {message.author.display_name}! I only answer inside tickets. "
+        f"Open one from {where} and I'll help you there straight away."
+    )
+    try:
+        if message.guild is None:
+            await message.channel.send(text)
+        else:
+            await message.reply(text, mention_author=False, delete_after=30)
+    except discord.DiscordException:
+        log.debug("Could not send the tickets-only hint to %s", message.author.id)
 
 
 @bot.event
