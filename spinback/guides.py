@@ -156,6 +156,7 @@ PREFIX_COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("modlog", "!modlog <member>", "Staff role"),
     ("stats", "!stats", "Staff role"),
     ("weekly", "!weekly", "Staff role"),
+    ("mytickets", "!mytickets", "Staff role"),
     ("clear", "!clear [count] [reason]", "Staff role"),
     ("wipe", "!wipe [limit]", "Everyone"),
     ("slowmode", "!slowmode <seconds> [reason]", "Staff role"),

@@ -22,7 +22,7 @@ from typing import Any
 
 import discord
 
-from . import saved_replies
+from . import reply_tracker, saved_replies
 from .embeds import embed, priority_embed
 from .player_memory import for_staff
 from .stats import note_lines
@@ -175,6 +175,7 @@ async def post_as_staff(service: Any, interaction: discord.Interaction, text: st
     if not row:
         return
     service.db.mark_activity(row["ticket_id"])
+    reply_tracker.staff_wrote(service.db, row)
     if not row["claimed_by"]:
         service.db.assign_ticket(
             row["ticket_id"], interaction.user.id, actor_id=interaction.user.id, allow_reassign=False

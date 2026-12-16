@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import discord
 
-from . import logo
+from . import logo, reply_tracker
 from .ai import handover_embed
 from .database import Database
 from .embeds import embed, feedback_embed, inactivity_indicator, ticket_archive_embed, ticket_embed
@@ -224,10 +224,12 @@ class TicketService:
             return
         if message.author.id == row["owner_id"]:
             self.updates.owner_wrote(row["ticket_id"])
+            reply_tracker.player_wrote(self.db, row)
             self.start_assistant(message.channel, row)
             return
         if not is_staff:
             return
+        reply_tracker.staff_wrote(self.db, row)
         owner = _member(getattr(message, "guild", None), row["owner_id"])
         _spawn(self.updates.staff_replied(owner, message, row["ticket_id"]))
         if not row["claimed_by"]:
@@ -295,6 +297,25 @@ class TicketService:
         except discord.DiscordException:
             log.info("Could not post the queue position in %s", getattr(channel, "id", "?"))
             return False
+        return True
+
+    async def nudge_claimer(self, channel, row, now=None) -> bool:
+        """Ping only the staff member who has the ticket when the player has waited too long on them."""
+        waited = reply_tracker.due_for_nudge(self.db, row, now)
+        if waited is None:
+            return False
+        reply_tracker.mark_nudged(self.db, row, now)
+        try:
+            await channel.send(
+                reply_tracker.nudge_text(int(row["claimed_by"]), int(row["owner_id"]), waited),
+                allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=int(row["claimed_by"]))]),
+            )
+        except discord.DiscordException:
+            log.info("Could not nudge the claimer in %s", getattr(channel, "id", "?"))
+            return False
+        self.db.audit(
+            row["guild_id"], row["ticket_id"], 0, "claimed_nudge", json.dumps({"minutes": int(waited)})
+        )
         return True
 
     async def remind_unclaimed(self, guild, channel, row, now=None) -> bool:

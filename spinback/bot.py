@@ -12,7 +12,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from . import ai_providers, channel_knowledge, logo, weekly_report
+from . import ai_providers, channel_knowledge, logo, reply_tracker, weekly_report
 from .ai import AssistantReplyView, TicketAssistant
 from .brand import BRAND_NAME, BRAND_SHORT, RULES_SECTIONS
 from .commands import (
@@ -408,6 +408,10 @@ class SpinBackBot(commands.Bot):
                             await self.tickets.remind_unclaimed(guild, channel, row)
                         except Exception:
                             log.exception("Unclaimed reminder failed for ticket %s", row["ticket_id"])
+                        try:
+                            await self.tickets.nudge_claimer(channel, row)
+                        except Exception:
+                            log.exception("Claimer nudge failed for ticket %s", row["ticket_id"])
                         indicator, duration = inactivity_indicator(
                             row["last_activity_at"], threshold, bool(row["owner_left"])
                         )
@@ -1472,6 +1476,26 @@ async def prefix_stats(ctx):
     if not await _require_staff_prefix(ctx):
         return
     await ctx.send(embed=ticket_stats_embed(ctx.guild, collect_ticket_stats(bot.database, ctx.guild.id)))
+
+
+@bot.command(
+    name="mytickets", help="List the open tickets you have, the ones waiting on you first (staff only)."
+)
+@commands.cooldown(3, 60.0, commands.BucketType.user)
+async def prefix_mytickets(ctx):
+    if not await _require_staff_prefix(ctx):
+        return
+    rows = [row for row in bot.database.open_tickets(ctx.guild.id) if row["claimed_by"] == ctx.author.id]
+    lines = reply_tracker.my_tickets_lines(bot.database, rows)
+    waiting = sum(1 for line in lines if line.startswith("💬"))
+    title = f"📋 Your tickets ({len(rows)})"
+    if not lines:
+        text = "You don't have any open tickets. Claim one from the queue, or answer in a ticket to take it."
+    else:
+        text = (
+            f"**{waiting} waiting on you.**\n" if waiting else "Nobody is waiting on you. 🎉\n"
+        ) + "\n".join(lines)
+    await ctx.send(embed=embed(title, text[:4000]), allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.command(name="weekly", help="Show the last 7 days of tickets, with the AI's summary (staff only).")
