@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import io
+import json
 import logging
 import uuid
 from types import SimpleNamespace
@@ -223,6 +224,15 @@ class TicketService:
         notice = "The AI helper handed this ticket over to staff"
         if answer.suggested_priority in {"high", "urgent"}:
             notice += f" ({answer.suggested_priority} priority)"
+        if answer.staff_summary:
+            # Kept so the player's next ticket (and its staff) can see what this one was about.
+            self.db.audit(
+                row["guild_id"],
+                row["ticket_id"],
+                0,
+                "ai_staff_summary",
+                json.dumps({"summary": answer.staff_summary[:500]}),
+            )
         sent = await self.notify_staff(channel.guild, channel, row["ticket_id"], notice=notice)
         if sent and answer.staff_summary:
             try:

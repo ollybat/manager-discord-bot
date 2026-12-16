@@ -22,6 +22,7 @@ from typing import Any
 import discord
 
 from .embeds import embed, priority_embed
+from .player_memory import for_staff
 from .stats import note_lines
 from .utils import PRIORITIES, PRIORITY_LABELS, active_ticket_owner, is_ticket, staff_member
 
@@ -38,6 +39,7 @@ TOOLS: tuple[tuple[str, str, str, str], ...] = (
     ("draft", "✍️", "AI draft reply", "A suggested answer you can send with one click"),
     ("note", "🗒️", "Add staff note", "A private note only staff can read"),
     ("notes", "📚", "Read staff notes", "Every note on this ticket"),
+    ("history", "📜", "Player history", "This player's earlier tickets and how they ended"),
     ("ai", "🤖", "AI on / off here", "Let the AI keep answering the player, or stop it"),
     ("close", "🔒", "Close with reason", "Save the transcript and close the ticket"),
 )
@@ -273,6 +275,12 @@ class StaffToolsSelect(discord.ui.Select):
             text = "\n".join(lines) or "No notes yet. Pick **Add staff note** to write one."
             return await interaction.response.send_message(
                 embed=embed("📚 Staff notes", text[:4000]), ephemeral=True
+            )
+        if choice == "history":
+            past = service.db.player_history(row["guild_id"], row["owner_id"], exclude=row["ticket_id"])
+            return await interaction.response.send_message(
+                embed=embed("📜 Player history", f"<@{row['owner_id']}>\n{for_staff(past)}"[:4000]),
+                ephemeral=True,
             )
         if choice == "ai":
             state = service.db.ticket_ai(row["ticket_id"])

@@ -476,6 +476,37 @@ class Database:
         self.audit(guild_id, ticket_id, actor_id, NOTE_ACTION, json.dumps({"note": text}))
         return text
 
+    def player_history(self, guild_id: int, owner_id: int, *, exclude: str = "", limit: int = 5):
+        """A player's earlier tickets on this server, newest first, with how each one ended.
+
+        Returns a player_memory.PlayerHistory. ``exclude`` leaves out the ticket being worked on now.
+        """
+        from .player_memory import RECENT_DAYS, PlayerHistory, ticket_from_row
+
+        since = (utcnow() - timedelta(days=RECENT_DAYS)).isoformat()
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT t.ticket_id, t.issue, t.region, t.status, t.opened_at, t.close_reason, t.claimed_by, "
+                "f.score, "
+                "(SELECT a.metadata FROM audit_log a WHERE a.ticket_id=t.ticket_id AND a.action='ai_staff_summary' "
+                "ORDER BY a.id DESC LIMIT 1) AS ai_summary, "
+                "(SELECT a.metadata FROM audit_log a WHERE a.ticket_id=t.ticket_id AND a.action=? "
+                "ORDER BY a.id DESC LIMIT 1) AS last_note "
+                "FROM tickets t LEFT JOIN ticket_feedback f ON f.ticket_id=t.ticket_id "
+                "WHERE t.guild_id=? AND t.owner_id=? AND t.ticket_id<>? ORDER BY t.opened_at DESC LIMIT ?",
+                (NOTE_ACTION, guild_id, owner_id, exclude, max(1, min(int(limit), 10))),
+            ).fetchall()
+            counts = db.execute(
+                "SELECT COUNT(*) AS total, SUM(CASE WHEN opened_at>=? THEN 1 ELSE 0 END) AS recent "
+                "FROM tickets WHERE guild_id=? AND owner_id=? AND ticket_id<>?",
+                (since, guild_id, owner_id, exclude),
+            ).fetchone()
+        return PlayerHistory(
+            tickets=[ticket_from_row(row) for row in rows],
+            recent=int(counts["recent"] or 0),
+            total=int(counts["total"] or 0),
+        )
+
     def ticket_notes(self, guild_id: int, ticket_id: str, limit: int = 10) -> list[sqlite3.Row]:
         """Return a ticket's internal notes newest first."""
         with self.connect() as db:

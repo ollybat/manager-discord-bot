@@ -29,7 +29,7 @@ from typing import Any
 
 import discord
 
-from . import ai_providers
+from . import ai_providers, player_memory
 from .brand import BRAND_NAME, RULES_SECTIONS
 from .theme import CYAN
 from .utils import staff_member
@@ -93,6 +93,11 @@ including the form answers in the opening message.
 - When a <player_profile> from the RCE bot is given, it is verified: use the gamer tag, platform and clan \
 from it and never ask the player for them. If it says they are online now, you can mention it when relevant \
 (for example a raid in progress). If it says they are not linked, ask for the gamer tag when needed.
+- <past_tickets> lists this player's earlier tickets on this server. Use it quietly: do not ask again for \
+things a recent ticket already settled (their region, platform, usual server), and notice a repeat problem \
+("this looks like the same issue as your ticket last week"). If staff already handled the same request \
+recently (for example a reimbursement), hand over so staff can check, and say so in staff_summary. Never \
+read the list back to the player or quote what staff decided unless it helps them right now.
 - Store record rules: an order that is "paid, not delivered yet" is something staff must deliver, so hand \
 over (needs_staff true, priority high). A checkout "not confirmed yet" usually clears within minutes: tell \
 the player to wait a few minutes and check again, and hand over if it is older than an hour. If the store \
@@ -171,6 +176,8 @@ in Discord markdown, under 900 characters:
 **Problem:** one or two sentences
 **Details given:** short bullet list (gamertag, region, server, grid, time, people involved, evidence)
 **Still missing:** short list, or "nothing"
+**Past tickets:** one line, only when <past_tickets> shows something staff should know (a repeat problem, \
+a recent reimbursement, many tickets lately); otherwise leave this line out
 **Suggested next step:** one line
 Use what the attached screenshots show. Do not invent anything that is not in the ticket. Write in English."""
 
@@ -266,6 +273,7 @@ class TicketHistory:
     text: str
     images: list[str] = field(default_factory=list)
     profile: str = ""  # facts from the RCE bot about the ticket owner, when it is linked
+    past: str = ""  # the player's earlier tickets on this server
 
 
 def parse_reply(text: str) -> AssistantReply:
@@ -665,6 +673,8 @@ class TicketAssistant:
         )
         if history.profile:
             context += f'<player_profile source="RCE bot">\n{history.profile}\n</player_profile>\n\n'
+        if history.past:
+            context += f"<past_tickets>\n{history.past}\n</past_tickets>\n\n"
         return (
             f'{context}<ticket category="{row["issue"]}" region="{row["region"]}" id="{row["ticket_id"]}" '
             f'server="{getattr(guild, "name", "")}">\n{history.text}\n</ticket>\n\n{ask}{pictures}'
@@ -695,6 +705,11 @@ class TicketAssistant:
             profile = await self.rce.player(row["guild_id"], row["owner_id"])
             if profile is not None:
                 history.profile = profile.for_ai()
+        try:
+            past = self.db.player_history(row["guild_id"], row["owner_id"], exclude=row["ticket_id"])
+            history.past = player_memory.for_ai(past)
+        except Exception:  # memory is a nice-to-have; never block a reply on it
+            log.exception("Could not read the earlier tickets of %s", row["owner_id"])
         return history
 
     def schedule(
