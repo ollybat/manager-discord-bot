@@ -265,6 +265,25 @@ def format_rules(data: Any) -> str:
     return "\n\n".join(blocks)
 
 
+STATUS_CACHE_SECONDS = 60
+
+
+def format_status(data: Any) -> str:
+    """The game server's live state from the RCE bot, as one line for the AI."""
+    if not isinstance(data, dict) or data.get("reachable") is None:
+        return ""  # the RCE bot has no game server set up for this Discord server
+    if not data.get("reachable"):
+        return (
+            "Game server: the RCE bot could not reach it just now, so it may be restarting, wiping or down. "
+            "Staff can confirm."
+        )
+    players = data.get("playersOnline")
+    count = (
+        f", {int(players)} player{'s' if int(players) != 1 else ''} on" if isinstance(players, int) else ""
+    )
+    return f"Game server: online right now{count} (checked a moment ago)."
+
+
 class RceLink:
     """Asks the RCE bot about one member at a time, with a short cache."""
 
@@ -273,6 +292,7 @@ class RceLink:
         self.key = (key if key is not None else os.getenv("RCE_API_KEY", "")).strip()
         self._cache: dict[tuple[int, int], tuple[float, PlayerProfile | None]] = {}
         self._rules: dict[int, tuple[float, str, bool]] = {}  # guild -> (when, text, worked)
+        self._status: dict[int, tuple[float, str]] = {}  # guild -> (when, line)
         self._session: aiohttp.ClientSession | None = None
 
     @property
@@ -340,6 +360,36 @@ class RceLink:
             log.warning("Could not reach the RCE bot for rules: %s", type(error).__name__)
         self._rules[guild_id] = (time.monotonic(), text, worked)
         return text
+
+    def status_text(self, guild_id: int) -> str:
+        """The last live server status fetched for this server (call ensure_status first)."""
+        return self._status.get(int(guild_id), (0.0, ""))[1]
+
+    async def ensure_status(self, guild_id: int) -> str:
+        """Is the game server up, and how many are on? Re-read at most once a minute."""
+        if not self.configured:
+            return ""
+        guild_id = int(guild_id)
+        cached = self._status.get(guild_id)
+        if cached and time.monotonic() - cached[0] < STATUS_CACHE_SECONDS:
+            return cached[1]
+        line = ""
+        try:
+            if self._session is None or self._session.closed:
+                self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS))
+            async with self._session.get(
+                f"{self.url}/internal/server",
+                params={"guild": str(guild_id)},
+                headers={"Authorization": f"Bearer {self.key}"},
+            ) as response:
+                if response.status == 200:
+                    line = format_status(await response.json())
+                else:
+                    log.info("RCE bot server status answered %s", response.status)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as error:
+            log.warning("Could not reach the RCE bot for server status: %s", type(error).__name__)
+        self._status[guild_id] = (time.monotonic(), line)
+        return line
 
     async def close(self) -> None:
         if self._session is not None and not self._session.closed:
