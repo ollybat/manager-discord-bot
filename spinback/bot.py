@@ -12,7 +12,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from . import ai_providers, channel_knowledge, logo, reply_tracker, weekly_report
+from . import ai_learning, ai_providers, channel_knowledge, logo, reply_tracker, weekly_report
 from .ai import AssistantReplyView, TicketAssistant
 from .brand import BRAND_NAME, BRAND_SHORT, RULES_SECTIONS
 from .commands import (
@@ -1496,6 +1496,23 @@ async def prefix_mytickets(ctx):
             f"**{waiting} waiting on you.**\n" if waiting else "Nobody is waiting on you. 🎉\n"
         ) + "\n".join(lines)
     await ctx.send(embed=embed(title, text[:4000]), allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.command(name="aigaps", help="Show questions the AI couldn't answer in the last 30 days (staff only).")
+@commands.cooldown(3, 60.0, commands.BucketType.user)
+async def prefix_aigaps(ctx):
+    if not await _require_staff_prefix(ctx):
+        return
+    gaps = ai_learning.knowledge_gaps(bot.database, ctx.guild.id, days=30, limit=15)
+    if not gaps:
+        text = "The AI answered every server question it was asked in the last 30 days. 🎉"
+    else:
+        text = (
+            ai_learning.gap_lines(gaps)
+            + "\n\nAdd a saved reply for any of these (Staff tools → Saved replies → New reply), "
+            "and the AI will use it from the next ticket on."
+        )
+    await ctx.send(embed=embed("❓ What the AI didn't know", text[:4000]))
 
 
 @bot.command(name="weekly", help="Show the last 7 days of tickets, with the AI's summary (staff only).")

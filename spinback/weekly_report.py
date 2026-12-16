@@ -21,6 +21,7 @@ from typing import Any
 
 import discord
 
+from .ai_learning import gap_lines, knowledge_gaps
 from .stats import average, format_duration, minutes_between, parse_time
 from .theme import BLUE
 from .utils import issue_name, utcnow
@@ -85,6 +86,7 @@ class WeekSummary:
     categories: list[tuple[str, int]] = field(default_factory=list)
     top_staff: list[tuple[int, int]] = field(default_factory=list)
     topics: list[str] = field(default_factory=list)
+    gaps: list[tuple[str, int]] = field(default_factory=list)
 
     @property
     def empty(self) -> bool:
@@ -194,6 +196,10 @@ def summarise_week(database: Any, guild_id: int, now: datetime | None = None) ->
         summary.rating_average = sum(scores) / len(scores)
         summary.rating_count = len(scores)
 
+    try:
+        summary.gaps = knowledge_gaps(database, guild_id, days=7, limit=6)
+    except Exception:
+        log.exception("Could not read the AI's knowledge gaps for %s", guild_id)
     seen: set[str] = set()
     for row in [*closed, *opened]:
         if row["ticket_id"] in seen or len(summary.topics) >= MAX_TOPICS:
@@ -280,6 +286,12 @@ def report_embed(guild: Any, summary: WeekSummary, digest: str = "") -> discord.
         )
     if digest:
         card.add_field(name="🧠 What players needed", value=digest, inline=False)
+    if summary.gaps:
+        card.add_field(
+            name="❓ The AI didn't know",
+            value=(gap_lines(summary.gaps) + "\nAdd a saved reply for these and the AI will use it.")[:1024],
+            inline=False,
+        )
     if summary.empty:
         card.description += "\n\nA quiet week: no tickets were opened or closed."
     card.set_footer(text="Posted every Monday • WEEKLY_REPORT=0 turns it off")

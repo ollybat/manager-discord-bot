@@ -2,11 +2,13 @@
 
 - Saved replies: the answers staff wrote and use (Staff tools → Saved replies). The AI treats them as the
   server's approved wording and facts, so its answers match what staff would say.
+- Knowledge gaps: server questions the AI could not answer, so staff can add a saved reply and the AI
+  knows it next time. They show in the weekly report and in !aigaps.
 - Solved tickets: recent closed tickets of the same type that went well (rated 4 or 5 stars, or the player
   pressed "That fixed it"), as one line each: what the problem was and how staff solved it. The AI uses
   them to see how this server usually handles a problem, never to talk about other players.
 
-AI_LEARN=0 turns both off.
+AI_LEARN=0 stops the AI reading saved replies and solved tickets.
 """
 
 from __future__ import annotations
@@ -92,3 +94,34 @@ def solved_examples(database: Any, guild_id: int, issue: str, exclude: str = "")
         if len(lines) >= SOLVED_LIMIT:
             break
     return "\n".join(lines)
+
+
+def knowledge_gaps(database: Any, guild_id: int, days: int = 7, limit: int = 8) -> list[tuple[str, int]]:
+    """Questions the AI could not answer lately, most asked first, as (question, times asked)."""
+    since = (utcnow() - timedelta(days=days)).isoformat()
+    with database.connect() as db:
+        rows = db.execute(
+            "SELECT metadata FROM audit_log WHERE guild_id=? AND action='ai_knowledge_gap' AND created_at>=? "
+            "ORDER BY id DESC LIMIT 300",
+            (guild_id, since),
+        ).fetchall()
+    counts: dict[str, int] = {}
+    wording: dict[str, str] = {}
+    for row in rows:
+        try:
+            question = " ".join(str(json.loads(row["metadata"] or "{}").get("question", "")).split())
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if not question:
+            continue
+        key = question.lower().rstrip("?!. ")
+        counts[key] = counts.get(key, 0) + 1
+        wording.setdefault(key, question)
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    return [(wording[key], count) for key, count in ranked[:limit]]
+
+
+def gap_lines(gaps: list[tuple[str, int]]) -> str:
+    return "\n".join(
+        f"- {_clean(question, 150)}" + (f" ({count}×)" if count > 1 else "") for question, count in gaps
+    )

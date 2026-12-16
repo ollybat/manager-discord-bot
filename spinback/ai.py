@@ -25,7 +25,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, field, replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import discord
@@ -115,6 +115,13 @@ your general Rust knowledge.
 same approach: ask for what they needed, give the same fix, or hand over when staff had to act (a \
 reimbursement, a ban check). These are other players' tickets: never mention them, quote them or say that \
 someone else had the same problem.
+- Times: the server information gives the current time (UTC) and how long until each scheduled wipe. Answer \
+"when is wipe?" with both, e.g. "**Thursday 19:00 UTC**, in about 2 days". Convert to the player's timezone \
+only when they told you it.
+- When the server information has a "Game server" line, it is live from the RCE bot. If a player says they \
+can't connect or the server is down and it says online, give the usual console fixes (restart the game, check \
+the server is in their favourites/filters, check their connection) and ask what error they see. If it says \
+the bot could not reach the server, tell them staff are checking and hand over with high priority.
 - Store record rules: an order that is "paid, not delivered yet" is something staff must deliver, so hand \
 over (needs_staff true, priority high). A checkout "not confirmed yet" usually clears within minutes: tell \
 the player to wait a few minutes and check again, and hand over if it is older than an hour. If the store \
@@ -187,6 +194,14 @@ staff have been notified, and put one or two factual lines for staff in staff_su
 staff_summary empty.
 </hand_over>
 
+<knowledge_gaps>
+Set unknown_question when the player asked something about THIS server that you could not answer from the \
+server information, saved answers or channel posts (for example wipe days, server rules, prices, how to get a \
+role, event times). Write it as one short, general question in English with no names, e.g. "How often does the \
+EU 3x server wipe?". Staff use these to teach you. Leave it empty for game questions you answered, problems \
+that only staff can act on, and anything already answered.
+</knowledge_gaps>
+
 <priority>
 suggested_priority: urgent only for a raid or cheating happening right now or anything about someone's \
 safety; high for a fresh raid or lost base, a store purchase not received, or a game-breaking bug; low for \
@@ -207,8 +222,20 @@ REPLY_SCHEMA: dict[str, Any] = {
             "type": "boolean",
             "description": "The player's latest message mocks or insults the AI.",
         },
+        "unknown_question": {
+            "type": "string",
+            "description": "A server question the server information could not answer, as one short English "
+            "question; empty otherwise.",
+        },
     },
-    "required": ["reply", "needs_staff", "staff_summary", "suggested_priority", "mocking_bot"],
+    "required": [
+        "reply",
+        "needs_staff",
+        "staff_summary",
+        "suggested_priority",
+        "mocking_bot",
+        "unknown_question",
+    ],
     "additionalProperties": False,
 }
 
@@ -319,6 +346,7 @@ class AssistantReply:
     staff_summary: str = ""
     suggested_priority: str = "normal"
     mocking_bot: bool = False
+    unknown_question: str = ""
 
 
 @dataclass
@@ -349,6 +377,7 @@ def parse_reply(text: str) -> AssistantReply:
         staff_summary=str(data.get("staff_summary") or "").strip(),
         suggested_priority=priority,
         mocking_bot=data.get("mocking_bot") is True,
+        unknown_question=" ".join(str(data.get("unknown_question") or "").split())[:200],
     )
 
 
@@ -419,11 +448,19 @@ def server_context(
     channel_posts: str = "",
     rce_rules: str = "",
     approved_answers: str = "",
+    live_status: str = "",
+    now: datetime | None = None,
 ) -> str:
     """Facts about this server the assistant may rely on: staff notes, rules, upcoming wipes and the
     newest posts in its info channels."""
     guild_id = getattr(guild, "id", 0)
-    parts = [f"Server name: {getattr(guild, 'name', BRAND_NAME)}"]
+    now = now or datetime.now(UTC)
+    parts = [
+        f"Server name: {getattr(guild, 'name', BRAND_NAME)}",
+        f"Current time: {now:%A %d %B %Y, %H:%M} UTC",
+    ]
+    if live_status:
+        parts.append(live_status)
     if settings.server_info:
         parts.append("Server information (from the bot host):\n" + settings.server_info)
     knowledge = str(database.ai_settings(guild_id).get("knowledge") or "")
@@ -441,7 +478,10 @@ def server_context(
     if wipes:
         parts.append(
             "Scheduled wipes (UTC):\n"
-            + "\n".join(f"- {row['region']}: {row['title']} at {row['scheduled_at']}" for row in wipes[:5])
+            + "\n".join(
+                f"- {row['region']}: {row['title']} at {row['scheduled_at']}{countdown(row['scheduled_at'], now)}"
+                for row in wipes[:5]
+            )
         )
     if rce_rules:
         parts.append(
@@ -456,6 +496,28 @@ def server_context(
             "disagree with older information, the newer post wins):\n" + channel_posts
         )
     return "\n\n".join(parts)
+
+
+def countdown(when: Any, now: datetime) -> str:
+    """ " (in 2 days 3 h)" for a future time, "" when it is unreadable or past."""
+    try:
+        moment = datetime.fromisoformat(str(when))
+    except (TypeError, ValueError):
+        return ""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    minutes = int((moment - now).total_seconds() // 60)
+    if minutes <= 0:
+        return ""
+    days, rest = divmod(minutes, 1440)
+    hours, mins = divmod(rest, 60)
+    if days:
+        text = f"{days} day{'s' if days != 1 else ''}" + (f" {hours} h" if hours else "")
+    elif hours:
+        text = f"{hours} h" + (f" {mins} min" if mins else "")
+    else:
+        text = f"{mins} min"
+    return f" (in {text})"
 
 
 def user_content(prompt: str, images: list[str]) -> list[dict[str, Any]]:
@@ -802,13 +864,21 @@ class TicketAssistant:
     def _server_context(self, guild: Any) -> str:
         guild_id = getattr(guild, "id", 0)
         rce_rules = self.rce.rules_text(guild_id) if self.rce is not None else ""
+        live = self.rce.status_text(guild_id) if self.rce is not None else ""
         try:
             answers = ai_learning.approved_answers(self.db, guild_id)
         except Exception:  # learning is a nice-to-have; never block a reply on it
             log.exception("Could not read the saved replies of %s", guild_id)
             answers = ""
         return server_context(
-            self.db, guild, self.settings, self.rules_text, self.channels.text(guild_id), rce_rules, answers
+            self.db,
+            guild,
+            self.settings,
+            self.rules_text,
+            self.channels.text(guild_id),
+            rce_rules,
+            answers,
+            live_status=live,
         )
 
     async def reply_for(self, guild: Any, row: Any, history: TicketHistory) -> AssistantReply | None:
@@ -853,6 +923,7 @@ class TicketAssistant:
             await self.channels.ensure(channel.guild)
             if self.rce is not None:
                 await self.rce.ensure_rules(row["guild_id"])
+                await self.rce.ensure_status(row["guild_id"])
         except Exception:  # channel posts are a nice-to-have; never block a reply on them
             log.exception("Could not read the info channels of %s", getattr(channel.guild, "id", 0))
         if self.rce is not None:
@@ -952,6 +1023,14 @@ class TicketAssistant:
             owner = channel.guild.get_member(row["owner_id"])
             answer = await self._handle_mocking(channel, owner, row, answer)
         self.db.count_ticket_ai_reply(row["ticket_id"])
+        if answer.unknown_question:
+            self.db.audit(
+                row["guild_id"],
+                row["ticket_id"],
+                0,
+                "ai_knowledge_gap",
+                json.dumps({"question": answer.unknown_question}),
+            )
         if answer.needs_staff:
             self.db.mark_ticket_ai_handed_off(row["ticket_id"])
         kwargs: dict[str, Any] = {
