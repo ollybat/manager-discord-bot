@@ -14,6 +14,7 @@ from discord.ext import commands, tasks
 
 from . import ai_learning, ai_providers, channel_knowledge, logo, reply_tracker, weekly_report
 from .ai import AssistantReplyView, TicketAssistant
+from .ai_actions import AiActionView
 from .brand import BRAND_NAME, BRAND_SHORT, RULES_SECTIONS
 from .commands import (
     OwnerConfigurationError,
@@ -107,6 +108,7 @@ class SpinBackBot(commands.Bot):
         self.assistant = TicketAssistant(self.database, rules_text=self.rules.text, rce=self.rce)
         self.tickets.assistant = self.assistant
         self.assistant.view_factory = lambda: AssistantReplyView(self.tickets)
+        self.assistant.action_view_factory = lambda kind: AiActionView(self.tickets, kind)
         self._global_sync_last_at = 0.0
         self.settings_owner_id = settings.owner_id
         self.started_at = time.time()
@@ -182,6 +184,7 @@ class SpinBackBot(commands.Bot):
         self.add_persistent_view(lambda: LegacyTicketControls(self.tickets))
         self.add_persistent_view(lambda: TicketControls(self.tickets))
         self.add_view(AssistantReplyView(self.tickets))
+        self.add_view(AiActionView(self.tickets))
         start_community(self, self.community_offers)
         self.add_persistent_view(lambda: VerifyPanel(self.database))
         for row in self.database.open_tickets_all():

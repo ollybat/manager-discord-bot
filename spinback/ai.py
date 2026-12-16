@@ -202,11 +202,25 @@ EU 3x server wipe?". Staff use these to teach you. Leave it empty for game quest
 that only staff can act on, and anything already answered.
 </knowledge_gaps>
 
+<actions>
+You can offer the player a button that does something for them. Set action to:
+- close_ticket when the player says the problem is fixed, says thanks and is done, or asks you to close the \
+ticket. Tell them to press the Close ticket button under your message to close it.
+- unlink_account when the player asks to unlink, remove or change the gamer tag linked to their Discord \
+account. Tell them to press the Unlink button under your message to confirm, and that they can link a new \
+gamer tag afterwards the same way they linked before. Only when <available_actions> lists it; otherwise hand \
+over to staff.
+- none otherwise. Never pick an action the player did not ask for, and never say it is already done: the \
+player still has to press the button.
+</actions>
+
 <priority>
 suggested_priority: urgent only for a raid or cheating happening right now or anything about someone's \
 safety; high for a fresh raid or lost base, a store purchase not received, or a game-breaking bug; low for \
 general questions; normal otherwise.
 </priority>"""
+
+ACTIONS = ("none", "close_ticket", "unlink_account")
 
 REPLY_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -227,6 +241,11 @@ REPLY_SCHEMA: dict[str, Any] = {
             "description": "A server question the server information could not answer, as one short English "
             "question; empty otherwise.",
         },
+        "action": {
+            "type": "string",
+            "enum": list(ACTIONS),
+            "description": "A button to offer the player: close the ticket, unlink their gamer tag, or none.",
+        },
     },
     "required": [
         "reply",
@@ -235,6 +254,7 @@ REPLY_SCHEMA: dict[str, Any] = {
         "suggested_priority",
         "mocking_bot",
         "unknown_question",
+        "action",
     ],
     "additionalProperties": False,
 }
@@ -347,6 +367,7 @@ class AssistantReply:
     suggested_priority: str = "normal"
     mocking_bot: bool = False
     unknown_question: str = ""
+    action: str = "none"
 
 
 @dataclass
@@ -371,6 +392,7 @@ def parse_reply(text: str) -> AssistantReply:
     priority = str(data.get("suggested_priority") or "normal").lower()
     if priority not in PRIORITY_RANK:
         priority = "normal"
+    action = str(data.get("action") or "none").strip().lower()
     return AssistantReply(
         reply=str(data.get("reply") or "").strip(),
         needs_staff=bool(data.get("needs_staff")),
@@ -378,6 +400,7 @@ def parse_reply(text: str) -> AssistantReply:
         suggested_priority=priority,
         mocking_bot=data.get("mocking_bot") is True,
         unknown_question=" ".join(str(data.get("unknown_question") or "").split())[:200],
+        action=action if action in ACTIONS else "none",
     )
 
 
@@ -581,6 +604,12 @@ def bot_icon(guild: Any) -> str | None:
     return str(getattr(avatar, "url", "") or "") or None
 
 
+def player_can_close() -> bool:
+    """Whether "That fixed it" closes the ticket straight away (AI_PLAYER_CLOSE, on by default) or only asks
+    staff to close it."""
+    return os.getenv("AI_PLAYER_CLOSE", "1").strip().lower() not in {"0", "false", "no", "off"}
+
+
 class AssistantReplyView(discord.ui.View):
     """Buttons under each assistant reply: the player says it is solved, or asks for a person."""
 
@@ -609,8 +638,19 @@ class AssistantReplyView(discord.ui.View):
         row = await self._owner_row(interaction)
         if row is None:
             return
-        await interaction.response.defer(ephemeral=True)
         db = self.tickets.db
+        if player_can_close():
+            db.mark_ticket_ai_handed_off(row["ticket_id"])
+            db.audit(row["guild_id"], row["ticket_id"], interaction.user.id, "ai_solved")
+            try:
+                await interaction.message.edit(view=None)
+            except (AttributeError, discord.DiscordException):
+                pass
+            await self.tickets.close(
+                interaction, "Solved with the AI helper — closed by the player", allow_owner=True
+            )
+            return
+        await interaction.response.defer(ephemeral=True)
         db.mark_ticket_ai_handed_off(row["ticket_id"])
         if row["status"] == "open" and db.request_ticket_close(row["ticket_id"], interaction.user.id):
             db.audit(row["guild_id"], row["ticket_id"], interaction.user.id, "ai_solved")
@@ -684,6 +724,7 @@ class TicketAssistant:
         self._waiting: dict[int, asyncio.Task] = {}
         self._again: set[int] = set()
         self.view_factory = None
+        self.action_view_factory = None  # kind -> the confirm buttons for an AI action (ai_actions.py)
         self.channels = ChannelKnowledge()  # what the server's own info channels say
         self._buttons: dict[int, Any] = {}  # channel id -> the AI reply that currently shows buttons
         self.model_override: str | None = None  # set when the configured model was retired by the provider
@@ -850,6 +891,7 @@ class TicketAssistant:
             if history.images
             else ""
         )
+        context += f"<available_actions>{', '.join(self.available_actions())}</available_actions>\n\n"
         if history.profile:
             context += f'<player_profile source="RCE bot">\n{history.profile}\n</player_profile>\n\n'
         if history.past:
@@ -860,6 +902,13 @@ class TicketAssistant:
             f'{context}<ticket category="{row["issue"]}" region="{row["region"]}" id="{row["ticket_id"]}" '
             f'server="{getattr(guild, "name", "")}">\n{history.text}\n</ticket>\n\n{ask}{pictures}'
         )
+
+    def available_actions(self) -> list[str]:
+        """The buttons the AI may offer: unlinking needs the RCE bot link (RCE_API_URL and RCE_API_KEY)."""
+        actions = ["close_ticket"]
+        if getattr(self.rce, "configured", False):
+            actions.append("unlink_account")
+        return actions
 
     def _server_context(self, guild: Any) -> str:
         guild_id = getattr(guild, "id", 0)
@@ -1031,6 +1080,14 @@ class TicketAssistant:
                 "ai_knowledge_gap",
                 json.dumps({"question": answer.unknown_question}),
             )
+        if answer.action != "none" and (answer.needs_staff or answer.action not in self.available_actions()):
+            if answer.action == "unlink_account" and not answer.needs_staff:
+                answer = replace(
+                    answer,
+                    needs_staff=True,
+                    staff_summary=answer.staff_summary or "The player wants their gamer tag unlinked.",
+                )
+            answer = replace(answer, action="none")
         if answer.needs_staff:
             self.db.mark_ticket_ai_handed_off(row["ticket_id"])
         kwargs: dict[str, Any] = {
@@ -1039,7 +1096,9 @@ class TicketAssistant:
             )
         }
         factory = view_factory or self.view_factory
-        if factory is not None and not answer.needs_staff:
+        if answer.action != "none" and self.action_view_factory is not None:
+            kwargs["view"] = self.action_view_factory(answer.action)
+        elif factory is not None and not answer.needs_staff:
             kwargs["view"] = factory()
         await self._clear_old_buttons(channel.id)
         try:
@@ -1059,6 +1118,7 @@ class TicketAssistant:
                     "needs_staff": answer.needs_staff,
                     "suggested_priority": answer.suggested_priority,
                     "images": len(history.images),
+                    "action": answer.action,
                 }
             ),
         )

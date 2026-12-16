@@ -1,9 +1,11 @@
 import asyncio
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import discord
 
@@ -443,7 +445,8 @@ class AiUpgradeTests(unittest.TestCase):
                 await view.solved.callback(owner)
                 self.assertIn("Glad that sorted it", owner.followup.messages[0])
 
-            asyncio.run(run())
+            with mock.patch.dict(os.environ, {"AI_PLAYER_CLOSE": "0"}):
+                asyncio.run(run())
             self.assertEqual(database.ticket(row["ticket_id"])["status"], "close_requested")
             self.assertIsNotNone(database.ticket_ai(row["ticket_id"])["handed_off_at"])
 
