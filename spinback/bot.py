@@ -218,6 +218,7 @@ class SpinBackBot(commands.Bot):
         self.poll_expiration_loop.start()
         self.giveaway_expiration_loop.start()
         self.wipe_announcer.start()
+        self.ai_followup_loop.start()
         self.weekly_report_loop.start()
         poll_command = self.tree.get_command("poll")
         if isinstance(poll_command, app_commands.Group):
@@ -357,6 +358,18 @@ class SpinBackBot(commands.Bot):
             return
         if posted:
             log.info("Posted %s weekly support report(s)", posted)
+
+    @tasks.loop(minutes=2)
+    async def ai_followup_loop(self):
+        """Check in once on players who went quiet after an AI answer."""
+        try:
+            await self.assistant.follow_up()
+        except Exception:
+            log.exception("AI follow-up check failed")
+
+    @ai_followup_loop.before_loop
+    async def before_ai_followup_loop(self):
+        await self.wait_until_ready()
 
     @tasks.loop(minutes=5)
     async def wipe_announcer(self):
