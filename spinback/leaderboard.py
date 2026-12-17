@@ -1,4 +1,4 @@
-"""/leaderboard: how each staff member did over the last 7 days.
+"""/staffboard: how each staff member did over the last 7 days.
 
 Per staff member: tickets closed, tickets claimed, the average rating on the tickets they held, how quickly
 they picked tickets up, and their hours on duty. Ranked by a simple score so helping players well counts

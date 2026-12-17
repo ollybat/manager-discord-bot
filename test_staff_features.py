@@ -170,7 +170,7 @@ class LeaderboardTests(unittest.TestCase):
 
 class CommandAccessTests(unittest.TestCase):
     def test_new_staff_commands_are_staff_only(self):
-        for name in ("duty", "leaderboard", "reply", "staffhub"):
+        for name in ("duty", "staffboard", "reply", "staffhub"):
             self.assertEqual(COMMAND_ACCESS[name], STAFF, name)
 
 

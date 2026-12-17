@@ -43,13 +43,12 @@ from .giveaways import (
     GiveawayService,
     register_giveaway_commands,
 )
-from .guides import build_choices, prefix_guide_lines
+from .guides import prefix_guide_lines
 from .health import HealthServer
 from .panels import panelize
 from .polls import (
     PollService,
     PollVoteView,
-    register_poll_commands,
 )
 from .rce import RceLink
 from .rules import RulesEditModal, RulesService
@@ -61,7 +60,6 @@ from .stats import (
     moderation_history_lines,
     note_lines,
     queue_overview,
-    timestamp_marker,
 )
 from .suggestions import SuggestionModal, SuggestionService, SuggestionVoteView, suggestion_line
 from .theme import BLUE, DANGER
@@ -93,11 +91,8 @@ from .views import (
 )
 from .welcomer import missing, send_welcome, welcome_embed
 from .wipes import (
-    WipeDashboardView,
     WipeService,
     announce_for_guilds,
-    parse_wipe_time,
-    wipe_sections,
 )
 
 # A harmless notice from inside discord.py (its own re.sub call) that Railway shows as a red "error".
@@ -254,31 +249,11 @@ class SpinBackBot(commands.Bot):
         log.info(
             "Command panels ready: %s command(s) now open a panel instead of asking for options", panelled
         )
-        poll_command = self.tree.get_command("poll")
-        if isinstance(poll_command, app_commands.Group):
-            poll_subcommands = ", ".join(sorted(command.name for command in poll_command.commands))
-            log.info("Poll command group ready for sync: /poll %s", poll_subcommands)
-        else:
-            log.error("Poll command group is missing from the runtime command tree")
         # Publish the global command tree during setup. Guild-specific stale
         # copies are cleared after the gateway is ready, when self.guilds is populated.
         try:
             synced = await self.tree.sync()
-            synced_poll = next(
-                (command for command in synced if command.name == "poll"),
-                None,
-            )
-            local_poll_subcommands = (
-                ", ".join(sorted(command.name for command in poll_command.commands))
-                if isinstance(poll_command, app_commands.Group)
-                else "missing from local tree"
-            )
-            log.info(
-                "Command startup sync complete: published %s global command(s), poll root=%s, local poll subcommands=%s",
-                len(synced),
-                "published" if synced_poll is not None else "missing from sync result",
-                local_poll_subcommands,
-            )
+            log.info("Command startup sync complete: published %s global command(s)", len(synced))
         except discord.HTTPException as error:
             if error.status == 429:
                 log.warning("Global command startup sync rate-limited; continuing startup")
@@ -426,7 +401,7 @@ class SpinBackBot(commands.Bot):
 
     @tasks.loop(minutes=5)
     async def inactivity_loop(self):
-        from datetime import datetime, timedelta
+        from datetime import datetime
 
         for guild in list(self.guilds):
             try:
@@ -646,12 +621,10 @@ setup_group = app_commands.Group(
 )
 welcomer_group = app_commands.Group(name="welcomer", description="Preview and test welcome messages")
 ticket_group = app_commands.Group(name="ticket", description="Work on support tickets")
-poll_group = app_commands.Group(name="poll", description="Create and run polls")
 giveaway_group = app_commands.Group(name="giveaway", description="Run giveaways")
 bot.tree.add_command(setup_group)
 bot.tree.add_command(welcomer_group)
 bot.tree.add_command(ticket_group)
-bot.tree.add_command(poll_group)
 bot.tree.add_command(giveaway_group)
 
 
@@ -974,7 +947,7 @@ async def duty_command(i: discord.Interaction):
     )
 
 
-@bot.tree.command(name="leaderboard", description="See how each staff member did over the last 7 days")
+@bot.tree.command(name="staffboard", description="See how each staff member did over the last 7 days")
 @app_commands.guild_only()
 @app_commands.default_permissions(manage_messages=True)
 async def staff_leaderboard(i: discord.Interaction):
@@ -1481,11 +1454,6 @@ async def prefix_help(ctx):
     await ctx.send(embed=guide)
 
 
-@bot.command(name="ping", help="Check that the bot answers.")
-async def prefix_ping(ctx):
-    await ctx.send(f"🏓 Pong! Gateway latency {round(bot.latency * 1000)} ms.")
-
-
 @bot.command(name="whois", help="Show a member's account age, join date, roles, and records.")
 async def prefix_whois(ctx, member: discord.Member):
     if not ctx.guild:
@@ -1537,151 +1505,6 @@ async def prefix_serverinfo(ctx):
         value="✅ All five staff roles are configured."
         if not missing
         else f"⚠️ Missing: {', '.join(missing)} — the server owner should run /setup roles.",
-        inline=False,
-    )
-    await ctx.send(embed=detail)
-
-
-@bot.command(name="warn", help="Record a moderation warning (staff only).")
-async def prefix_warn(ctx, member: discord.Member, *, reason: str):
-    if not await _require_staff_prefix(ctx):
-        return
-    problem = _hierarchy_error(ctx.guild, ctx.author, member, ctx.guild.me)
-    if problem and "bot role" not in problem:
-        return await ctx.send(problem)
-    body = discord.utils.escape_markdown(reason)[:450]
-    bot.database.audit(ctx.guild.id, ctx.channel.id, ctx.author.id, "warn", f"member={member.id}; {body}")
-    await ctx.send(
-        embed=embed(
-            "💙 Warning recorded", f"⚠️ A warning was recorded for {member.mention}.\n\n**Reason:** {body}"
-        )
-    )
-
-
-@bot.command(name="timeout", help="Time a member out for 1 minute to 28 days (staff only).")
-async def prefix_timeout(ctx, member: discord.Member, minutes: int, *, reason: str = "No reason provided"):
-    if not await _require_staff_prefix(ctx):
-        return
-    problem = _hierarchy_error(ctx.guild, ctx.author, member, ctx.guild.me)
-    if problem:
-        return await ctx.send(problem)
-    if not 1 <= minutes <= 40320:
-        return await ctx.send("❌ Timeout length must be between 1 and 40320 minutes (28 days).")
-    body = discord.utils.escape_markdown(reason)[:450]
-    try:
-        await member.timeout(
-            discord.utils.utcnow() + timedelta(minutes=minutes), reason=f"{reason} • Moderator: {ctx.author}"
-        )
-    except discord.Forbidden:
-        return await ctx.send("❌ Discord denied the timeout. Check Moderate Members and role hierarchy.")
-    bot.database.audit(
-        ctx.guild.id,
-        ctx.channel.id,
-        ctx.author.id,
-        "timeout",
-        f"member={member.id}; minutes={minutes}; {body}",
-    )
-    await ctx.send(
-        embed=embed(
-            "💙 Member timed out",
-            f"⏳ {member.mention} was timed out for **{minutes} minute(s)**.\n\n**Reason:** {body}",
-        )
-    )
-
-
-@bot.command(name="untimeout", help="End a member's timeout early (staff only).")
-async def prefix_untimeout(ctx, member: discord.Member, *, reason: str = "No reason provided"):
-    if not await _require_staff_prefix(ctx):
-        return
-    if member.timed_out_until is None:
-        return await ctx.send("ℹ️ That member is not timed out right now.")
-    if member.id == ctx.author.id or member.id == ctx.guild.owner_id:
-        return await ctx.send("❌ You cannot change your own timeout or the server owner's.")
-    try:
-        await member.timeout(None, reason=f"{reason} • Moderator: {ctx.author}")
-    except discord.Forbidden:
-        return await ctx.send("❌ Discord denied the change. Check Moderate Members and role hierarchy.")
-    body = discord.utils.escape_markdown(reason)[:450]
-    bot.database.audit(
-        ctx.guild.id, ctx.channel.id, ctx.author.id, "untimeout", f"member={member.id}; {body}"
-    )
-    await ctx.send(
-        embed=embed("💙 Timeout lifted", f"🔓 {member.mention} can talk again.\n\n**Reason:** {body}")
-    )
-
-
-@bot.command(name="kick", help="Remove a member with a recorded reason (staff only).")
-async def prefix_kick(ctx, member: discord.Member, *, reason: str = "No reason provided"):
-    if not await _require_staff_prefix(ctx):
-        return
-    problem = _hierarchy_error(ctx.guild, ctx.author, member, ctx.guild.me)
-    if problem:
-        return await ctx.send(problem)
-    body = discord.utils.escape_markdown(reason)[:450]
-    try:
-        await member.kick(reason=f"{reason} • Moderator: {ctx.author}")
-    except discord.Forbidden:
-        return await ctx.send("❌ Discord denied the kick. Check Kick Members and role hierarchy.")
-    bot.database.audit(ctx.guild.id, ctx.channel.id, ctx.author.id, "kick", f"member={member.id}; {body}")
-    await ctx.send(
-        embed=embed(
-            "💙 Member kicked", f"✅ {member.mention} was removed from the server.\n\n**Reason:** {body}"
-        )
-    )
-
-
-@bot.command(name="ban", help="Ban a member with a recorded reason (staff only).")
-async def prefix_ban(ctx, member: discord.Member, *, reason: str = "No reason provided"):
-    if not await _require_staff_prefix(ctx):
-        return
-    problem = _hierarchy_error(ctx.guild, ctx.author, member, ctx.guild.me)
-    if problem:
-        return await ctx.send(problem)
-    body = discord.utils.escape_markdown(reason)[:450]
-    try:
-        await member.ban(reason=f"{reason} • Moderator: {ctx.author}", delete_message_seconds=0)
-    except discord.Forbidden:
-        return await ctx.send("❌ Discord denied the ban. Check Ban Members and role hierarchy.")
-    bot.database.audit(ctx.guild.id, ctx.channel.id, ctx.author.id, "ban", f"member={member.id}; {body}")
-    await ctx.send(
-        embed=embed(
-            "💙 Member banned", f"🔨 {member.mention} was banned from the server.\n\n**Reason:** {body}"
-        )
-    )
-
-
-@bot.command(name="unban", help="Lift a ban by user ID (staff only).")
-async def prefix_unban(ctx, user_id: int, *, reason: str = "No reason provided"):
-    if not await _require_staff_prefix(ctx):
-        return
-    try:
-        entry = await ctx.guild.fetch_ban(discord.Object(id=int(user_id)))
-    except discord.NotFound:
-        return await ctx.send("ℹ️ That user is not banned in this server.")
-    except discord.Forbidden:
-        return await ctx.send("❌ I cannot read the ban list. Check the Ban Members permission.")
-    try:
-        await ctx.guild.unban(entry.user, reason=f"{reason} • Moderator: {ctx.author}")
-    except discord.Forbidden:
-        return await ctx.send("❌ Discord denied the unban. Check the Ban Members permission.")
-    body = discord.utils.escape_markdown(reason)[:450]
-    bot.database.audit(
-        ctx.guild.id, ctx.channel.id, ctx.author.id, "unban", f"member={entry.user.id}; {body}"
-    )
-    await ctx.send(
-        embed=embed("💙 Ban lifted", f"♻️ {entry.user} can join the server again.\n\n**Reason:** {body}")
-    )
-
-
-@bot.command(name="modlog", help="Show a member's recorded moderation history (staff only).")
-async def prefix_modlog(ctx, member: discord.Member):
-    if not await _require_staff_prefix(ctx):
-        return
-    rows = bot.database.member_history(ctx.guild.id, member.id)
-    detail = embed("🧾 Moderation history", f"Recorded actions against {member.mention}, newest first.")
-    detail.add_field(
-        name=f"Records ({len(rows)})",
-        value="\n".join(moderation_history_lines(rows)) or "Nothing recorded for this member.",
         inline=False,
     )
     await ctx.send(embed=detail)
@@ -1813,31 +1636,6 @@ async def prefix_clear(ctx, count: int | None = None, *, reason: str = "No reaso
 
     view = ConfirmView(confirmed, author_id=ctx.author.id, confirm_label="Delete everything")
     view.message = await ctx.send(embed=prompt, view=view)
-
-
-@bot.command(name="slowmode", help="Set this channel's slowmode in seconds (staff only, 0 disables).")
-async def prefix_slowmode(ctx, seconds: int, *, reason: str = "No reason provided"):
-    if not await _require_staff_prefix(ctx):
-        return
-    if not isinstance(ctx.channel, discord.TextChannel):
-        return await ctx.send("❌ Slowmode needs a normal text channel.")
-    if not 0 <= seconds <= 21600:
-        return await ctx.send(
-            "❌ Slowmode must be between 0 and 21600 seconds (6 hours). Use 0 to turn it off."
-        )
-    try:
-        await ctx.channel.edit(slowmode_delay=seconds, reason=f"{reason} • Moderator: {ctx.author}")
-    except (discord.Forbidden, discord.HTTPException):
-        return await ctx.send("❌ I cannot change this channel's slowmode. Check Manage Channels.")
-    bot.database.audit(
-        ctx.guild.id,
-        ctx.channel.id,
-        ctx.author.id,
-        "slowmode",
-        f"seconds={seconds}; {discord.utils.escape_markdown(reason)[:400]}",
-    )
-    state = "turned off" if seconds == 0 else f"set to **{seconds}** second(s)"
-    await ctx.send(embed=embed("🐌 Slowmode updated", f"Slowmode in {ctx.channel.mention} is now {state}."))
 
 
 @setup_group.command(name="roles", description="Choose the five staff roles")
@@ -2127,189 +1925,6 @@ async def ticket_remove(i: discord.Interaction, user: discord.Member):
         i.guild.id, row["ticket_id"], i.user.id, "member_removed", json.dumps({"member_id": user.id})
     )
     await i.followup.send(f"✅ Removed {user.mention} from this ticket.", ephemeral=True)
-
-
-wipe_group = app_commands.Group(name="wipe", description="Plan and announce wipes")
-bot.tree.add_command(wipe_group)
-
-
-def _wipe_embed(title: str, rows: list, empty: str):
-    """Shared listing embed for the wipe commands and the !wipe prefix command."""
-    upcoming, past, hidden = wipe_sections(rows)
-    result = embed(
-        title,
-        f"**{len(rows)}** wipe{'s' if len(rows) != 1 else ''} on file. Times below follow each member's own timezone.",
-    )
-    result.add_field(name="Next wipes", value="\n".join(upcoming) or empty, inline=False)
-    if past:
-        result.add_field(name="Already wiped", value="\n".join(past), inline=False)
-    if hidden:
-        result.set_footer(text=f"…and {hidden} more not shown. Raise the limit to see them.")
-    return result
-
-
-@wipe_group.command(name="config", description="Open the wipe settings")
-@app_commands.default_permissions(manage_guild=True)
-@app_commands.guild_only()
-@admin()
-async def wipe_config(i: discord.Interaction):
-    if not i.guild:
-        return await i.response.send_message("❌ The wipe panel only works inside a server.", ephemeral=True)
-    view = WipeDashboardView(bot.wipes, i.guild.id, i.user.id, i.guild)
-    await i.response.send_message(embed=view.panel(), view=view, ephemeral=True)
-
-
-@wipe_group.command(name="add", description="Schedule a wipe")
-@app_commands.default_permissions(manage_guild=True)
-@app_commands.guild_only()
-@admin()
-@app_commands.describe(
-    region="Region code such as EU or NA",
-    when="When the wipe happens: +3h, 2026-12-01 18:00 (UTC), or a Unix timestamp",
-    title="What this wipe is, for example Weekly wipe",
-)
-async def wipe_add(i: discord.Interaction, region: str, when: str, title: str):
-    if not i.guild:
-        return await i.response.send_message(
-            "❌ Wipes can only be scheduled inside a server.", ephemeral=True
-        )
-    try:
-        row = bot.wipes.schedule(i.guild.id, region=region, title=title, when_text=when, actor_id=i.user.id)
-    except ValueError as error:
-        return await i.response.send_message(f"❌ {error}", ephemeral=True)
-    moment = parse_wipe_time(row["scheduled_at"])
-    stamp = f"<t:{int(moment.timestamp())}:F>" if moment else "soon"
-    result = embed(
-        "🌍 Wipe scheduled",
-        f"**{row['title']}** for {row['region']} at {stamp} ({row['wipe_id']}).\n\nPost it with /wipe announce, or let automatic posting handle it.",
-    )
-    result.set_footer(text="Members can read the schedule with /wipe list or !wipe.")
-    await i.response.send_message(embed=result, ephemeral=True)
-
-
-@wipe_group.command(name="list", description="Show scheduled wipes")
-@app_commands.guild_only()
-@app_commands.default_permissions(manage_messages=True)
-@app_commands.describe(limit="How many wipes to show (1–50)")
-async def wipe_list(i: discord.Interaction, limit: app_commands.Range[int, 1, 50] = 15):
-    if not i.guild:
-        return await i.response.send_message("❌ Wipe schedules only exist inside a server.", ephemeral=True)
-    rows = bot.wipes.listing(i.guild.id, limit=int(limit))
-    await i.response.send_message(
-        embed=_wipe_embed(
-            f"🌍 Wipe schedule — {i.guild.name}",
-            rows,
-            "Nothing is scheduled yet. Staff can add one with /wipe add.",
-        ),
-        ephemeral=True,
-    )
-
-
-@wipe_group.command(name="remove", description="Delete a scheduled wipe")
-@app_commands.default_permissions(manage_guild=True)
-@app_commands.guild_only()
-@admin()
-@app_commands.describe(wipe_id="Start typing to pick a scheduled wipe, or paste its ID")
-async def wipe_remove(i: discord.Interaction, wipe_id: str):
-    if not i.guild:
-        return await i.response.send_message("❌ Wipes can only be managed inside a server.", ephemeral=True)
-    row = bot.database.wipe(i.guild.id, wipe_id)
-    if not row:
-        return await i.response.send_message(
-            "⚠️ I could not find that wipe in this server. Pick one from the autocomplete list.",
-            ephemeral=True,
-        )
-
-    async def confirmed(interaction: discord.Interaction) -> None:
-        removed = bot.wipes.cancel(i.guild.id, row["wipe_id"], interaction.user.id)
-        if not removed:
-            return await interaction.response.edit_message(
-                embed=embed("⚠️ Already gone", "That wipe was removed before this button was pressed."),
-                view=None,
-            )
-        await interaction.response.edit_message(
-            embed=embed(
-                "🗑️ Wipe removed", f"**{removed['title']}** ({removed['wipe_id']}) is no longer scheduled."
-            ),
-            view=None,
-        )
-
-    prompt = embed(
-        "🗑️ Delete this wipe?",
-        f"**{row['title']}** for {row['region']}, scheduled {timestamp_marker(row['scheduled_at'])} ({row['wipe_id']}).\n\nThis cannot be undone.",
-    )
-    prompt.set_footer(text="Only you can answer this prompt, and it expires after 90 seconds.")
-    view = ConfirmView(confirmed, author_id=i.user.id, confirm_label="Delete this wipe")
-    await i.response.send_message(embed=prompt, view=view, ephemeral=True)
-    view.message = await i.original_response()
-
-
-@wipe_remove.autocomplete("wipe_id")
-async def wipe_remove_autocomplete(i: discord.Interaction, current: str):
-    if not i.guild:
-        return []
-    return [
-        app_commands.Choice(name=label, value=value)
-        for label, value in build_choices(
-            bot.database.wipes(i.guild.id, limit=25),
-            ("region", "title", "scheduled_at"),
-            "wipe_id",
-            current,
-        )
-    ]
-
-
-@wipe_group.command(name="announce", description="Announce a wipe now")
-@app_commands.default_permissions(manage_guild=True)
-@app_commands.guild_only()
-@admin()
-@app_commands.describe(wipe_id="Start typing to pick a wipe, or paste its ID")
-async def wipe_announce(i: discord.Interaction, wipe_id: str):
-    if not i.guild:
-        return await i.response.send_message(
-            "❌ Wipes can only be announced inside a server.", ephemeral=True
-        )
-    row = bot.database.wipe(i.guild.id, wipe_id)
-    if not row:
-        return await i.response.send_message(
-            "⚠️ I could not find that wipe in this server. Pick one from the autocomplete list.",
-            ephemeral=True,
-        )
-    await i.response.defer(ephemeral=True)
-    result = await bot.wipes.announce_one(i.guild, row, actor_id=i.user.id)
-    await i.followup.send(result["message"], ephemeral=True)
-
-
-@wipe_announce.autocomplete("wipe_id")
-async def wipe_announce_autocomplete(i: discord.Interaction, current: str):
-    if not i.guild:
-        return []
-    return [
-        app_commands.Choice(name=label, value=value)
-        for label, value in build_choices(
-            bot.database.wipes(i.guild.id, limit=25),
-            ("region", "title", "scheduled_at"),
-            "wipe_id",
-            current,
-        )
-    ]
-
-
-@bot.command(name="wipe", help="Show every wipe this server has scheduled (staff only).")
-async def prefix_wipe(ctx, limit: int = 15):
-    if not ctx.guild:
-        return await ctx.send("❌ Wipe schedules only exist inside a server.")
-    if not await _require_staff_prefix(ctx):
-        return
-    count = max(1, min(int(limit), 50))
-    rows = bot.wipes.listing(ctx.guild.id, limit=count)
-    await ctx.send(
-        embed=_wipe_embed(
-            f"🌍 Wipe schedule — {ctx.guild.name}",
-            rows,
-            "Nothing is scheduled yet. Staff can add one with /wipe add.",
-        )
-    )
 
 
 info_group = app_commands.Group(name="info", description="Server, member and bot info")
@@ -2935,9 +2550,6 @@ async def ai_status(i: discord.Interaction):
 
 register_giveaway_commands(bot, giveaway_group, admin=admin)
 bot.community_offers = register_community_commands(bot, admin=admin, staff=staff)
-
-
-register_poll_commands(bot, poll_group, admin=admin, privileged=_privileged)
 
 
 @bot.event
