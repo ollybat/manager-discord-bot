@@ -13,11 +13,12 @@ from types import SimpleNamespace
 import discord
 
 from . import logo, reply_tracker
-from .ai import handover_embed
+from .ai import AUTO_CLOSE_REASON, auto_close_enabled, handover_embed, strip_mentions, wants_close
 from .database import Database
 from .embeds import embed, feedback_embed, inactivity_indicator, ticket_archive_embed, ticket_embed
 from .player_updates import PlayerUpdates
 from .player_updates import enabled as dms_enabled
+from .theme import CYAN
 from .utils import (
     DEFAULT_PRIORITY,
     TICKET_REGION_VALUES,
@@ -213,7 +214,16 @@ class TicketService:
         - The owner chatting gets the automatic AI reply.
         - The first staff message claims an unclaimed ticket and makes the AI step back.
         """
-        is_staff = staff_member(message.author, self.db)
+        is_owner = message.author.id == row["owner_id"]
+        # In their own ticket the owner is the player, even when they are also staff.
+        is_staff = staff_member(message.author, self.db) and not is_owner
+        if (
+            is_owner
+            and auto_close_enabled()
+            and wants_close(strip_mentions(getattr(message, "content", "") or ""))
+        ):
+            _spawn(self.close_on_request(message.channel, row))
+            return
         if self.assistant is not None and bot_was_tagged(message):
             if self.assistant.can_answer_mention(row):
                 _spawn(
@@ -222,7 +232,7 @@ class TicketService:
                     )
                 )
             return
-        if message.author.id == row["owner_id"]:
+        if is_owner:
             self.updates.owner_wrote(row["ticket_id"])
             reply_tracker.player_wrote(self.db, row)
             self.start_assistant(message.channel, row)
@@ -237,6 +247,42 @@ class TicketService:
         if self.assistant is not None and self.assistant.can_reply(row):
             self.db.set_ticket_ai_paused(row["ticket_id"], True)
             self.db.audit(row["guild_id"], row["ticket_id"], message.author.id, "ai_paused_staff_replied")
+
+    async def close_on_request(self, channel, row) -> None:
+        """The owner asked to close or delete their ticket: say goodbye and close it (the usual archive)."""
+        fresh = self.db.ticket_by_channel(channel.id)
+        if fresh is None or fresh["status"] not in {"open", "close_requested"}:
+            return
+        self.db.audit(row["guild_id"], row["ticket_id"], int(row["owner_id"]), "ai_auto_closed")
+        box = discord.Embed(
+            description="👋 No problem, closing your ticket now. Thanks for reaching out, and good luck out there!",
+            colour=CYAN,
+        )
+        try:
+            await channel.send(embed=box, allowed_mentions=discord.AllowedMentions.none())
+        except discord.DiscordException:
+            log.warning("Could not post the goodbye in %s", channel.id)
+        try:
+            await self.close_system(channel.guild, channel, AUTO_CLOSE_REASON)
+        except Exception:
+            log.exception("Could not close ticket %s at the owner's request", row["ticket_id"])
+        after = self.db.ticket_by_channel(channel.id)
+        if after is not None and after["status"] in {"open", "close_requested"}:
+            log.warning(
+                "Ticket %s is still open after the owner asked to close it (is the ticket logs channel set "
+                "in /dashboard, and can the bot post there and delete this channel?)",
+                row["ticket_id"],
+            )
+            try:
+                await channel.send(
+                    "⚠️ I couldn't close this ticket by myself. Staff have been asked to close it.",
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+                await self.notify_staff(
+                    channel.guild, channel, row["ticket_id"], notice="The player asked to close this ticket"
+                )
+            except Exception:
+                log.warning("Could not tell staff that ticket %s should be closed", row["ticket_id"])
 
     def waiting_since(self, row):
         """When this ticket started waiting for a person, or None while nobody needs to step in yet
