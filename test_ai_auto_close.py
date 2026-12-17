@@ -71,3 +71,132 @@ class AutoCloseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CloseRequestTests(unittest.TestCase):
+    def test_clear_requests_match_and_questions_do_not(self):
+        from spinback.ai import wants_close
+
+        for text in ("please delete my ticket", "get rid of it", "close it", "can you close my ticket?"):
+            self.assertTrue(wants_close(text), text)
+        for text in ("how do I close a ticket", "close this door", "why did you close my ticket", "my base"):
+            self.assertFalse(wants_close(text), text)
+
+    def _service(self, tmp):
+        from spinback.tickets import TicketService
+
+        database = make_db(tmp)
+        database.set_ai_settings(1, enabled=True, actor_id=1)
+        service = TicketService(database, TicketAssistant(database, settings=settings()))
+        closing = []
+
+        async def close_on_request(channel, row):
+            closing.append(channel)
+
+        service.close_on_request = close_on_request
+        service.start_assistant = lambda *args, **kwargs: None
+        return database, service, closing
+
+    def _message(self, author_id, text, staff=False):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            author=SimpleNamespace(id=author_id), channel="chan", content=text, mentions=[]
+        )
+
+    def test_owner_asking_closes_even_when_they_are_staff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database, service, closing = self._service(tmp)
+            row = open_ticket(database)
+
+            async def go():
+                with mock.patch("spinback.tickets.staff_member", lambda member, db: True):
+                    service.on_ticket_message(self._message(7, "please delete my ticket"), row)
+                await asyncio.sleep(0)
+
+            asyncio.run(go())
+            self.assertEqual(closing, ["chan"])
+            self.assertIsNone(database.ticket(row["ticket_id"])["claimed_by"])
+
+    def test_others_asking_do_not_close(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database, service, closing = self._service(tmp)
+            row = open_ticket(database)
+
+            async def go():
+                service.on_ticket_message(self._message(55, "close this ticket"), row)
+                await asyncio.sleep(0)
+
+            asyncio.run(go())
+            self.assertEqual(closing, [])
+
+    def test_switched_off_means_no_fast_close(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database, service, closing = self._service(tmp)
+            row = open_ticket(database)
+
+            async def go():
+                with mock.patch.dict(os.environ, {"AI_AUTO_CLOSE": "0"}):
+                    service.on_ticket_message(self._message(7, "close it"), row)
+                await asyncio.sleep(0)
+
+            asyncio.run(go())
+            self.assertEqual(closing, [])
+
+
+class CloseOnRequestTests(unittest.TestCase):
+    def test_says_goodbye_then_closes_once(self):
+        from types import SimpleNamespace
+
+        from spinback.tickets import TicketService
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = make_db(tmp)
+            row = open_ticket(database)
+            service = TicketService(database)
+            calls = []
+
+            async def close_system(guild, channel, reason):
+                calls.append(reason)
+                database.update_ticket(row["ticket_id"], status="closed")
+
+            service.close_system = close_system
+            sent = []
+
+            async def send(**kwargs):
+                sent.append(kwargs["embed"].description)
+
+            channel = SimpleNamespace(id=row["channel_id"], guild=SimpleNamespace(id=1), send=send)
+            asyncio.run(service.close_on_request(channel, row))
+            self.assertIn("closing your ticket", sent[0])
+            self.assertEqual(calls, [AUTO_CLOSE_REASON])
+            self.assertTrue(database.has_audit(row["ticket_id"], "ai_auto_closed"))
+
+    def test_tells_staff_when_the_close_fails(self):
+        from types import SimpleNamespace
+
+        from spinback.tickets import TicketService
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = make_db(tmp)
+            row = open_ticket(database)
+            service = TicketService(database)
+            notices = []
+
+            async def close_system(guild, channel, reason):
+                return None  # e.g. no logs channel: nothing happens
+
+            async def notify_staff(guild, channel, ticket_id, notice=""):
+                notices.append(notice)
+
+            service.close_system = close_system
+            service.notify_staff = notify_staff
+            sent = []
+
+            async def send(content=None, **kwargs):
+                sent.append(content or kwargs["embed"].description)
+
+            channel = SimpleNamespace(id=row["channel_id"], guild=SimpleNamespace(id=1), send=send)
+            asyncio.run(service.close_on_request(channel, row))
+            self.assertIn("couldn't close", sent[-1])
+            self.assertEqual(notices, ["The player asked to close this ticket"])

@@ -616,6 +616,26 @@ def bot_icon(guild: Any) -> str | None:
 AUTO_CLOSE_REASON = "Closed by the AI helper because the player asked"
 
 
+_CLOSE_VERB = r"(?:close|delete|remove|end|shut|finish|cancel|get\s+rid\s+of|bin|lock)"
+_CLOSE_SHORT = re.compile(
+    rf"^\s*(?:pls|please|plz|can\s+you|could\s+you|u\s+can|you\s+can)?\s*{_CLOSE_VERB}"
+    r"\s*(?:it|this|that|ticket|the\s+ticket|my\s+ticket|this\s+ticket|it\s+now)?"
+    r"\s*(?:now|pls|please|plz|thanks|thank\s+you|ty|thx)?\s*[.!]*\s*$",
+    re.IGNORECASE,
+)
+_CLOSE_TICKET = re.compile(rf"\b{_CLOSE_VERB}\b[^.?!\n]{{0,25}}\bticket\b", re.IGNORECASE)
+_HOW_QUESTION = re.compile(r"^\s*(?:how|why|when|what|where|who|do\s+i|can\s+i|is\s+there)\b", re.IGNORECASE)
+
+
+def wants_close(text: str) -> bool:
+    """Whether a player's message clearly asks for their ticket to be closed ("please delete my ticket",
+    "close it", "get rid of this ticket"), and not a question about how tickets work."""
+    text = " ".join(str(text or "").split())
+    if not text or len(text) > 200 or _HOW_QUESTION.search(text):
+        return False
+    return bool(_CLOSE_SHORT.match(text) or _CLOSE_TICKET.search(text))
+
+
 def auto_close_enabled() -> bool:
     """Whether the AI closes a ticket by itself when its owner asks it to (AI_AUTO_CLOSE, on by default).
     Off, the AI shows a Close ticket button instead."""
@@ -1336,14 +1356,22 @@ class TicketAssistant:
                 return False
             if not from_staff:
                 answer = await self._handle_mocking(channel, message.author, row, answer)
+            view = None
+            if from_staff or answer.needs_staff or answer.action not in self.available_actions():
+                answer = replace(answer, action="none")
+            elif answer.action != "none" and self.action_view_factory is not None:
+                view = self.action_view_factory(answer.action)
             try:
-                await message.reply(
-                    embed=assistant_embed(
+                kwargs: dict[str, Any] = {
+                    "embed": assistant_embed(
                         answer.reply, handed_off=answer.needs_staff, icon_url=bot_icon(channel.guild)
                     ),
-                    mention_author=False,
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
+                    "mention_author": False,
+                    "allowed_mentions": discord.AllowedMentions.none(),
+                }
+                if view is not None:
+                    kwargs["view"] = view
+                await message.reply(**kwargs)
             except discord.DiscordException:
                 log.exception("Could not post the tagged AI reply in channel %s", channel.id)
                 return False
