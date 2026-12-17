@@ -12,7 +12,17 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from . import ai_learning, ai_providers, channel_knowledge, logo, reply_tracker, weekly_report
+from . import (
+    ai_learning,
+    ai_providers,
+    channel_knowledge,
+    duty,
+    leaderboard,
+    logo,
+    reply_tracker,
+    saved_replies,
+    weekly_report,
+)
 from .ai import AssistantReplyView, TicketAssistant
 from .ai_actions import AiActionView
 from .brand import BRAND_NAME, BRAND_SHORT, RULES_SECTIONS
@@ -41,7 +51,7 @@ from .polls import (
 )
 from .rce import RceLink
 from .rules import RulesEditModal, RulesService
-from .staff_hub import StaffHubView
+from .staff_hub import StaffHubView, duty_message
 from .stats import (
     collect as collect_ticket_stats,
 )
@@ -53,7 +63,7 @@ from .stats import (
 )
 from .suggestions import SuggestionModal, SuggestionService, SuggestionVoteView, suggestion_line
 from .theme import BLUE, DANGER
-from .ticket_tools import TicketControls
+from .ticket_tools import TicketControls, post_as_staff
 from .tickets import ReimburseModal, TicketService, bot_was_tagged, claim
 from .utils import (
     PRIORITIES,
@@ -928,6 +938,72 @@ async def staff_hub(i: discord.Interaction):
     """Everything a staff member needs before picking up work, on one private panel."""
     view = StaffHubView(bot.database, bot.tickets, i.user.id)
     await i.response.send_message(embed=view.render(i.guild), view=view, ephemeral=True)
+
+
+@bot.tree.command(
+    name="duty", description="Go on or off duty, so ticket pings come to the staff who are around"
+)
+@app_commands.guild_only()
+@app_commands.default_permissions(manage_messages=True)
+async def duty_command(i: discord.Interaction):
+    """Clock on or off. While anyone is on duty, staff pings go to them instead of every staff role."""
+    on, minutes = duty.toggle(bot.database, i.guild.id, i.user.id)
+    current = duty.on_duty(bot.database, i.guild.id)
+    team = ", ".join(f"<@{user_id}>" for user_id, _ in current[:10]) or "nobody"
+    await i.response.send_message(
+        f"{duty_message(on, minutes)}\n-# On duty now: {team}",
+        ephemeral=True,
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
+@bot.tree.command(name="leaderboard", description="See how each staff member did over the last 7 days")
+@app_commands.guild_only()
+@app_commands.default_permissions(manage_messages=True)
+async def staff_leaderboard(i: discord.Interaction):
+    """Closes, claims, ratings, pick-up speed and duty hours for every staff member this week."""
+    rows = leaderboard.collect(bot.database, i.guild.id, ignore={bot.user.id} if bot.user else None)
+    await i.response.send_message(
+        embed=leaderboard.leaderboard_embed(i.guild, rows, i.user.id),
+        ephemeral=True,
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
+@bot.tree.command(name="reply", description="Send one of the server's saved replies in this ticket")
+@app_commands.guild_only()
+@app_commands.default_permissions(manage_messages=True)
+@app_commands.describe(name="The saved reply to send")
+async def saved_reply(i: discord.Interaction, name: str):
+    """Post a saved reply under your name; {player} and {staff} are filled in."""
+    row = bot.database.ticket_by_channel(i.channel_id) if i.channel_id else None
+    if row is None or row["status"] not in ("open", "close_requested"):
+        await i.response.send_message(
+            "⚠️ Use `/reply` inside an open ticket. Add or change saved replies from the ticket's "
+            "**Staff tools → Saved replies**.",
+            ephemeral=True,
+        )
+        return
+    body = saved_replies.get_reply(bot.database, i.guild.id, name)
+    if body is None:
+        await i.response.send_message(
+            f"⚠️ There's no saved reply called **{name[:60]}**. Pick one from the list.", ephemeral=True
+        )
+        return
+    await post_as_staff(bot.tickets, i, saved_replies.fill(body, row["owner_id"], i.user.display_name))
+    await i.response.send_message(f"✅ Sent **{name[:60]}**.", ephemeral=True)
+
+
+@saved_reply.autocomplete("name")
+async def saved_reply_autocomplete(i: discord.Interaction, current: str):
+    if not i.guild:
+        return []
+    needle = (current or "").strip().lower()
+    return [
+        app_commands.Choice(name=name[:100], value=name[:100])
+        for name, body in saved_replies.all_replies(bot.database, i.guild.id)
+        if not needle or needle in name.lower() or needle in body.lower()
+    ][:25]
 
 
 @bot.tree.command(name="dashboard", description="Open the server setup dashboard")

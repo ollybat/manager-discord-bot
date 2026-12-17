@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import discord
 
-from . import logo, reply_tracker
+from . import duty, logo, reply_tracker
 from .ai import AUTO_CLOSE_REASON, auto_close_enabled, handover_embed, strip_mentions, wants_close
 from .database import Database
 from .embeds import embed, feedback_embed, inactivity_indicator, ticket_archive_embed, ticket_embed
@@ -714,6 +714,18 @@ class TicketService:
                 if created is not None:
                     await self.post_queue_position(channel, created)
 
+    def duty_members(self, guild: discord.Guild) -> list[discord.Member]:
+        """Staff on duty who are still in the server (none when DUTY_PINGS=0)."""
+        if not duty.pings_enabled():
+            return []
+        try:
+            current = duty.on_duty(self.db, guild.id)
+        except Exception:
+            log.exception("Could not read who is on duty in %s", guild.id)
+            return []
+        members = [guild.get_member(user_id) for user_id, _ in current]
+        return [member for member in members if member is not None]
+
     async def notify_staff(
         self,
         guild: discord.Guild,
@@ -722,17 +734,23 @@ class TicketService:
         notice: str = "A support ticket needs attention",
         embed: discord.Embed | None = None,
     ) -> bool:
-        """Ping configured permission roles without mentioning arbitrary members (with an optional card)."""
-        roles = [guild.get_role(role_id) for role_id in self.db.configured_permission_role_ids(guild.id)]
-        roles = [role for role in roles if role]
-        if not roles:
-            return False
+        """Ping the on-duty staff, or the configured staff roles when nobody is on duty (with an optional card)."""
+        on_duty = self.duty_members(guild)
+        if on_duty:
+            mentions = " ".join(member.mention for member in on_duty)
+            allowed = discord.AllowedMentions(roles=False, users=on_duty, everyone=False)
+        else:
+            roles = [guild.get_role(role_id) for role_id in self.db.configured_permission_role_ids(guild.id)]
+            roles = [role for role in roles if role]
+            if not roles:
+                return False
+            mentions = " ".join(role.mention for role in roles)
+            allowed = discord.AllowedMentions(roles=True)
 
-        mentions = " ".join(role.mention for role in roles)
         message = f"📣 {mentions} — {notice} (ticket **{ticket_id}**)."
         try:
             extra = {"embed": embed} if embed is not None else {}
-            await channel.send(message, allowed_mentions=discord.AllowedMentions(roles=True), **extra)
+            await channel.send(message, allowed_mentions=allowed, **extra)
             return True
         except discord.DiscordException as error:
             log.warning("Staff notification failed for ticket %s: %s", ticket_id, error)

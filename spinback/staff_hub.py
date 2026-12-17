@@ -12,6 +12,7 @@ from typing import Any
 
 import discord
 
+from . import duty, leaderboard
 from .brand import BRAND_FOOTER, BRAND_NAME
 from .theme import BLUE
 
@@ -49,6 +50,7 @@ class HubData:
     ai_handovers: int = 0
     rating_average: float | None = None
     rating_count: int = 0
+    on_duty: list[tuple[int, datetime]] = field(default_factory=list)
 
 
 def collect(database: Any, tickets: Any, guild_id: int, user_id: int, now: datetime) -> HubData:
@@ -85,6 +87,7 @@ def collect(database: Any, tickets: Any, guild_id: int, user_id: int, now: datet
         ).fetchone()
     if rating and rating[1]:
         data.rating_average, data.rating_count = float(rating[0]), int(rating[1])
+    data.on_duty = duty.on_duty(database, guild_id, now)
     return data
 
 
@@ -135,6 +138,15 @@ def hub_embed(guild: Any, data: HubData, now: datetime) -> discord.Embed:
         f"⭐ {data.rating_average:.1f}/5 from {data.rating_count}" if data.rating_count else "No ratings yet"
     )
     box.add_field(name="💬 Ratings, last 7 days", value=rating, inline=True)
+    if data.on_duty:
+        people = [f"<@{user_id}> · {ago(since, now)}" for user_id, since in data.on_duty[:8]]
+        box.add_field(name=f"🟢 On duty ({len(data.on_duty)})", value="\n".join(people), inline=False)
+    else:
+        box.add_field(
+            name="🟢 On duty",
+            value="Nobody is on duty, so staff pings go to the staff roles. Press **Go on duty** to take them.",
+            inline=False,
+        )
     box.set_footer(text=f"{BRAND_FOOTER} · only you can see this")
     return box
 
@@ -153,3 +165,27 @@ class StaffHubView(discord.ui.View):
     @discord.ui.button(label="Refresh", emoji="🔄", style=discord.ButtonStyle.secondary)
     async def refresh(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.response.edit_message(embed=self.render(interaction.guild), view=self)
+
+    @discord.ui.button(label="Go on / off duty", emoji="🟢", style=discord.ButtonStyle.primary)
+    async def duty_toggle(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        on, minutes = duty.toggle(self.database, interaction.guild.id, interaction.user.id)
+        await interaction.response.edit_message(embed=self.render(interaction.guild), view=self)
+        await interaction.followup.send(duty_message(on, minutes), ephemeral=True)
+
+    @discord.ui.button(label="Leaderboard", emoji="🏆", style=discord.ButtonStyle.secondary)
+    async def board(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        me = getattr(interaction.client, "user", None)
+        rows = leaderboard.collect(self.database, interaction.guild.id, ignore={me.id} if me else None)
+        await interaction.response.send_message(
+            embed=leaderboard.leaderboard_embed(interaction.guild, rows, interaction.user.id), ephemeral=True
+        )
+
+
+def duty_message(on: bool, minutes: int) -> str:
+    if on:
+        return (
+            "🟢 **You're on duty.** Staff pings for tickets now come to you (and anyone else on duty) "
+            f"instead of the whole staff role. Your shift ends by itself after {duty.MAX_SHIFT_HOURS} hours, "
+            "or run `/duty` again to clock off."
+        )
+    return f"⚪ **You're off duty.** Shift length: **{duty.hours(minutes)}**. Thanks for helping out!"
