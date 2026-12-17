@@ -1,8 +1,13 @@
+"""Check that no file was cut short: every module parses and none holds a truncation placeholder.
+
+Run from anywhere: python scripts/validate_dashboard.py
+"""
+
 import ast
 from pathlib import Path
 
-root = Path(__file__).parent
-paths = [root / "bot.py", *sorted((root / "spinback").glob("*.py"))]
+REPO = Path(__file__).resolve().parent.parent
+paths = [REPO / "bot.py", *sorted((REPO / "spinback").rglob("*.py"))]
 for path in paths:
     text = path.read_text(encoding="utf-8")
     lowered = text.lower()

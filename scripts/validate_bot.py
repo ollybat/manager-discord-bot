@@ -1,10 +1,15 @@
+"""Check every Python file of the bot before it ships: it must parse, and hold no placeholders or relay tools.
+
+Run from anywhere: python scripts/validate_bot.py
+"""
+
 from __future__ import annotations
 
 import ast
 from pathlib import Path
 
-ROOT = Path(__file__).parent / "spinback"
-FILES = sorted(ROOT.glob("*.py"))
+REPO = Path(__file__).resolve().parent.parent
+FILES = sorted((REPO / "spinback").rglob("*.py"))
 
 
 def _fail(message):
@@ -13,7 +18,7 @@ def _fail(message):
 
 
 def main():
-    paths = [Path(__file__).resolve().parent / "bot.py", *FILES]
+    paths = [REPO / "bot.py", *FILES]
     marker = "[" + "more lines in file"
     for path in paths:
         source = path.read_text(encoding="utf-8")

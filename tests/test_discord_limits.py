@@ -33,7 +33,7 @@ def _text(value):
 class DiscordLimitTests(unittest.TestCase):
     def test_component_text_fits_discord_limits(self):
         problems = []
-        for path in sorted(pathlib.Path("spinback").glob("*.py")):
+        for path in sorted(pathlib.Path("spinback").rglob("*.py")):
             tree = ast.parse(path.read_text(), filename=str(path))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call):
@@ -61,7 +61,7 @@ class BlueThemeTests(unittest.TestCase):
         banned = re.compile(r"Colou?r\.(red|green|gold|orange|purple|teal|magenta|yellow|blurple|dark_\w+)\(")
         hits = [
             f"{path}:{number}"
-            for path in sorted(pathlib.Path("spinback").glob("*.py"))
+            for path in sorted(pathlib.Path("spinback").rglob("*.py"))
             for number, line in enumerate(path.read_text().splitlines(), 1)
             if banned.search(line)
         ]

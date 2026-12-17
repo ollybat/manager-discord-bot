@@ -18,7 +18,7 @@ import discord
 
 from spinback.database import Database
 
-ROOT = Path(__file__).parent
+ROOT = Path(__file__).resolve().parent.parent  # the repository root
 
 
 class SpinBackFeatureTests(unittest.TestCase):
@@ -806,8 +806,8 @@ class SpinBackFeatureTests(unittest.TestCase):
 
     def test_docs_describe_the_server_logo(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        guide = (ROOT / "SETUP_GUIDE.md").read_text(encoding="utf-8")
-        project_map = (ROOT / "PROJECT_MAP.md").read_text(encoding="utf-8")
+        guide = (ROOT / "docs" / "SETUP_GUIDE.md").read_text(encoding="utf-8")
+        project_map = (ROOT / "docs" / "PROJECT_MAP.md").read_text(encoding="utf-8")
         for text in (readme, guide):
             self.assertIn("/setup logo image:", text)
             self.assertIn("512 KB", text)
@@ -993,8 +993,8 @@ class SpinBackFeatureTests(unittest.TestCase):
         stale = ("Grid A1", "GridA1", "grid_a1")
         for path in sorted((ROOT / "spinback").glob("*.py")) + [
             ROOT / "README.md",
-            ROOT / "PROJECT_MAP.md",
-            ROOT / "SETUP_GUIDE.md",
+            ROOT / "docs" / "PROJECT_MAP.md",
+            ROOT / "docs" / "SETUP_GUIDE.md",
         ]:
             source = path.read_text(encoding="utf-8")
             for needle in stale:

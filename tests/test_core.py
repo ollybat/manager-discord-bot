@@ -36,7 +36,7 @@ from spinback.utils import (
 )
 from spinback.views import DashboardView, LegacyTicketControls
 
-ROOT = Path(__file__).parent
+ROOT = Path(__file__).resolve().parent.parent  # the repository root
 
 
 def _contains_emoji(text):
