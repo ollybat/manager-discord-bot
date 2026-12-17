@@ -59,8 +59,11 @@ class DetailsModal(discord.ui.Modal, title="Open a support ticket"):
         super().__init__()
         self.service, self.issue, self.label, self.region = service, issue, label, region
         q1, q2 = QUESTION_SETS.get(issue, QUESTION_SETS["general"])
-        self.question_one.label, self.question_one.placeholder = _question_label(q1), q1[:100]
-        self.question_two.label, self.question_two.placeholder = _question_label(q2), q2[:100]
+        # Set on the underlying component: the TextInput.label setter is deprecated in discord.py 2.7 and its
+        # warning showed up in Railway's logs as an error on every ticket.
+        for box, question in ((self.question_one, q1), (self.question_two, q2)):
+            box._underlying.label = _question_label(question)
+            box.placeholder = question[:100]
         self.questions = (q1, q2)
 
     async def on_submit(self, interaction: discord.Interaction):

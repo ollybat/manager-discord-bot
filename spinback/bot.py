@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import time
+import warnings
 from datetime import UTC, timedelta
 
 import discord
@@ -21,6 +22,7 @@ from . import (
     logo,
     reply_tracker,
     saved_replies,
+    snapshots,
     weekly_report,
 )
 from .ai import AssistantReplyView, TicketAssistant
@@ -96,6 +98,11 @@ from .wipes import (
     announce_for_guilds,
     parse_wipe_time,
     wipe_sections,
+)
+
+# A harmless notice from inside discord.py (its own re.sub call) that Railway shows as a red "error".
+warnings.filterwarnings(
+    "ignore", message="'count' is passed as positional argument", category=DeprecationWarning
 )
 
 settings = Settings.from_env()
@@ -235,6 +242,8 @@ class SpinBackBot(commands.Bot):
         self.wipe_announcer.start()
         self.ai_followup_loop.start()
         self.weekly_report_loop.start()
+        if snapshots.enabled():
+            self.snapshot_loop.start()
         locked = lock_to_staff(self.tree)
         log.info(
             "Staff lock: %s command(s) are staff-only; players keep %s",
@@ -372,6 +381,14 @@ class SpinBackBot(commands.Bot):
             log.warning(
                 "Panel refresh encountered a Discord error for guild %s; will retry next cycle", guild.id
             )
+
+    @tasks.loop(hours=1)
+    async def snapshot_loop(self):
+        """Keep a daily copy of the database on the volume (Railway's own backups need the Pro plan)."""
+        try:
+            await asyncio.to_thread(snapshots.take, self.database)
+        except Exception:
+            log.exception("Database snapshot failed")
 
     @tasks.loop(minutes=30)
     async def weekly_report_loop(self):
@@ -721,7 +738,7 @@ PLAYER_COMMANDS = frozenset(
 )
 """The only slash commands players may use; every other one is for the staff roles saved by /setup roles."""
 
-OWN_ACCESS = frozenset({"ping", "sync"})
+OWN_ACCESS = frozenset({"ping", "sync", "backup"})
 """Bot-owner commands keep their own check: the bot owner may not hold a staff role in every server."""
 
 
@@ -1004,6 +1021,43 @@ async def saved_reply_autocomplete(i: discord.Interaction, current: str):
         for name, body in saved_replies.all_replies(bot.database, i.guild.id)
         if not needle or needle in name.lower() or needle in body.lower()
     ][:25]
+
+
+@bot.tree.command(name="backup", description="Bot owner: download a copy of the bot's database")
+@app_commands.default_permissions(administrator=True)
+async def backup_command(i: discord.Interaction):
+    """Send the owner a fresh, gzipped copy of the database to keep somewhere other than Railway."""
+    if bot.settings_owner_id is None or i.user.id != bot.settings_owner_id:
+        await i.response.send_message(
+            "🔒 Only the bot owner (OWNER_ID) can download backups.", ephemeral=True
+        )
+        return
+    await i.response.defer(ephemeral=True, thinking=True)
+    try:
+        upload = await asyncio.to_thread(snapshots.latest_upload, bot.database)
+    except Exception:
+        log.exception("Backup download failed")
+        await i.followup.send("⚠️ I couldn't make a copy right now. Check the Railway logs.", ephemeral=True)
+        return
+    kept = snapshots.existing(bot.database)
+    note = (
+        f"Nightly copies on the volume: **{len(kept)}** (newest `{kept[0].name}`)."
+        if kept
+        else "Nightly copies on the volume: none yet (the first is made within an hour of starting)."
+    )
+    if upload is None:
+        await i.followup.send(
+            "⚠️ The database is too big to send through Discord (over 9 MB compressed). " + note,
+            ephemeral=True,
+        )
+        return
+    name, data = upload
+    await i.followup.send(
+        "🗄️ **Database backup.** Save this file somewhere safe: it holds every ticket, note and setting.\n-# "
+        + note,
+        file=snapshots.as_file(name, data),
+        ephemeral=True,
+    )
 
 
 @bot.tree.command(name="dashboard", description="Open the server setup dashboard")

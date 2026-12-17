@@ -30,7 +30,7 @@ from typing import Any
 
 import discord
 
-from . import ai_learning, ai_providers, player_memory
+from . import ai_budget, ai_learning, ai_providers, player_memory
 from .brand import BRAND_NAME, RULES_SECTIONS
 from .channel_knowledge import ChannelKnowledge
 from .theme import CYAN, SKY, STEEL
@@ -844,11 +844,11 @@ class TicketAssistant:
         api_key = ai_providers.clean_key(os.getenv(provider.key_env, ""), provider)
         url = ai_providers.base_url(provider)
 
-        async def call(pictures: list[str]) -> str:
+        async def call(pictures: list[str], model: str | None = None) -> str:
             return await ai_providers.chat(
                 provider,
                 api_key=api_key,
-                model=self.model,
+                model=model or self.model,
                 system=system,
                 prompt=prompt,
                 images=pictures,
@@ -863,7 +863,9 @@ class TicketAssistant:
                 # The model was retired: move to one the provider still has, and try once more.
                 if error.status == 404 and await self._switch_model(provider, api_key, url):
                     return await call(pictures)
-                raise
+                if error.status != 429:
+                    raise
+                return await self._ride_out_limit(error, lambda model=None: call(pictures, model), provider)
 
         try:
             try:
@@ -883,6 +885,30 @@ class TicketAssistant:
         self.problem = None
         self.problem_at = None
         return text
+
+    async def _ride_out_limit(self, error: Any, call, provider: Any) -> str:
+        """A rate limit: wait if it is only seconds, otherwise (or if it hits again) use a backup model,
+        which has its own limit. The player gets an answer instead of "the AI is offline"."""
+        wait = ai_budget.retry_after(error.message)
+        if wait is not None and wait <= ai_budget.MAX_WAIT_SECONDS:
+            log.info("%s asked to wait %.1fs; retrying once", provider.name, wait)
+            await asyncio.sleep(wait + 0.5)
+            try:
+                return await call()
+            except ai_providers.ProviderError as again:
+                if again.status != 429:
+                    raise
+                error = again
+        for backup in ai_budget.backups(provider.key, self.model):
+            try:
+                text = await call(backup)
+            except ai_providers.ProviderError as failed:
+                if failed.status in (404, 429):
+                    continue  # gone or also busy: try the next one
+                raise
+            log.info("%s limit reached on %s; answered with %s", provider.name, self.model, backup)
+            return text
+        raise error
 
     async def _switch_model(self, provider: Any, api_key: str, url: str) -> bool:
         """The model is gone: ask the provider what it still has and move to the best one."""
@@ -921,11 +947,15 @@ class TicketAssistant:
     def _prompt(
         self, guild: Any, row: Any, history: TicketHistory, ask: str, *, with_context: bool = True
     ) -> str:
-        context = (
-            f"<server_information>\n{self._server_context(guild)}\n</server_information>\n\n"
-            if with_context
-            else ""
-        )
+        budget = self.prompt_budget_chars()
+        ticket_text = history.text
+        info = self._server_context(guild) if with_context else ""
+        if budget:
+            extras = len(history.profile or "") + len(history.past or "") + len(history.solved or "")
+            ticket_text = ai_budget.trim_history(history.text, int(budget * ai_budget.HISTORY_SHARE))
+            query = f"{row['issue']} {history.text[-3000:]}"
+            info = ai_budget.fit_context(info, query, max(800, budget - len(ticket_text) - extras - 400))
+        context = f"<server_information>\n{info}\n</server_information>\n\n" if with_context else ""
         pictures = (
             f" The player attached {len(history.images)} screenshot(s), shown above."
             if history.images
@@ -940,8 +970,14 @@ class TicketAssistant:
             context += f"<how_staff_solved_similar>\n{history.solved}\n</how_staff_solved_similar>\n\n"
         return (
             f'{context}<ticket category="{row["issue"]}" region="{row["region"]}" id="{row["ticket_id"]}" '
-            f'server="{getattr(guild, "name", "")}">\n{history.text}\n</ticket>\n\n{ask}{pictures}'
+            f'server="{getattr(guild, "name", "")}">\n{ticket_text}\n</ticket>\n\n{ask}{pictures}'
         )
+
+    def prompt_budget_chars(self) -> int:
+        """How long the prompt may be for this service (0 = no limit; paid services have room)."""
+        if self.settings.provider == "anthropic":
+            return 0
+        return ai_budget.prompt_budget(self.settings.provider) * ai_budget.CHARS_PER_TOKEN
 
     def available_actions(self) -> list[str]:
         """The buttons the AI may offer: unlinking needs the RCE bot link (RCE_API_URL and RCE_API_KEY)."""

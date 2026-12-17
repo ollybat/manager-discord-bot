@@ -159,7 +159,10 @@ def explain_provider_error(provider: Provider, status: int, message: str) -> str
         )
     if status == 429:
         plan = "free " if provider.free else ""
-        return f"The {plan}{provider.name} limit is used up for now. Replies resume when it resets."
+        return (
+            f"The {plan}{provider.name} limit is used up for now (the backup models were busy too). "
+            "Replies resume within a minute or so."
+        )
     if status >= 500:
         return f"{provider.name} is having problems right now. Replies resume when it recovers."
     return f"{provider.name} error {status}: {message[:200]}"
@@ -264,7 +267,9 @@ async def chat(
                 {"role": "system", "content": system + (JSON_INSTRUCTION if structured else "")},
                 {"role": "user", "content": content if len(content) > 1 else prompt},
             ],
-            "max_tokens": 2500,
+            # Groq counts max_tokens against the per-minute limit before answering, so ask only for what a
+            # ticket reply (with a little reasoning) needs.
+            "max_tokens": 2000 if structured else 1200,
             "temperature": 0.3,
         }
         if model.startswith("openai/gpt-oss"):

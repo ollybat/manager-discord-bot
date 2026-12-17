@@ -142,7 +142,7 @@ SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "panel gems",
         ),
     ),
-    ("🔧 Bot owner", ("ping", "sync")),
+    ("🔧 Bot owner", ("ping", "sync", "backup")),
 )
 OTHER_SECTION = "🧩 Other commands"
 
@@ -269,6 +269,7 @@ COMMAND_ACCESS: dict[str, str] = {
     "panel gems": ADMIN,
     "ping": BOT_OWNER,
     "sync": BOT_OWNER,
+    "backup": BOT_OWNER,
 }
 
 
