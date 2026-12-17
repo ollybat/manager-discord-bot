@@ -4,6 +4,26 @@ This repository preserves the existing SQLite deployment and `DATABASE_PATH` con
 
 PostgreSQL is not a runtime backend or a tested SQLite migration path: `spinback/core/database.py` always uses SQLite and `DATABASE_PATH`. The separate `spinback/core/postgres.py` module is an optional operator helper with a baseline schema sketch; it does not migrate data or switch the bot runtime. Setting `DATABASE_URL` has no effect on the bot. The SQLite source is never modified. Install `requirements-postgres-tools.txt` only if you explicitly use that helper.
 
+## Where things are
+
+```text
+bot.py              start the bot: python bot.py (Railway runs the same)
+spinback/
+  bot.py            start-up and events
+  client.py         the bot itself: settings, start-up and background loops
+  commands/         slash and ! commands, one file per area, plus /help
+  tickets/          opening, working on and closing tickets
+  ai/               the ticket AI
+  staff/            duty, staff leaderboard, staff hub, stats, weekly report
+  community/        boards, giveaways, polls, suggestions, welcomes, wipes, rules
+  ui/               dashboard, buttons and forms, embeds
+  brand/            names, colours and the logo
+  core/             settings, database, backups, status endpoint, RCE link
+tests/              the test suite (python -m pytest -q)
+scripts/            source checks run by CI
+docs/               PROJECT_MAP.md (every file explained) and SETUP_GUIDE.md
+```
+
 ## AI on the free Groq plan
 
 Groq's free plan allows about 8,000 tokens a minute per model, so the AI keeps every request small:
@@ -47,8 +67,9 @@ Only the person who opened a panel can use it, and permissions are checked when 
 
 For interactive setup, open `/dashboard` and use the module buttons. Permission roles, ticket channels, welcome channels, verification, announcements, and report routing use Discord role/channel dropdowns instead of copying IDs. Publishing public panels is a separate, clearly labeled action.
 
-### Polls
+### Giveaways
 
+Community polls moved to the SpinBack RCE bot. Polls opened here before the move keep their vote menus and still end on time.
 
 Server managers can use `/giveaway config` to choose an announcement channel, optionally ping a role, enter a free-text reward, set 1–50 winners, and choose a duration (24 hours by default). Members get one persistent entry per giveaway; the bot draws winners when the timer expires or when staff run `/giveaway end giveaway_id`. Active giveaways and entries survive restarts.
 

@@ -1,4 +1,5 @@
-"""Standalone SpinBack application commands and their permission-aware help guide."""
+"""General commands: /help, /avatar, /slowmode, /modstats, /embed, /embed-edit, /info user and /info bot,
+plus the bot owner's /ping and /sync."""
 
 from __future__ import annotations
 
