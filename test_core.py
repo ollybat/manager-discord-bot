@@ -703,7 +703,7 @@ class CoreTests(unittest.TestCase):
         )
         for command in ("/unban", "/untimeout", "/purge", "/modlog", "/poll results", "/giveaway list"):
             self.assertIn(command, rendered)
-        self.assertEqual(COMMAND_ACCESS["purge"], "manage_messages")
+        self.assertEqual(COMMAND_ACCESS["purge"], "staff")
         self.assertEqual(COMMAND_ACCESS["unban"], "staff")
         self.assertEqual(COMMAND_ACCESS["poll results"], "poll_creator")
         self.assertEqual(COMMAND_ACCESS["giveaway list"], "admin")
@@ -896,7 +896,7 @@ class CoreTests(unittest.TestCase):
         for command in ("/wipe config", "/wipe add", "/wipe list", "/wipe remove", "/wipe announce"):
             self.assertIn(command, rendered)
         self.assertNotIn("wipefeed", rendered.lower())
-        self.assertEqual(COMMAND_ACCESS["wipe list"], "everyone")
+        self.assertEqual(COMMAND_ACCESS["wipe list"], "staff")
         self.assertEqual(COMMAND_ACCESS["wipe config"], "admin")
         self.assertIn("!wipe [limit]", "\n".join(prefix_guide_lines()))
         self.assertTrue(any(name == "wipe" for name, _, _ in PREFIX_COMMANDS))

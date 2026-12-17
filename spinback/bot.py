@@ -41,6 +41,7 @@ from .polls import (
 )
 from .rce import RceLink
 from .rules import RulesEditModal, RulesService
+from .staff_hub import StaffHubView
 from .stats import (
     collect as collect_ticket_stats,
 )
@@ -224,6 +225,12 @@ class SpinBackBot(commands.Bot):
         self.wipe_announcer.start()
         self.ai_followup_loop.start()
         self.weekly_report_loop.start()
+        locked = lock_to_staff(self.tree)
+        log.info(
+            "Staff lock: %s command(s) are staff-only; players keep %s",
+            locked,
+            ", ".join(sorted(PLAYER_COMMANDS)),
+        )
         panelled = panelize(self.tree)
         log.info(
             "Command panels ready: %s command(s) now open a panel instead of asking for options", panelled
@@ -688,6 +695,53 @@ def _permission_check(require_staff: bool = False):
     return app_commands.check(predicate)
 
 
+PLAYER_COMMANDS = frozenset(
+    {
+        "help",
+        "avatar",
+        "account",
+        "report",
+        "reimburse",
+        "suggestion send",
+        "ticket requestclose",
+        "info user",
+        "info bot",
+        "info server",
+    }
+)
+"""The only slash commands players may use; every other one is for the staff roles saved by /setup roles."""
+
+OWN_ACCESS = frozenset({"ping", "sync"})
+"""Bot-owner commands keep their own check: the bot owner may not hold a staff role in every server."""
+
+
+async def _staff_gate(interaction: discord.Interaction) -> bool:
+    if _privileged(interaction, True):
+        return True
+    raise StaffAccessError(_access_notice(interaction.guild))
+
+
+def lock_to_staff(tree: app_commands.CommandTree) -> int:
+    """Make every slash command staff-only except the player ones. Returns how many were locked."""
+    locked = 0
+
+    def walk(command) -> None:
+        nonlocal locked
+        if isinstance(command, app_commands.Group):
+            for child in command.commands:
+                walk(child)
+            return
+        path = command.qualified_name
+        if path in PLAYER_COMMANDS or path in OWN_ACCESS or _staff_gate in command.checks:
+            return
+        command.add_check(_staff_gate)
+        locked += 1
+
+    for command in tree.get_commands():
+        walk(command)
+    return locked
+
+
 def admin():
     return _permission_check(False)
 
@@ -865,6 +919,15 @@ async def report_member(
     await i.followup.send(
         "✅ Your report was sent privately to the server's report channel. Thank you.", ephemeral=True
     )
+
+
+@bot.tree.command(name="staffhub", description="Your support overview: queue, your tickets, AI and ratings")
+@app_commands.guild_only()
+@app_commands.default_permissions(manage_messages=True)
+async def staff_hub(i: discord.Interaction):
+    """Everything a staff member needs before picking up work, on one private panel."""
+    view = StaffHubView(bot.database, bot.tickets, i.user.id)
+    await i.response.send_message(embed=view.render(i.guild), view=view, ephemeral=True)
 
 
 @bot.tree.command(name="dashboard", description="Open the server setup dashboard")
@@ -1996,6 +2059,7 @@ async def wipe_add(i: discord.Interaction, region: str, when: str, title: str):
 
 @wipe_group.command(name="list", description="Show scheduled wipes")
 @app_commands.guild_only()
+@app_commands.default_permissions(manage_messages=True)
 @app_commands.describe(limit="How many wipes to show (1–50)")
 async def wipe_list(i: discord.Interaction, limit: app_commands.Range[int, 1, 50] = 15):
     if not i.guild:
@@ -2101,10 +2165,12 @@ async def wipe_announce_autocomplete(i: discord.Interaction, current: str):
     ]
 
 
-@bot.command(name="wipe", help="Show every wipe this server has scheduled.")
+@bot.command(name="wipe", help="Show every wipe this server has scheduled (staff only).")
 async def prefix_wipe(ctx, limit: int = 15):
     if not ctx.guild:
         return await ctx.send("❌ Wipe schedules only exist inside a server.")
+    if not await _require_staff_prefix(ctx):
+        return
     count = max(1, min(int(limit), 50))
     rows = bot.wipes.listing(ctx.guild.id, limit=count)
     await ctx.send(
@@ -3024,6 +3090,7 @@ async def suggestion_send(i: discord.Interaction):
 
 
 @suggestion_group.command(name="list", description="Show the newest suggestions and votes")
+@app_commands.default_permissions(manage_messages=True)
 @app_commands.guild_only()
 @app_commands.checks.cooldown(4, 60.0, key=lambda i: (i.guild_id, i.user.id))
 async def suggestion_list(i: discord.Interaction):

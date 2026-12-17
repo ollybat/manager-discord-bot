@@ -4,6 +4,12 @@ This repository preserves the existing SQLite deployment and `DATABASE_PATH` con
 
 PostgreSQL is not a runtime backend or a tested SQLite migration path: `spinback/database.py` always uses SQLite and `DATABASE_PATH`. The separate `spinback/postgres.py` module is an optional operator helper with a baseline schema sketch; it does not migrate data or switch the bot runtime. Setting `DATABASE_URL` has no effect on the bot. The SQLite source is never modified. Install `requirements-postgres-tools.txt` only if you explicitly use that helper.
 
+## Staff-only commands
+
+Every slash command is for the staff roles saved by `/setup roles`, except the ones players need: `/help`, `/account`, `/report`, `/reimburse`, `/suggestion send`, `/ticket requestclose`, `/avatar` and `/info`. Staff commands are hidden from players in Discord's command list. If someone gets one anyway, the bot refuses unless they hold a staff role (the server owner always can). `!wipe` is staff-only too. To change who sees a command in the list, use Server Settings → Integrations → SpinBack Manager.
+
+**`/staffhub`** is a private overview for staff: who is waiting for staff (longest first, with links), the tickets you hold, urgent and high tickets, what the AI helper did today, and this week's ratings. It has a 🔄 Refresh button.
+
 ## Commands open panels
 
 No slash command asks for options any more. Type the command, for example `/ban`, `/ticket transfer` or `/setup tickets`, and a private SpinBack panel opens:
