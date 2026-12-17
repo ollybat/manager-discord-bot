@@ -45,6 +45,12 @@ def week_of_tickets(database):
             "INSERT INTO audit_log(guild_id, ticket_id, actor_id, action, metadata, created_at) VALUES (?,?,?,?,?,?)",
             (1, "T2", 102, "ai_solved", "{}", (day + timedelta(minutes=5)).isoformat()),
         )
+        for action in ("ai_closed", "ai_unlinked"):
+            db.execute(
+                "INSERT INTO audit_log(guild_id, ticket_id, actor_id, action, metadata, created_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (1, "T1", 101, action, "{}", (day + timedelta(minutes=6)).isoformat()),
+            )
         db.execute(
             "INSERT INTO audit_log(guild_id, ticket_id, actor_id, action, metadata, created_at) VALUES (?,?,?,?,?,?)",
             (
@@ -66,7 +72,7 @@ class WeeklyReportTests(unittest.TestCase):
             week_of_tickets(database)
             summary = weekly_report.summarise_week(database, 1, MONDAY)
             self.assertEqual((summary.opened, summary.closed, summary.still_open), (3, 1, 2))
-            self.assertEqual(summary.ai_solved, 1)
+            self.assertEqual((summary.ai_solved, summary.ai_unlinks), (2, 1))
             self.assertEqual(summary.top_staff, [(55, 1)])
             self.assertAlmostEqual(summary.claim_minutes, 30)
             self.assertAlmostEqual(summary.close_minutes, 120)

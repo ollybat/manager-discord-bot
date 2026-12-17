@@ -79,6 +79,7 @@ class WeekSummary:
     still_open: int = 0
     ai_solved: int = 0
     ai_handovers: int = 0
+    ai_unlinks: int = 0
     rating_average: float | None = None
     rating_count: int = 0
     claim_minutes: float | None = None
@@ -146,7 +147,7 @@ def summarise_week(database: Any, guild_id: int, now: datetime | None = None) ->
         audits = db.execute(
             "SELECT ticket_id, actor_id, action, metadata, created_at FROM audit_log "
             "WHERE guild_id=? AND created_at>=? AND action IN "
-            "('ticket_claimed','ticket_reassigned','ai_solved','ai_staff_requested','ai_staff_summary') "
+            "('ticket_claimed','ticket_reassigned','ai_solved','ai_closed','ai_unlinked','ai_staff_requested','ai_staff_summary') "
             "ORDER BY created_at",
             (guild_id, start.isoformat()),
         ).fetchall()
@@ -178,8 +179,10 @@ def summarise_week(database: Any, guild_id: int, now: datetime | None = None) ->
                 taker = _metadata(event["metadata"]).get("new_assignee") or event["actor_id"]
                 if taker:
                     staff[int(taker)] += 1
-        elif action == "ai_solved":
+        elif action in ("ai_solved", "ai_closed"):
             summary.ai_solved += 1
+        elif action == "ai_unlinked":
+            summary.ai_unlinks += 1
         elif action == "ai_staff_requested":
             summary.ai_handovers += 1
         elif action == "ai_staff_summary":
@@ -249,6 +252,8 @@ def report_embed(guild: Any, summary: WeekSummary, digest: str = "") -> discord.
         timestamp=summary.end,
     )
     ai_line = f"\n🤖 Solved by the AI: **{summary.ai_solved}**" if summary.ai_solved else ""
+    if summary.ai_unlinks:
+        ai_line += f"\n🔓 Unlinked by the AI: **{summary.ai_unlinks}**"
     card.add_field(
         name="🎫 Tickets",
         value=(
