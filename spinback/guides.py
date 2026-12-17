@@ -272,11 +272,12 @@ class CommandEntry:
     description: str
     access: str = EVERYONE
     options: tuple[tuple[str, bool], ...] = field(default_factory=tuple)
+    panel: bool = False  # the options are filled in on a panel, not typed after the command
 
     @property
     def usage(self) -> str:
         """Render the command with its options, marking the required ones."""
-        if not self.options:
+        if not self.options or self.panel:
             return f"/{self.path}"
         rendered = " ".join(name if required else f"[{name}]" for name, required in self.options)
         return f"/{self.path} {rendered}"
@@ -297,7 +298,7 @@ def _node_commands(node: Any) -> tuple[Any, ...]:
 
 def _options(command: Any) -> tuple[tuple[str, bool], ...]:
     options: list[tuple[str, bool]] = []
-    for parameter in getattr(command, "parameters", ()) or ():
+    for parameter in getattr(command, "__panel_params__", None) or getattr(command, "parameters", ()) or ():
         name = str(getattr(parameter, "name", "") or "")
         if name:
             options.append((name, bool(getattr(parameter, "required", False))))
@@ -318,6 +319,7 @@ def _flatten(command: Any, prefix: str) -> list[CommandEntry]:
             description=str(getattr(command, "description", "") or ""),
             access=COMMAND_ACCESS.get(path, EVERYONE),
             options=_options(command),
+            panel=bool(getattr(command, "__panel_params__", None)),
         )
     ]
 
@@ -493,7 +495,7 @@ def command_detail(entry: CommandEntry) -> str:
         rendered = ", ".join(
             f"`{name}`" if required else f"`{name}` (optional)" for name, required in entry.options
         )
-        lines.append(f"Options: {rendered}")
+        lines.append(f"{'Opens a panel asking for' if entry.panel else 'Options'}: {rendered}")
     lines.append(f"Access: {entry.access_label}")
     return f"{chr(10)}".join(lines)
 

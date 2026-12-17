@@ -33,6 +33,7 @@ from .giveaways import (
 )
 from .guides import build_choices, prefix_guide_lines
 from .health import HealthServer
+from .panels import panelize
 from .polls import (
     PollService,
     PollVoteView,
@@ -223,6 +224,10 @@ class SpinBackBot(commands.Bot):
         self.wipe_announcer.start()
         self.ai_followup_loop.start()
         self.weekly_report_loop.start()
+        panelled = panelize(self.tree)
+        log.info(
+            "Command panels ready: %s command(s) now open a panel instead of asking for options", panelled
+        )
         poll_command = self.tree.get_command("poll")
         if isinstance(poll_command, app_commands.Group):
             poll_subcommands = ", ".join(sorted(command.name for command in poll_command.commands))
@@ -1275,7 +1280,7 @@ async def prefix_help(ctx):
     guide = embed(
         f"💙 {BRAND_SHORT} • Prefix commands",
         f"Everything else lives in slash commands — run `/help` for the full guide, or "
-        f"`/help command:` for one command in full. This server's prefix is `{settings.prefix}`.",
+        f"`/help` (type a command name on its panel) for one command in full. This server's prefix is `{settings.prefix}`.",
         BLUE,
     )
     guide.add_field(name="⌨️ Prefix commands", value="\n".join(prefix_guide_lines())[:1024], inline=False)
@@ -2939,7 +2944,7 @@ def _help_pointer(error) -> str:
     command = getattr(error, "command", None)
     path = command_path(command) if command is not None else ""
     if path:
-        return f" Run `/help command:{path}` for what it needs."
+        return f" Run `/help` and type `{path}` on its panel for what it needs."
     return " Run `/help` to see what you can use."
 
 

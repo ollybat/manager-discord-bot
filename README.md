@@ -4,6 +4,17 @@ This repository preserves the existing SQLite deployment and `DATABASE_PATH` con
 
 PostgreSQL is not a runtime backend or a tested SQLite migration path: `spinback/database.py` always uses SQLite and `DATABASE_PATH`. The separate `spinback/postgres.py` module is an optional operator helper with a baseline schema sketch; it does not migrate data or switch the bot runtime. Setting `DATABASE_URL` has no effect on the bot. The SQLite source is never modified. Install `requirements-postgres-tools.txt` only if you explicitly use that helper.
 
+## Commands open panels
+
+No slash command asks for options any more. Type the command, for example `/ban`, `/ticket transfer` or `/setup tickets`, and a private SpinBack panel opens:
+
+- **Members, channels and roles** are picked from menus.
+- **Choices and yes/no** are dropdowns. Things Discord used to autocomplete, like polls, giveaways, wipes, bounties and `/help` topics, are dropdowns of the same list.
+- **Text, numbers and images** go in the **✏️ Details** form. Numbers are checked against their limits before anything runs.
+- **Run** unlocks once everything required is filled in, and then the command does exactly what it did before. **Cancel** closes the panel.
+
+Only the person who opened a panel can use it, and permissions are checked when the panel opens, as before. Commands without options work as they always did.
+
 ## Setup
 
 For interactive setup, open `/dashboard` and use the module buttons. Permission roles, ticket channels, welcome channels, verification, announcements, and report routing use Discord role/channel dropdowns instead of copying IDs. Publishing public panels is a separate, clearly labeled action.

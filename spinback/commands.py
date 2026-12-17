@@ -90,10 +90,11 @@ def register_commands(bot: discord.Client) -> None:
         fields = render_guide(entries, viewer_access(bot, member, interaction.guild))
         guide = embed(
             f"💙 {BRAND_SHORT} • Command Guide",
-            "✨ Built from the live command tree, so it always matches this bot. Discord shows "
-            "each command's options as you type, and protected commands only answer members "
-            "holding one of the staff roles saved by `/setup roles`.\n\n🔎 For one command in full, "
-            "run `/help command:` and pick it.",
+            "✨ Built from the live command tree, so it always matches this bot. Just type a "
+            "command: it opens a private panel where you pick members, channels and roles from menus "
+            "and fill in the rest, then press **Run**. Protected commands only answer members holding "
+            "one of the staff roles saved by `/setup roles`.\n\n🔎 For one command in full, run `/help` "
+            "and type its name on the panel.",
             BLUE,
         )
         for name, value in fields:
