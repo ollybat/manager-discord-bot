@@ -1,4 +1,5 @@
-"""Wipe scheduling: storage helpers, embeds, the /wipe config panel, and posting."""
+"""Wipe scheduling: storage helpers, embeds, and posting. New wipes are planned with the RCE bot's /wipe;
+schedules saved here before that still post on time."""
 
 from __future__ import annotations
 
@@ -135,7 +136,7 @@ def wipe_announcement(row: Any, *, ping_role_id: int | None = None) -> tuple[str
         name="Region", value=discord.utils.escape_markdown(str(row["region"])), inline=True
     )
     announcement.add_field(name="Wipe ID", value=str(row["wipe_id"]), inline=True)
-    announcement.set_footer(text=f"Posted by {BRAND_SHORT} • configure this schedule with /wipe config")
+    announcement.set_footer(text=f"Posted by {BRAND_SHORT}")
     content = f"<@&{int(ping_role_id)}>" if ping_role_id else None
     return content, announcement
 
@@ -161,7 +162,7 @@ def wipe_panel_embed(guild: Any, config: Any, rows: list[Any], message: str | No
     panel = embed(
         f"🌍 Wipe schedule — {guild.name}",
         message
-        or "Schedule wipes once and let the bot post them, or announce one by hand. Everyone can read the schedule with /wipe list or !wipe.",
+        or "Schedule wipes once and let the bot post them, or announce one by hand. New wipes are planned with the SpinBack RCE bot's /wipe.",
         BLUE,
     )
     panel.add_field(
@@ -184,7 +185,7 @@ def wipe_panel_embed(guild: Any, config: Any, rows: list[Any], message: str | No
             name="Next wipes", value="Nothing scheduled yet — press **Add wipe** to plan one.", inline=False
         )
     if hidden:
-        panel.set_footer(text=f"…and {hidden} more in /wipe list.")
+        panel.set_footer(text=f"…and {hidden} more scheduled.")
     else:
         panel.set_footer(text="Wipe times are shown in each member's own timezone.")
     return panel
@@ -227,7 +228,7 @@ class AddWipeModal(discord.ui.Modal, title="Schedule a wipe"):
 
 
 class WipeDashboardView(discord.ui.View):
-    """The /wipe config panel: channel, ping role, automatic posting, and the schedule."""
+    """The wipe panel: channel, ping role, automatic posting, and the schedule."""
 
     def __init__(self, service: WipeService, guild_id: int, author_id: int, guild: Any):
         super().__init__(timeout=600.0)
@@ -253,7 +254,7 @@ class WipeDashboardView(discord.ui.View):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
             await interaction.response.send_message(
-                "🔒 Only the member who opened this panel can use it. Run /wipe config yourself.",
+                "🔒 Only the member who opened this panel can use it. Open your own from /dashboard.",
                 ephemeral=True,
             )
             return False
@@ -301,7 +302,7 @@ class WipeDashboardView(discord.ui.View):
             interaction,
             "🟢 Due wipes are posted automatically every few minutes."
             if enabled
-            else "🔴 Automatic posting is off; use **Post due wipes** or /wipe announce by hand.",
+            else "🔴 Automatic posting is off; use **Post due wipes** by hand.",
         )
 
     @discord.ui.button(label="Add wipe", style=discord.ButtonStyle.success, emoji="➕", row=2)

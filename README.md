@@ -22,7 +22,7 @@ Railway's volume backups need the Pro plan, so the bot keeps its own:
 
 ## Staff-only commands
 
-Every slash command is for the staff roles saved by `/setup roles`, except the ones players need: `/help`, `/account`, `/report`, `/reimburse`, `/suggestion send`, `/ticket requestclose`, `/avatar` and `/info`. Staff commands are hidden from players in Discord's command list. If someone gets one anyway, the bot refuses unless they hold a staff role (the server owner always can). `!wipe` is staff-only too. To change who sees a command in the list, use Server Settings → Integrations → SpinBack Manager.
+Every slash command is for the staff roles saved by `/setup roles`, except the ones players need: `/help`, `/account`, `/report`, `/reimburse`, `/suggestion send`, `/ticket requestclose`, `/avatar` and `/info`. Staff commands are hidden from players in Discord's command list. If someone gets one anyway, the bot refuses unless they hold a staff role (the server owner always can). To change who sees a command in the list, use Server Settings → Integrations → SpinBack Manager.
 
 **`/staffhub`** is a private overview for staff: who is waiting for staff (longest first, with links), the tickets you hold, urgent and high tickets, what the AI helper did today, and this week's ratings. It has a 🔄 Refresh button.
 
@@ -30,7 +30,7 @@ Every slash command is for the staff roles saved by `/setup roles`, except the o
 
 **`/reply`** sends one of the server's saved replies in the ticket you're in, picked from a list. `{player}` and `{staff}` are filled in, and it counts as your reply (it claims an unclaimed ticket and pauses the AI). Add or change saved replies from the ticket's **Staff tools → Saved replies**.
 
-**`/leaderboard`** ranks staff over the last 7 days: tickets closed, tickets claimed, the average rating on tickets they held, how fast they picked tickets up, and hours on duty. It's also a button on the staff hub.
+**`/staffboard`** ranks staff over the last 7 days: tickets closed, tickets claimed, the average rating on tickets they held, how fast they picked tickets up, and hours on duty. It's also a button on the staff hub.
 
 ## Commands open panels
 
@@ -49,7 +49,6 @@ For interactive setup, open `/dashboard` and use the module buttons. Permission 
 
 ### Polls
 
-Server managers can use `/poll config` to open the private Create Poll / View Active panel. Its Poll Settings button sets the default channel and duration; `/poll create` accepts a question, optional description, and pipe-separated choices (for example, `Island | Ragnarok`). Members vote through the persistent select menu and may change their vote while the poll is open. Polls and votes are stored in SQLite, so bot restarts do not reset them. The creator or a server manager can use `/poll end poll_id` or `/poll remove poll_id`; duration expiry automatically ends voting.
 
 Server managers can use `/giveaway config` to choose an announcement channel, optionally ping a role, enter a free-text reward, set 1–50 winners, and choose a duration (24 hours by default). Members get one persistent entry per giveaway; the bot draws winners when the timer expires or when staff run `/giveaway end giveaway_id`. Active giveaways and entries survive restarts.
 
@@ -156,7 +155,7 @@ Staff run `/ticket priority` inside a ticket to set it to 🟢 Low, 🔵 Normal,
 
 ### Wipe announcements
 
-Wipes are scheduled per region instead of announced by hand. `/wipe config` opens a panel for the announcement channel, an optional ping role, and automatic posting; `/wipe add` accepts a wipe as an ISO timestamp or a relative offset (`+2d`, `6h`), `/wipe list` shows what is scheduled soonest-first with a copy-ready countdown, `/wipe remove` cancels one, and `/wipe announce` posts a chosen wipe immediately. With automatic posting on, a background job announces each wipe once when its time arrives and marks it announced, so nothing is posted twice across restarts. `!wipe` prints the same schedule from chat.
+Wipes are planned with the SpinBack RCE bot's `/wipe`, so the manager no longer has its own copy. Wipes that were scheduled here before still post on time to the channel set in `/dashboard` → Wipe announcements.
 
 ### Rules panel
 
@@ -178,25 +177,25 @@ Run `/setup roles owner_role: ... co_owner_role: ... head_admin_role: ... admin_
 
 `/info user` renders a member card: account age, join date, roles, whether the roles saved by `/setup roles` give them staff access, and their recorded kick, ban, warn, and timeout history. `/info bot` describes the running instance instead — gateway latency, uptime, how many servers and members it reaches, how many commands it publishes, and whether the SQLite store passes its schema check. `/avatar` posts the full-size avatar, and the banner too when the member has one, so it can be saved or shared.
 
-`/slowmode seconds: 30 channel: #general reason: ...` is the slash twin of `!slowmode`: it needs a configured staff role, accepts `0` to switch slowmode off, refuses anything above 21600 seconds (six hours), and writes the change to the audit log with the acting moderator. `/modstats days: 14` counts the recorded moderation actions in that window — a total per action plus the most active moderators — so staff can see what the team did this week without opening every member's history.
+`/slowmode seconds: 30 channel: #general reason: ...` sets a channel's slowmode: it needs a configured staff role, accepts `0` to switch slowmode off, refuses anything above 21600 seconds (six hours), and writes the change to the audit log with the acting moderator. `/modstats days: 14` counts the recorded moderation actions in that window — a total per action plus the most active moderators — so staff can see what the team did this week without opening every member's history.
 
 ### Staff access comes from the server, not from Discord permissions
 
 Run `/setup roles` first. The five roles saved there (owner, co-owner, head admin, admin, moderator) are the **only** roles that pass a staff command — Discord's own Administrator and Manage Server permissions no longer grant access on their own. The server owner and the bot owner keep control of their own server, which is what makes the first `/setup roles` possible. `/setup status` shows every role and setting with ✅ or ❌ and tells you the next command to run.
 
-Every gated command also declares Discord's own default permission, so members without the matching permission do not see it in the command picker: staff tooling (`/modlog`, `/modstats`, `/slowmode`, `/kick`, `/ban`, `/warn`, `/timeout`, `/unban`, `/untimeout`, `/purge`, the `/ticket` staff set, `/embed`, `/embed-edit`) asks for **Manage Messages**, server setup (`/setup …`, `/rules …`, `/wipe …`, `/giveaway …`, `/poll config`, `/poll create`, `/verifypanel`, `/anti-links`, `/dashboard`) asks for **Manage Server**, and `/ping` and `/sync` are **Administrator**-only. Discord only hides what it knows about; the configured roles stay the real gate, so give the roles you save in `/setup roles` those Discord permissions if you want your staff to see the tooling.
+Every gated command also declares Discord's own default permission, so members without the matching permission do not see it in the command picker: staff tooling (`/modlog`, `/modstats`, `/slowmode`, `/kick`, `/ban`, `/warn`, `/timeout`, `/unban`, `/untimeout`, `/purge`, the `/ticket` staff set, `/embed`, `/embed-edit`) asks for **Manage Messages**, server setup (`/setup …`, `/rules …`, `/giveaway …`, `/verifypanel`, `/anti-links`, `/dashboard`) asks for **Manage Server**, and `/ping`, `/sync` and `/backup` are **Administrator**-only. Discord only hides what it knows about; the configured roles stay the real gate, so give the roles you save in `/setup roles` those Discord permissions if you want your staff to see the tooling.
 
 ### Prefix commands
 
-The same moderation work is available with `!` for people who prefer typing: `!help`, `!ping`, `!whois`, `!serverinfo`, `!warn`, `!timeout`, `!untimeout`, `!kick`, `!ban`, `!unban`, `!modlog`, `!stats`, `!clear`, `!slowmode`, `!lock`, and `!unlock`. They share the role-based guard, the audit log, and the same plain-language errors as the slash commands, and `!help` lists them all.
+A few quick tools also work with `!` for people who prefer typing: `!help`, `!stats`, `!weekly`, `!whois`, `!mytickets`, `!serverinfo`, `!clear`, `!lock`, `!unlock`, and `!aigaps`. Moderation itself (warn, timeout, kick, ban) is slash-only, so every action goes through one panel and one audit trail.
 
 `!clear` takes an optional count (`!clear 50`) or nothing at all: with no count it empties the whole channel behind a confirmation prompt that only the caller can answer. Discord cannot bulk-delete messages older than 14 days, so those are removed one at a time; the job stops after about 20 seconds and reports how many are left, and running it again continues. `/purge` does the same thing with `everything:True`, and every run is recorded in the audit log with the channel and the number actually deleted.
 
-Moderation covers both directions: `/kick`, `/ban`, `/warn`, and `/timeout` record every action against the member, and `/unban` (with a picker built from the server's live ban list), `/untimeout`, and `/purge` are there for the clean-up side, each reporting exactly what changed and what Discord refused. `/poll results` shows the standings of a poll you created without ending it, and `/giveaway list` lists open giveaways soonest-ending first with entry and winner counts.
+Moderation covers both directions: `/kick`, `/ban`, `/warn`, and `/timeout` record every action against the member, and `/unban` (with a picker built from the server's live ban list), `/untimeout`, and `/purge` are there for the clean-up side, each reporting exactly what changed and what Discord refused. `/giveaway list` lists open giveaways soonest-ending first with entry and winner counts.
 
-Staff tooling is built into the same layer: `/ticket list` shows the open queue ordered by priority and age with claimer and age per ticket, `/ticket note` stores an internal staff note that the ticket owner never sees, `/ticket notes` reads the note history back, `/ticket add` and `/ticket remove` give or take away a member's access to the ticket, `/ticket requestclose` lets the ticket owner or staff ask for closure, and `/modlog member:` lists the recorded kicks, bans, warnings, and timeouts for a member (newest first). Destructive commands ask first: `/giveaway end` and `/poll remove` send a confirmation prompt that only the member who ran the command can answer, and an unanswered prompt expires with a clear "nothing was changed" note.
+Staff tooling is built into the same layer: `/ticket list` shows the open queue ordered by priority and age with claimer and age per ticket, `/ticket note` stores an internal staff note that the ticket owner never sees, `/ticket notes` reads the note history back, `/ticket add` and `/ticket remove` give or take away a member's access to the ticket, `/ticket requestclose` lets the ticket owner or staff ask for closure, and `/modlog member:` lists the recorded kicks, bans, warnings, and timeouts for a member (newest first). Destructive commands ask first: `/giveaway end` sends a confirmation prompt that only the member who ran the command can answer, and an unanswered prompt expires with a clear "nothing was changed" note.
 
-Command identifiers are autocompleted instead of copied by hand: `/giveaway end` suggests this server's active giveaways by reward, `/poll end` suggests its open polls by question, and `/poll remove` lists every poll in the server with its status. Expensive commands (`/report`, `/ticket stats`, `/ticket transcript`, `/info server`, `/embed`, `/embed-edit`) are rate-limited per member, and every failure answers once, privately and in plain language: a cooldown says how long to wait, a permission problem names the missing permission or points at `/help command:<name>`, and an unexpected error is logged while the member still gets a short explanation.
+Command identifiers are autocompleted instead of copied by hand: `/giveaway end` suggests this server's active giveaways by reward. Expensive commands (`/report`, `/ticket stats`, `/ticket transcript`, `/info server`, `/embed`, `/embed-edit`) are rate-limited per member, and every failure answers once, privately and in plain language: a cooldown says how long to wait, a permission problem names the missing permission or points at `/help command:<name>`, and an unexpected error is logged while the member still gets a short explanation.
 
 ### Optional status endpoint (public domain / health checks)
 

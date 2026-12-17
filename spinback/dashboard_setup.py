@@ -726,7 +726,7 @@ class AnnouncementSettingsWizardView(_DashboardWizard):
 
     def progress_embed(self, message=None):
         text = (
-            "Choose the announcement channel, an optional ping role, and automatic posting. Schedule wipes with /wipe config."
+            "Choose the announcement channel, an optional ping role, and automatic posting. Wipes are planned with the SpinBack RCE bot's /wipe."
             if not message
             else message
         )
@@ -757,7 +757,7 @@ class AnnouncementSettingsWizardView(_DashboardWizard):
             interaction,
             embed(
                 "✅ Wipe settings saved",
-                "The announcement channel, ping role, and automatic posting were saved. Build the schedule with /wipe config.",
+                "The announcement channel, ping role, and automatic posting were saved. Wipes already scheduled here still post on time.",
             ),
             view,
         )

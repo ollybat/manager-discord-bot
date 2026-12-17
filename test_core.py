@@ -605,7 +605,7 @@ class CoreTests(unittest.TestCase):
         for name in ("unban", "untimeout", "purge", "modlog"):
             self.assertIsNotNone(bot_module.bot.tree.get_command(name), name)
         self.assertIsNotNone(bot_module.giveaway_group.get_command("list"))
-        self.assertIsNotNone(bot_module.poll_group.get_command("results"))
+        self.assertIsNone(bot_module.bot.tree.get_command("poll"))  # the RCE bot's /poll is the restart vote
 
         bulk = bot_module.moderation_purge
         self.assertEqual((bulk._params["count"].min_value, bulk._params["count"].max_value), (1, 100))
@@ -701,11 +701,10 @@ class CoreTests(unittest.TestCase):
         rendered = "\n".join(
             value for _, value in render_guide(entries, list(ACCESS_LABELS), max_total=20000)
         )
-        for command in ("/unban", "/untimeout", "/purge", "/modlog", "/poll results", "/giveaway list"):
+        for command in ("/unban", "/untimeout", "/purge", "/modlog", "/giveaway list"):
             self.assertIn(command, rendered)
         self.assertEqual(COMMAND_ACCESS["purge"], "staff")
         self.assertEqual(COMMAND_ACCESS["unban"], "staff")
-        self.assertEqual(COMMAND_ACCESS["poll results"], "poll_creator")
         self.assertEqual(COMMAND_ACCESS["giveaway list"], "admin")
 
     def test_timestamp_marker_handles_stored_and_missing_times(self):
@@ -866,45 +865,22 @@ class CoreTests(unittest.TestCase):
         self.assertIn("AAA1", values)
         self.assertEqual(wipe_panel_embed(SimpleNamespace(name="Test"), None, []).fields[0].value, "not set")
 
-    def test_wipe_commands_replace_wipefeed_and_stay_guided(self):
+    def test_wipe_planning_moved_to_the_rce_bot(self):
         import spinback.bot as bot_module
-        from spinback.guides import (
-            ACCESS_LABELS,
-            COMMAND_ACCESS,
-            PREFIX_COMMANDS,
-            catalog,
-            prefix_guide_lines,
-            render_guide,
-        )
+        from spinback.guides import ACCESS_LABELS, COMMAND_ACCESS, PREFIX_COMMANDS, catalog, render_guide
 
         self.assertIsNone(bot_module.bot.tree.get_command("wipefeed"))
-        wipe_group = bot_module.bot.tree.get_command("wipe")
-        self.assertIsNotNone(wipe_group)
-        self.assertEqual(
-            {command.name for command in wipe_group.commands}, {"config", "add", "list", "remove", "announce"}
-        )
-        self.assertIsNotNone(bot_module.wipe_remove_autocomplete)
-        self.assertIsNotNone(bot_module.wipe_announce_autocomplete)
-        self.assertIsNotNone(bot_module.bot.get_command("wipe"))
-        self.assertIsNotNone(bot_module.bot.wipes)
-        self.assertTrue(bot_module.wipe_group.commands[0].checks)
-
+        self.assertIsNone(bot_module.bot.tree.get_command("wipe"))
+        self.assertIsNone(bot_module.bot.get_command("wipe"))
+        self.assertIsNotNone(bot_module.bot.wipes)  # wipes already scheduled are still announced
+        self.assertFalse(any(name.startswith("wipe") for name in COMMAND_ACCESS))
+        self.assertFalse(any(name == "wipe" for name, _, _ in PREFIX_COMMANDS))
         entries = catalog(bot_module.bot.tree)
         rendered = "\n".join(
             value for _, value in render_guide(entries, list(ACCESS_LABELS), max_total=20000)
         )
-        for command in ("/wipe config", "/wipe add", "/wipe list", "/wipe remove", "/wipe announce"):
-            self.assertIn(command, rendered)
+        self.assertNotIn("/wipe", rendered)
         self.assertNotIn("wipefeed", rendered.lower())
-        self.assertEqual(COMMAND_ACCESS["wipe list"], "staff")
-        self.assertEqual(COMMAND_ACCESS["wipe config"], "admin")
-        self.assertIn("!wipe [limit]", "\n".join(prefix_guide_lines()))
-        self.assertTrue(any(name == "wipe" for name, _, _ in PREFIX_COMMANDS))
-
-        section_chars = sum(
-            len(name) + len(value) for name, value in render_guide(entries, list(ACCESS_LABELS))
-        )
-        self.assertLessEqual(section_chars + len("\n".join(prefix_guide_lines())) + 400, 6000)
 
         for module in ("bot.py", "wipes.py", "guides.py", "dashboard_setup.py", "views.py", "database.py"):
             source = (ROOT / "spinback" / module).read_text(encoding="utf-8")
@@ -1095,7 +1071,8 @@ class CoreTests(unittest.TestCase):
         for usage, access in ((usage, access) for _, usage, access in PREFIX_COMMANDS):
             self.assertTrue(usage.startswith("!"))
             self.assertIn(access, {"Everyone", "Staff role"})
-        for guarded in (
+        # Moderation lives in the slash commands; the ! copies of them were removed.
+        for removed in (
             "kick",
             "ban",
             "unban",
@@ -1103,12 +1080,12 @@ class CoreTests(unittest.TestCase):
             "timeout",
             "untimeout",
             "modlog",
-            "stats",
-            "clear",
             "slowmode",
-            "lock",
-            "unlock",
+            "wipe",
+            "ping",
         ):
+            self.assertIsNone(runtime_bot.get_command(removed), removed)
+        for guarded in ("stats", "clear", "lock", "unlock"):
             source = inspect.getsource(runtime_bot.get_command(guarded).callback)
             self.assertTrue("_require_staff_prefix" in source or "_prefix_privileged" in source, guarded)
 
@@ -1441,13 +1418,7 @@ class CoreTests(unittest.TestCase):
 
         tree = bot_module.bot.tree
         giveaway_end = tree.get_command("giveaway").get_command("end")
-        poll_end = tree.get_command("poll").get_command("end")
-        poll_remove = tree.get_command("poll").get_command("remove")
-        for command, parameter in (
-            (giveaway_end, "giveaway_id"),
-            (poll_end, "poll_id"),
-            (poll_remove, "poll_id"),
-        ):
+        for command, parameter in ((giveaway_end, "giveaway_id"),):
             self.assertIsNotNone(command._params[parameter].autocomplete, command.name)
         help_command = tree.get_command("help")
         self.assertIsNotNone(help_command._params["command"].autocomplete)
@@ -1455,10 +1426,6 @@ class CoreTests(unittest.TestCase):
             asyncio.run(
                 giveaway_end._params["giveaway_id"].autocomplete(SimpleNamespace(guild_id=None), "ni")
             ),
-            [],
-        )
-        self.assertEqual(
-            asyncio.run(poll_remove._params["poll_id"].autocomplete(SimpleNamespace(guild_id=None), "")),
             [],
         )
 
@@ -2076,7 +2043,7 @@ class CoreTests(unittest.TestCase):
                         registered.add(command_name)
             self.assertEqual(registered, expected, name)
         source = (ROOT / "spinback" / "bot.py").read_text(encoding="utf-8")
-        self.assertIn("register_poll_commands(bot, poll_group", source)
+        self.assertNotIn("register_poll_commands(bot", source)  # /poll belongs to the RCE bot now
         self.assertIn("register_giveaway_commands(bot, giveaway_group", source)
         self.assertIn(
             "def register_poll_commands", (ROOT / "spinback" / "polls.py").read_text(encoding="utf-8")
@@ -2125,15 +2092,15 @@ class CoreTests(unittest.TestCase):
             {"config", "end", "list"},
         )
 
-    def test_poll_subcommands_are_registered_on_the_runtime_tree(self):
+    def test_commands_the_rce_bot_owns_are_not_duplicated(self):
         from spinback.bot import bot as runtime_bot
 
-        poll_group = runtime_bot.tree.get_command("poll")
-        self.assertIsNotNone(poll_group)
-        self.assertEqual(
-            {command.name for command in poll_group.commands},
-            {"config", "create", "end", "remove", "results"},
-        )
+        # Both bots sit in the same server: /poll, /wipe and /leaderboard belong to the RCE bot.
+        for name in ("poll", "wipe", "leaderboard"):
+            self.assertIsNone(runtime_bot.tree.get_command(name), name)
+        self.assertIsNotNone(runtime_bot.tree.get_command("staffboard"))
+        # Open polls from before still close on time and keep their vote buttons.
+        self.assertTrue(hasattr(runtime_bot, "poll_expiration_loop"))
 
     def test_optional_postgres_baseline_lists_poll_tables(self):
         source = (ROOT / "spinback" / "postgres.py").read_text(encoding="utf-8")
@@ -2691,7 +2658,6 @@ class CoreTests(unittest.TestCase):
             "/ticket close",
             "/ticket priority",
             "/ticket stats",
-            "/poll config",
             "/giveaway config",
             "/giveaway end",
             "/anti-links",
