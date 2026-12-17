@@ -58,6 +58,7 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 PRIORITY_RANK = {"low": 0, "normal": 1, "high": 2, "urgent": 3}
 # A player who mocks the AI in their ticket is timed out for this long (AI_MOCK_TIMEOUT_MINUTES, 0 = off).
+DEFAULT_FOLLOWUP_MINUTES = 30
 DEFAULT_MOCK_TIMEOUT_MINUTES = 10
 SOLVED_ID = "spinback:ai:solved"
 STAFF_ID = "spinback:ai:staff"
@@ -732,6 +733,7 @@ class TicketAssistant:
         self.action_view_factory = None  # kind -> the confirm buttons for an AI action (ai_actions.py)
         self.channels = ChannelKnowledge()  # what the server's own info channels say
         self._buttons: dict[int, Any] = {}  # channel id -> the AI reply that currently shows buttons
+        self._followups: dict[int, tuple[Any, Any, float]] = {}  # channel id -> (channel, reply id, when)
         self.model_override: str | None = None  # set when the configured model was retired by the provider
         self.problem: str | None = None  # why the last request failed, in plain words for /ai status
         self.problem_at: float | None = None
@@ -1113,6 +1115,10 @@ class TicketAssistant:
             return False
         if "view" in kwargs and posted is not None:
             self._buttons[channel.id] = posted
+        if posted is not None and not answer.needs_staff and answer.action == "none":
+            self._followups[channel.id] = (channel, getattr(posted, "id", None), time.monotonic())
+        else:
+            self._followups.pop(channel.id, None)
         self.db.audit(
             row["guild_id"],
             row["ticket_id"],
@@ -1133,6 +1139,63 @@ class TicketAssistant:
             except Exception:
                 log.exception("Could not finish the assistant hand-over in %s", channel.id)
         return True
+
+    @property
+    def followup_minutes(self) -> int:
+        """How long the AI waits for the player after an answer before checking in once
+        (AI_FOLLOWUP_MINUTES, default 30; 0 turns it off)."""
+        try:
+            minutes = int(os.getenv("AI_FOLLOWUP_MINUTES", DEFAULT_FOLLOWUP_MINUTES))
+        except ValueError:
+            return DEFAULT_FOLLOWUP_MINUTES
+        return max(0, min(minutes, 24 * 60))
+
+    async def follow_up(self, now: float | None = None) -> int:
+        """Check in once on players who went quiet after an AI answer, offering to close the ticket.
+        Only when nobody has written since the answer and the ticket is still the AI's. Returns how many."""
+        minutes = self.followup_minutes
+        if not minutes:
+            self._followups.clear()
+            return 0
+        now = time.monotonic() if now is None else now
+        sent = 0
+        for channel_id, (channel, reply_id, when) in list(self._followups.items()):
+            if now - when < minutes * 60:
+                continue
+            self._followups.pop(channel_id, None)
+            row = self.db.ticket_by_channel(channel_id)
+            if row is None or row["status"] != "open" or row["claimed_by"]:
+                continue
+            state = self.db.ticket_ai(row["ticket_id"])
+            if state["paused"] or state["handed_off_at"] or not self.enabled_for(row["guild_id"]):
+                continue
+            if reply_id is not None and getattr(channel, "last_message_id", reply_id) != reply_id:
+                continue  # someone wrote after the answer
+            owner = f"<@{row['owner_id']}>"
+            box = discord.Embed(
+                description="👋 Did that sort it? If it's fixed, close the ticket below. "
+                "If not, just tell me what's still wrong and I'll keep helping, or ask for staff.",
+                colour=CYAN,
+            )
+            box.set_author(name=ASSISTANT_NAME, icon_url=bot_icon(getattr(channel, "guild", None)))
+            kwargs: dict[str, Any] = {
+                "embed": box,
+                "allowed_mentions": discord.AllowedMentions(users=True, roles=False, everyone=False),
+                "content": owner,
+            }
+            if self.action_view_factory is not None:
+                kwargs["view"] = self.action_view_factory("close_ticket")
+            await self._clear_old_buttons(channel_id)
+            try:
+                posted = await channel.send(**kwargs)
+            except discord.DiscordException:
+                log.warning("Could not post the AI follow-up in %s", channel_id)
+                continue
+            if "view" in kwargs and posted is not None:
+                self._buttons[channel_id] = posted
+            self.db.audit(row["guild_id"], row["ticket_id"], 0, "ai_followup")
+            sent += 1
+        return sent
 
     @property
     def mock_timeout_minutes(self) -> int:
