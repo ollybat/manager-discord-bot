@@ -4,6 +4,22 @@ This repository preserves the existing SQLite deployment and `DATABASE_PATH` con
 
 PostgreSQL is not a runtime backend or a tested SQLite migration path: `spinback/database.py` always uses SQLite and `DATABASE_PATH`. The separate `spinback/postgres.py` module is an optional operator helper with a baseline schema sketch; it does not migrate data or switch the bot runtime. Setting `DATABASE_URL` has no effect on the bot. The SQLite source is never modified. Install `requirements-postgres-tools.txt` only if you explicitly use that helper.
 
+## AI on the free Groq plan
+
+Groq's free plan allows about 8,000 tokens a minute per model, so the AI keeps every request small:
+- It always reads the player's first message (their form answers) and as many of the newest messages as fit.
+- From the server's rules, saved replies and info channels, it picks the parts that match the ticket.
+- If Groq asks it to wait a few seconds, it waits and tries again.
+- If the main model's limit is used up, it answers with a backup model (`openai/gpt-oss-20b`, then `llama-3.1-8b-instant`). Each model has its own limit.
+
+`AI_PROMPT_TOKENS` changes the size limit (default 2,000 on Groq; `0` means no limit). Paid services such as Anthropic always get the full prompt.
+
+## Database backups
+
+Railway's volume backups need the Pro plan, so the bot keeps its own:
+- Once a day it saves a copy of its database in `backups/` on the volume and keeps the newest 7 (`BACKUP_KEEP`). `BACKUPS=0` turns this off.
+- These copies sit on the same volume as the database, so download one now and then with **`/backup`**. It's bot owner only and sends a gzipped copy that only you can see.
+
 ## Staff-only commands
 
 Every slash command is for the staff roles saved by `/setup roles`, except the ones players need: `/help`, `/account`, `/report`, `/reimburse`, `/suggestion send`, `/ticket requestclose`, `/avatar` and `/info`. Staff commands are hidden from players in Discord's command list. If someone gets one anyway, the bot refuses unless they hold a staff role (the server owner always can). `!wipe` is staff-only too. To change who sees a command in the list, use Server Settings → Integrations → SpinBack Manager.
