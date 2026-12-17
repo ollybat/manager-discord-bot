@@ -6,6 +6,7 @@ owner confirms it with a button. Staff may close a ticket from here too, but onl
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 from typing import Any
@@ -19,10 +20,14 @@ log = logging.getLogger(__name__)
 CLOSE_ID = "spinback:ai:close"
 UNLINK_ID = "spinback:ai:unlink"
 KEEP_ID = "spinback:ai:keep"
+ADD_ID = "spinback:ai:add"
+COPY_ID = "spinback:ai:copy"
 
 KIND_BUTTONS = {
     "close_ticket": {CLOSE_ID, KEEP_ID},
     "unlink_account": {UNLINK_ID, KEEP_ID},
+    "add_teammate": {ADD_ID},
+    "send_transcript": {COPY_ID},
 }
 
 CLOSE_REASON = "Solved with the AI helper — closed by the player"
@@ -127,6 +132,53 @@ class AiActionView(discord.ui.View):
                 "⚠️ Your link changed while I was working. Press the button again if you still want to unlink.",
                 ephemeral=True,
             )
+
+    @discord.ui.button(
+        label="Add a teammate", emoji="👥", style=discord.ButtonStyle.primary, custom_id=ADD_ID
+    )
+    async def add(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        row = await self._row(interaction, staff_ok=True)
+        if row is None:
+            return
+        from .ticket_tools import PickMemberView
+
+        await interaction.response.send_message(
+            "👥 Pick who to add to this ticket:", view=PickMemberView(self.tickets, "add"), ephemeral=True
+        )
+
+    @discord.ui.button(
+        label="DM me a copy", emoji="📄", style=discord.ButtonStyle.secondary, custom_id=COPY_ID
+    )
+    async def copy(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        row = await self._row(interaction, staff_ok=False)
+        if row is None:
+            return
+        await interaction.response.defer(ephemeral=True)
+        from .tickets import transcript_file
+
+        try:
+            text = await self.tickets.transcript(interaction.channel)
+        except discord.DiscordException:
+            log.warning("Could not read the transcript of ticket %s", row["ticket_id"])
+            await interaction.followup.send(
+                "⚠️ I couldn't read this ticket right now. Try again soon.", ephemeral=True
+            )
+            return
+        filename, payload = transcript_file(f"ticket-{row['ticket_id']}", text, 8_000_000)
+        self.tickets.db.audit(row["guild_id"], row["ticket_id"], interaction.user.id, "ai_transcript_sent")
+        try:
+            await interaction.user.send(
+                f"📄 Here's a copy of your ticket `{row['ticket_id']}` so far.",
+                file=discord.File(io.BytesIO(payload), filename=filename),
+            )
+        except (discord.Forbidden, discord.HTTPException, AttributeError):
+            await interaction.followup.send(
+                "📄 Your DMs are closed, so here it is instead (only you can see this):",
+                file=discord.File(io.BytesIO(payload), filename=filename),
+                ephemeral=True,
+            )
+            return
+        await interaction.followup.send("📬 Sent! Check your DMs.", ephemeral=True)
 
     @discord.ui.button(label="Keep it open", style=discord.ButtonStyle.secondary, custom_id=KEEP_ID)
     async def keep(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:

@@ -138,7 +138,7 @@ JSON_INSTRUCTION = (
     '"staff_summary": "one or two lines for staff, or empty", '
     '"suggested_priority": "low" or "normal" or "high" or "urgent", "mocking_bot": true or false, '
     '"unknown_question": "a server question you could not answer, or empty", '
-    '"action": "none" or "close_ticket" or "unlink_account"}'
+    '"action": "none" or "close_ticket" or "unlink_account" or "add_teammate" or "send_transcript"}'
 )
 
 

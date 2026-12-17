@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 
 from spinback.ai import REPLY_SCHEMA, AssistantReply, AssistantReplyView, TicketAssistant, parse_reply
-from spinback.ai_actions import CLOSE_ID, KEEP_ID, UNLINK_ID, AiActionView
+from spinback.ai_actions import ADD_ID, CLOSE_ID, COPY_ID, KEEP_ID, UNLINK_ID, AiActionView
 from spinback.ai_providers import JSON_INSTRUCTION
 from test_ai import FakeChannel, make_db, msg, open_ticket, settings
 
@@ -117,11 +117,11 @@ class ActionParsingTests(unittest.TestCase):
     def test_unlink_is_only_offered_when_the_rce_bot_is_linked(self):
         with tempfile.TemporaryDirectory() as tmp:
             database = make_db(tmp)
-            self.assertEqual(
-                TicketAssistant(database, settings=settings()).available_actions(), ["close_ticket"]
-            )
+            plain = TicketAssistant(database, settings=settings()).available_actions()
+            self.assertNotIn("unlink_account", plain)
+            self.assertIn("add_teammate", plain)
             linked = TicketAssistant(database, settings=settings(), rce=FakeRce({}))
-            self.assertEqual(linked.available_actions(), ["close_ticket", "unlink_account"])
+            self.assertIn("unlink_account", linked.available_actions())
 
 
 class ActionReplyTests(unittest.TestCase):
@@ -174,7 +174,7 @@ class ActionButtonTests(unittest.TestCase):
             )
 
         every, close, unlink = asyncio.run(build())
-        self.assertEqual(every, {CLOSE_ID, UNLINK_ID, KEEP_ID})
+        self.assertEqual(every, {CLOSE_ID, UNLINK_ID, KEEP_ID, ADD_ID, COPY_ID})
         self.assertEqual(close, {CLOSE_ID, KEEP_ID})
         self.assertEqual(unlink, {UNLINK_ID, KEEP_ID})
 
@@ -266,6 +266,68 @@ class ActionButtonTests(unittest.TestCase):
             asyncio.run(run())
             self.assertEqual(len(tickets.closed), 1)
             self.assertTrue(database.has_audit(row["ticket_id"], "ai_solved"))
+
+
+class MoreActionTests(unittest.TestCase):
+    def test_new_actions_parse(self):
+        for kind in ("add_teammate", "send_transcript"):
+            self.assertEqual(parse_reply(json.dumps({"reply": "x", "action": kind})).action, kind)
+
+    def test_add_teammate_opens_the_member_picker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = make_db(tmp)
+            row = open_ticket(database)
+            tickets = FakeTickets(database)
+            sent = []
+
+            async def run():
+                owner = interaction(row, 7)
+
+                async def send_message(text, **kwargs):
+                    sent.append((text, kwargs))
+
+                owner.response.send_message = send_message
+                await AiActionView(tickets, "add_teammate").add.callback(owner)
+
+            asyncio.run(run())
+            self.assertIn("Pick who to add", sent[0][0])
+            self.assertEqual(type(sent[0][1]["view"]).__name__, "PickMemberView")
+
+    def test_copy_is_dmed_and_falls_back_when_dms_are_closed(self):
+        import discord
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = make_db(tmp)
+            row = open_ticket(database)
+            tickets = FakeTickets(database)
+
+            async def transcript(channel):
+                return "player: help\nAI: try this"
+
+            tickets.transcript = transcript
+            dms = []
+
+            async def run(closed):
+                person = interaction(row, 7)
+
+                async def send(text, **kwargs):
+                    if closed:
+                        raise discord.Forbidden(SimpleNamespace(status=403, reason="x"), "closed")
+                    dms.append((text, kwargs["file"].filename))
+
+                person.user.send = send
+                await AiActionView(tickets, "send_transcript").copy.callback(person)
+                return person
+
+            opened = asyncio.run(run(False))
+            self.assertIn("Check your DMs", opened.followup.messages[0])
+            self.assertTrue(dms[0][1].endswith("-transcript.txt"))
+            closed = asyncio.run(run(True))
+            self.assertIn("DMs are closed", closed.followup.messages[0])
+            self.assertTrue(database.has_audit(row["ticket_id"], "ai_transcript_sent"))
+            stranger = interaction(row, 123)
+            asyncio.run(AiActionView(tickets, "send_transcript").copy.callback(stranger))
+            self.assertIn("Only the player", stranger.response.messages[0])
 
 
 if __name__ == "__main__":

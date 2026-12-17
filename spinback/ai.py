@@ -210,6 +210,10 @@ ticket. Tell them to press the Close ticket button under your message to close i
 account. Tell them to press the Unlink button under your message to confirm, and that they can link a new \
 gamer tag afterwards the same way they linked before. Only when <available_actions> lists it; otherwise hand \
 over to staff.
+- add_teammate when the player wants a friend, teammate or clan mate added to this ticket (for example a \
+witness to a raid). Tell them to press Add a teammate and pick the person.
+- send_transcript when the player asks for a copy, log or record of this ticket. Tell them to press the button \
+to get it by DM.
 - none otherwise. Never pick an action the player did not ask for, and never say it is already done: the \
 player still has to press the button.
 </actions>
@@ -220,7 +224,7 @@ safety; high for a fresh raid or lost base, a store purchase not received, or a 
 general questions; normal otherwise.
 </priority>"""
 
-ACTIONS = ("none", "close_ticket", "unlink_account")
+ACTIONS = ("none", "close_ticket", "unlink_account", "add_teammate", "send_transcript")
 
 REPLY_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -244,7 +248,8 @@ REPLY_SCHEMA: dict[str, Any] = {
         "action": {
             "type": "string",
             "enum": list(ACTIONS),
-            "description": "A button to offer the player: close the ticket, unlink their gamer tag, or none.",
+            "description": "A button to offer the player: close the ticket, unlink their gamer tag, add a "
+            "teammate, DM them a copy of the ticket, or none.",
         },
     },
     "required": [
@@ -905,7 +910,7 @@ class TicketAssistant:
 
     def available_actions(self) -> list[str]:
         """The buttons the AI may offer: unlinking needs the RCE bot link (RCE_API_URL and RCE_API_KEY)."""
-        actions = ["close_ticket"]
+        actions = ["close_ticket", "add_teammate", "send_transcript"]
         if getattr(self.rce, "configured", False):
             actions.append("unlink_account")
         return actions
