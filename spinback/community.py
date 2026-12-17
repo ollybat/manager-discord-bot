@@ -773,7 +773,8 @@ def register_community_commands(bot: Any, *, admin: Any, staff: Any) -> ClanOffe
         saved = save_panel(bot.database, interaction.guild.id, "links", settings=changes)
         if not any(saved.settings.get(key) for key, _n, _v in LINK_ROWS):
             return await interaction.response.send_message(
-                "➕ Add at least one link, e.g. `/panel links website:yoursite.com`.", ephemeral=True
+                "➕ Add at least one link, e.g. run `/panel links` and fill in **Website** on the panel.",
+                ephemeral=True,
             )
         await interaction.response.defer(ephemeral=True)
         await post_or_edit(interaction, "links", channel, view=LinksPanel(saved.settings))
@@ -821,7 +822,8 @@ def register_community_commands(bot: Any, *, admin: Any, staff: Any) -> ClanOffe
         saved = save_panel(bot.database, interaction.guild.id, "store", settings=changes)
         if not saved.settings.get("store"):
             return await interaction.response.send_message(
-                "➕ Add your store link first: `/panel store store:yourstore.com`.", ephemeral=True
+                "➕ Add your store link first: run `/panel store` and fill in **Store** on the panel.",
+                ephemeral=True,
             )
         await interaction.response.defer(ephemeral=True)
         view = StorePanel(
@@ -1037,7 +1039,8 @@ def register_community_commands(bot: Any, *, admin: Any, staff: Any) -> ClanOffe
         await post_or_edit(interaction, "clanoffers", channel, view=offers.view(interaction.guild.id))
         if not saved.settings.get("staff_channel"):
             await interaction.followup.send(
-                "💡 Pick where requests go: `/clanoffers post staff_channel:#staff-channel`.", ephemeral=True
+                "💡 Pick where requests go: run `/clanoffers post` and pick a **Staff channel** on the panel.",
+                ephemeral=True,
             )
 
     @offers_group.command(name="schedule", description="Set when requests open and close each week (UTC)")

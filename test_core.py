@@ -1496,7 +1496,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn("42s", answer(app_commands.CommandOnCooldown(app_commands.Cooldown(1, 30.0), 42.0)))
         failure = app_commands.CheckFailure("no access")
         failure.command = bot_module.ticket_group.get_command("stats")
-        self.assertIn("/help command:ticket stats", answer(failure))
+        self.assertIn("type `ticket stats` on its panel", answer(failure))
         self.assertIn("manage_messages", answer(app_commands.BotMissingPermissions(["manage_messages"])))
         self.assertIn("inside a server", answer(app_commands.NoPrivateMessage()))
 
