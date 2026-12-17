@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import discord
 
+import spinback.commands.tickets as ticket_commands
 from spinback.core.database import Database
 
 ROOT = Path(__file__).resolve().parent.parent  # the repository root
@@ -119,7 +120,7 @@ class SpinBackFeatureTests(unittest.TestCase):
         self.assertIsNotNone(command)
         self.assertEqual(command.description, "Ask staff to reimburse lost items or progress")
         self.assertEqual(COMMAND_ACCESS["reimburse"], "everyone")
-        self.assertIsNotNone(bot_module.ReimburseModal)
+        self.assertIsNotNone(ticket_commands.ReimburseModal)
 
         entries = catalog(bot_module.bot.tree)
         rendered = "\n".join(value for _, value in render_guide(entries, list(ACCESS_LABELS), max_total=6000))

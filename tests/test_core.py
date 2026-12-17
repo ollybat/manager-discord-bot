@@ -18,6 +18,13 @@ from unittest.mock import MagicMock, patch
 import discord
 from discord import app_commands
 
+import spinback.commands.access as access_module
+import spinback.commands.community as community_commands
+import spinback.commands.info as info_commands
+import spinback.commands.moderation as moderation_commands
+import spinback.commands.prefix as prefix_commands
+import spinback.commands.setup as setup_commands
+import spinback.commands.tickets as ticket_commands
 from spinback.commands.general import _validate_image
 from spinback.community.polls import PollVoteView, parse_poll_options, poll_embed
 from spinback.core.config import Settings, validate_runtime
@@ -37,6 +44,19 @@ from spinback.ui.embeds import inactivity_indicator
 from spinback.ui.views import DashboardView, LegacyTicketControls
 
 ROOT = Path(__file__).resolve().parent.parent  # the repository root
+# The bot's own command layer: start-up and events, the bot class, and one module per command area.
+BOT_FILES = (
+    ROOT / "spinback" / "bot.py",
+    ROOT / "spinback" / "client.py",
+    *(
+        ROOT / "spinback" / "commands" / f"{name}.py"
+        for name in ("access", "ai", "community", "info", "moderation", "prefix", "setup", "staff", "tickets")
+    ),
+)
+
+
+def bot_sources() -> str:
+    return "\n".join(path.read_text(encoding="utf-8") for path in BOT_FILES)
 
 
 def _contains_emoji(text):
@@ -605,17 +625,16 @@ class CoreTests(unittest.TestCase):
 
         for name in ("unban", "untimeout", "purge", "modlog"):
             self.assertIsNotNone(bot_module.bot.tree.get_command(name), name)
-        self.assertIsNotNone(bot_module.giveaway_group.get_command("list"))
+        self.assertIsNotNone(community_commands.giveaway_group.get_command("list"))
         self.assertIsNone(bot_module.bot.tree.get_command("poll"))  # the RCE bot's /poll is the restart vote
 
-        bulk = bot_module.moderation_purge
+        bulk = moderation_commands.moderation_purge
         self.assertEqual((bulk._params["count"].min_value, bulk._params["count"].max_value), (1, 100))
         self.assertTrue(bulk.checks, "purge should carry a permission check")
-        self.assertEqual(bot_module.moderation_unban._params["user_id"].name, "user_id")
-        self.assertIsNotNone(bot_module.moderation_unban_autocomplete)
+        self.assertEqual(moderation_commands.moderation_unban._params["user_id"].name, "user_id")
+        self.assertIsNotNone(moderation_commands.moderation_unban_autocomplete)
 
     def test_unban_autocomplete_lists_and_filters_bans(self):
-        import spinback.bot as bot_module
 
         class FakeUser:
             def __init__(self, name, uid):
@@ -644,15 +663,16 @@ class CoreTests(unittest.TestCase):
             bans=lambda limit: FakeBans([SimpleNamespace(user=user) for user, _ in pairs])
         )
         interaction = SimpleNamespace(guild=guild, user=SimpleNamespace(id=1))
-        choices = asyncio.run(bot_module.moderation_unban_autocomplete(interaction, ""))
+        choices = asyncio.run(moderation_commands.moderation_unban_autocomplete(interaction, ""))
         self.assertEqual([choice.value for choice in choices], ["11", "22"])
         self.assertEqual(choices[0].name, "Spammer • 11")
-        filtered = asyncio.run(bot_module.moderation_unban_autocomplete(interaction, "raid"))
+        filtered = asyncio.run(moderation_commands.moderation_unban_autocomplete(interaction, "raid"))
         self.assertEqual([choice.value for choice in filtered], ["22"])
-        by_id = asyncio.run(bot_module.moderation_unban_autocomplete(interaction, "11"))
+        by_id = asyncio.run(moderation_commands.moderation_unban_autocomplete(interaction, "11"))
         self.assertEqual([choice.value for choice in by_id], ["11"])
         self.assertEqual(
-            asyncio.run(bot_module.moderation_unban_autocomplete(SimpleNamespace(guild=None), "")), []
+            asyncio.run(moderation_commands.moderation_unban_autocomplete(SimpleNamespace(guild=None), "")),
+            [],
         )
 
         class BrokenBans:
@@ -665,7 +685,7 @@ class CoreTests(unittest.TestCase):
         broken = SimpleNamespace(
             guild=SimpleNamespace(bans=lambda limit: BrokenBans()), user=SimpleNamespace(id=1)
         )
-        self.assertEqual(asyncio.run(bot_module.moderation_unban_autocomplete(broken, "")), [])
+        self.assertEqual(asyncio.run(moderation_commands.moderation_unban_autocomplete(broken, "")), [])
 
     def test_moderation_commands_record_the_member_id_for_history(self):
         import inspect
@@ -674,16 +694,16 @@ class CoreTests(unittest.TestCase):
         from spinback.commands.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
 
         for command, marker in (
-            (bot_module.moderation_kick, "member={member.id}; "),
-            (bot_module.moderation_ban, "member={member.id}; "),
-            (bot_module.moderation_unban, "member={target_id}; "),
-            (bot_module.moderation_untimeout, "member={member.id}; "),
+            (moderation_commands.moderation_kick, "member={member.id}; "),
+            (moderation_commands.moderation_ban, "member={member.id}; "),
+            (moderation_commands.moderation_unban, "member={target_id}; "),
+            (moderation_commands.moderation_untimeout, "member={member.id}; "),
         ):
             body = inspect.getsource(command.callback)
             self.assertIn(marker, body, command.name)
-        purge_body = inspect.getsource(bot_module.moderation_purge.callback)
+        purge_body = inspect.getsource(moderation_commands.moderation_purge.callback)
         self.assertIn("_report_clear", purge_body)
-        report_body = inspect.getsource(bot_module._report_clear)
+        report_body = inspect.getsource(moderation_commands._report_clear)
         self.assertIn("set_footer", report_body)
         self.assertIn('"purge"', report_body)
 
@@ -929,7 +949,6 @@ class CoreTests(unittest.TestCase):
         self.assertFalse(staff_member(object(), FakeDatabase([77])))
 
     def test_clear_channel_batches_and_respects_budgets(self):
-        import spinback.bot as bot_module
 
         class FakeChannel:
             def __init__(self, total):
@@ -944,7 +963,7 @@ class CoreTests(unittest.TestCase):
 
         channel = FakeChannel(250)
         self.assertEqual(
-            asyncio.run(bot_module._clear_channel(channel, count=None, reason="test")), (250, False)
+            asyncio.run(moderation_commands._clear_channel(channel, count=None, reason="test")), (250, False)
         )
         self.assertEqual([limit for limit, _ in channel.calls], [100, 100, 100])
         self.assertEqual(channel.remaining, 0)
@@ -952,42 +971,43 @@ class CoreTests(unittest.TestCase):
 
         limited = FakeChannel(250)
         self.assertEqual(
-            asyncio.run(bot_module._clear_channel(limited, count=150, reason="test")), (150, False)
+            asyncio.run(moderation_commands._clear_channel(limited, count=150, reason="test")), (150, False)
         )
         self.assertEqual([limit for limit, _ in limited.calls], [100, 50])
         self.assertEqual(limited.remaining, 100)
 
         budget = FakeChannel(500)
         self.assertEqual(
-            asyncio.run(bot_module._clear_channel(budget, count=None, reason="test", seconds=0.0)),
+            asyncio.run(moderation_commands._clear_channel(budget, count=None, reason="test", seconds=0.0)),
             (100, True),
         )
         self.assertEqual(budget.remaining, 400)
 
         self.assertEqual(
-            asyncio.run(bot_module._clear_channel(FakeChannel(0), count=None, reason="test")), (0, False)
+            asyncio.run(moderation_commands._clear_channel(FakeChannel(0), count=None, reason="test")),
+            (0, False),
         )
         self.assertEqual(
-            asyncio.run(bot_module._clear_channel(FakeChannel(9), count=0, reason="test")), (0, False)
+            asyncio.run(moderation_commands._clear_channel(FakeChannel(9), count=0, reason="test")),
+            (0, False),
         )
 
     def test_clear_empties_the_channel_behind_a_confirmation(self):
-        import spinback.bot as bot_module
         from spinback.commands.guides import prefix_guide_lines
 
-        source = inspect.getsource(bot_module.prefix_clear.callback)
+        source = inspect.getsource(prefix_commands.prefix_clear.callback)
         self.assertIn("ConfirmView", source)
         self.assertIn("_report_clear", source)
         self.assertIn("count: int | None = None", source)
         self.assertIn("Delete everything", source)
-        self.assertTrue(bot_module.prefix_clear._buckets)
+        self.assertTrue(prefix_commands.prefix_clear._buckets)
 
-        report = inspect.getsource(bot_module._report_clear)
+        report = inspect.getsource(moderation_commands._report_clear)
         self.assertIn('"purge"', report)
         self.assertIn("everything", report)
         self.assertIn("stopped", report)
 
-        purge = bot_module.moderation_purge
+        purge = moderation_commands.moderation_purge
         self.assertIn("everything", inspect.getsource(purge.callback))
         self.assertFalse(purge._params["everything"].required)
         self.assertTrue(purge._params["count"].required)
@@ -1016,9 +1036,9 @@ class CoreTests(unittest.TestCase):
                     database.missing_permission_roles(4242), list(database.PERMISSION_ROLE_FIELDS)
                 )
                 self.assertFalse(database.permission_roles_ready(4242))
-                self.assertFalse(bot_module._privileged(admin_interaction, True))
-                self.assertFalse(bot_module._privileged(admin_interaction, False))
-                self.assertIn("/setup roles", bot_module._access_notice(guild))
+                self.assertFalse(access_module._privileged(admin_interaction, True))
+                self.assertFalse(access_module._privileged(admin_interaction, False))
+                self.assertIn("/setup roles", access_module._access_notice(guild))
 
                 database.upsert_config(
                     4242,
@@ -1031,39 +1051,41 @@ class CoreTests(unittest.TestCase):
                 self.assertTrue(database.permission_roles_ready(4242))
                 self.assertEqual(database.missing_permission_roles(4242), [])
                 self.assertEqual(database.configured_admin_role_ids(4242), [10, 11, 12, 13])
-                self.assertIn("configured staff role", bot_module._access_notice(guild))
+                self.assertIn("configured staff role", access_module._access_notice(guild))
 
                 # Discord permissions alone still grant nothing
-                self.assertFalse(bot_module._privileged(admin_interaction, True))
-                self.assertFalse(bot_module._privileged(admin_interaction, False))
+                self.assertFalse(access_module._privileged(admin_interaction, True))
+                self.assertFalse(access_module._privileged(admin_interaction, False))
 
                 moderator = SimpleNamespace(guild=guild, user=member(9, roles=(14,)))
-                self.assertTrue(bot_module._privileged(moderator, True))
-                self.assertFalse(bot_module._privileged(moderator, False))
+                self.assertTrue(access_module._privileged(moderator, True))
+                self.assertFalse(access_module._privileged(moderator, False))
 
                 head_admin = SimpleNamespace(guild=guild, user=member(9, roles=(12,)))
-                self.assertTrue(bot_module._privileged(head_admin, True))
-                self.assertTrue(bot_module._privileged(head_admin, False))
+                self.assertTrue(access_module._privileged(head_admin, True))
+                self.assertTrue(access_module._privileged(head_admin, False))
 
-                self.assertTrue(bot_module._privileged(SimpleNamespace(guild=guild, user=member(1)), False))
                 self.assertTrue(
-                    bot_module._privileged(
+                    access_module._privileged(SimpleNamespace(guild=guild, user=member(1)), False)
+                )
+                self.assertTrue(
+                    access_module._privileged(
                         SimpleNamespace(guild=guild, user=member(bot_module.settings.owner_id)), False
                     )
                 )
                 self.assertFalse(
-                    bot_module._privileged(SimpleNamespace(guild=None, user=member(7, roles=(10,))), False)
+                    access_module._privileged(SimpleNamespace(guild=None, user=member(7, roles=(10,))), False)
                 )
 
     def test_staff_commands_refuse_with_the_setup_reason(self):
         import spinback.bot as bot_module
 
-        self.assertTrue(issubclass(bot_module.StaffAccessError, app_commands.CheckFailure))
+        self.assertTrue(issubclass(access_module.StaffAccessError, app_commands.CheckFailure))
         giveaway_config = bot_module.bot.tree.get_command("giveaway").get_command("config")
 
-        for command in (bot_module.moderation_kick, bot_module.ticket_stats, giveaway_config):
+        for command in (moderation_commands.moderation_kick, ticket_commands.ticket_stats, giveaway_config):
             self.assertTrue(command.checks, command.name)
-        self.assertIn("_access_notice(interaction.guild)", inspect.getsource(bot_module._permission_check))
+        self.assertIn("_access_notice(interaction.guild)", inspect.getsource(access_module._permission_check))
 
     def test_prefix_commands_are_registered_and_documented(self):
         from spinback.bot import bot as runtime_bot
@@ -1104,9 +1126,8 @@ class CoreTests(unittest.TestCase):
             self.assertTrue("_require_staff_prefix" in source or "_prefix_privileged" in source, guarded)
 
     def test_setup_status_reports_what_is_missing(self):
-        import spinback.bot as bot_module
 
-        status = bot_module.setup_group.get_command("status")
+        status = setup_commands.setup_group.get_command("status")
         self.assertIsNotNone(status)
         self.assertTrue(status.checks)
         source = inspect.getsource(status.callback)
@@ -1238,7 +1259,7 @@ class CoreTests(unittest.TestCase):
         import spinback.bot as bot_module
         from spinback.commands.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
 
-        tickets = bot_module.ticket_group
+        tickets = ticket_commands.ticket_group
         for name in ("list", "note", "notes"):
             self.assertIsNotNone(tickets.get_command(name), name)
         self.assertIsNotNone(bot_module.bot.tree.get_command("modlog"))
@@ -1375,7 +1396,8 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(len(rows), 3)
 
     def test_error_helper_text_and_command_paths(self):
-        from spinback.bot import _wait_text, command_path, ticket_group
+        from spinback.bot import _wait_text, command_path
+        from spinback.commands.tickets import ticket_group
 
         self.assertEqual(_wait_text(0), "1s")
         self.assertEqual(_wait_text(45.4), "45s")
@@ -1476,24 +1498,23 @@ class CoreTests(unittest.TestCase):
 
         self.assertIn("42s", answer(app_commands.CommandOnCooldown(app_commands.Cooldown(1, 30.0), 42.0)))
         failure = app_commands.CheckFailure("no access")
-        failure.command = bot_module.ticket_group.get_command("stats")
+        failure.command = ticket_commands.ticket_group.get_command("stats")
         self.assertIn("type `ticket stats` on its panel", answer(failure))
         self.assertIn("manage_messages", answer(app_commands.BotMissingPermissions(["manage_messages"])))
         self.assertIn("inside a server", answer(app_commands.NoPrivateMessage()))
 
     def test_destructive_and_expensive_commands_are_rate_limited(self):
-        import spinback.bot as bot_module
         from spinback.bot import bot as runtime_bot
 
         limited = {
             "report": runtime_bot.tree.get_command("report"),
-            "ticket stats": bot_module.ticket_group.get_command("stats"),
-            "ticket transcript": bot_module.ticket_group.get_command("transcript"),
-            "info server": bot_module.info_group.get_command("server"),
+            "ticket stats": ticket_commands.ticket_group.get_command("stats"),
+            "ticket transcript": ticket_commands.ticket_group.get_command("transcript"),
+            "info server": info_commands.info_group.get_command("server"),
         }
         for label, command in limited.items():
             self.assertGreaterEqual(len(command.checks), 1, label)
-        unlimited = bot_module.ticket_group.get_command("claim")
+        unlimited = ticket_commands.ticket_group.get_command("claim")
         self.assertEqual([check for check in unlimited.checks], list(unlimited.checks))
 
     def test_status_endpoint_serves_a_compact_health_document(self):
@@ -2056,7 +2077,7 @@ class CoreTests(unittest.TestCase):
                     if command_name:
                         registered.add(command_name)
             self.assertEqual(registered, expected, name)
-        source = (ROOT / "spinback" / "bot.py").read_text(encoding="utf-8")
+        source = bot_sources()
         self.assertNotIn("register_poll_commands(bot", source)  # /poll belongs to the RCE bot now
         self.assertIn("register_giveaway_commands(bot, giveaway_group", source)
         self.assertIn(
@@ -2256,7 +2277,7 @@ class CoreTests(unittest.TestCase):
                 pending.extend(ast.iter_child_nodes(child))
 
         for path in (
-            ROOT / "spinback" / "bot.py",
+            *BOT_FILES,
             ROOT / "spinback" / "ui" / "views.py",
             ROOT / "spinback" / "ui" / "dashboard_setup.py",
             ROOT / "spinback" / "tickets" / "service.py",
@@ -2285,9 +2306,9 @@ class CoreTests(unittest.TestCase):
         self.assertFalse(is_http_url("https://"))
 
     def test_report_command_is_public_and_accepts_link_or_uploaded_proof(self):
-        source = (ROOT / "spinback" / "bot.py").read_text(encoding="utf-8")
+        source = (ROOT / "spinback" / "commands" / "moderation.py").read_text(encoding="utf-8")
         start = source.index('@bot.tree.command(name="report"')
-        end = source.index('@bot.tree.command(name="dashboard"', start)
+        end = source.index('@bot.tree.command(name="modlog"', start)
         command = source[start:end]
         self.assertIn("member: discord.Member", command)
         self.assertIn("proof_link: str | None", command)
@@ -2371,7 +2392,7 @@ class CoreTests(unittest.TestCase):
         self.assertFalse(expected_writes, f"dashboard callbacks were not found: {expected_writes}")
 
     def test_stale_guild_command_cleanup_runs_after_ready(self):
-        source = (ROOT / "spinback" / "bot.py").read_text(encoding="utf-8")
+        source = bot_sources()
         setup_hook = source.split("async def setup_hook", 1)[1].split(
             "async def clear_stale_guild_command_copies", 1
         )[0]
@@ -2385,7 +2406,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn("has_permissions(manage_messages=True, send_messages=True)", embed_command)
 
     def test_dashboard_server_owner_can_initialize_before_roles_are_configured(self):
-        bot_source = (ROOT / "spinback" / "bot.py").read_text(encoding="utf-8")
+        bot_source = (ROOT / "spinback" / "commands" / "access.py").read_text(encoding="utf-8")
         views = (ROOT / "spinback" / "ui" / "views.py").read_text(encoding="utf-8")
         command_access = bot_source.split("def _dashboard_access", 1)[1].split("def dashboard_access", 1)[0]
         view_access = views.split("def authorized", 1)[1].split("async def interaction_check", 1)[0]
@@ -2472,7 +2493,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn("RegionView(self.service, option.value, option.label)", ticket_select)
 
     def test_refresh_panels_isolates_failures_per_guild(self):
-        source = (ROOT / "spinback" / "bot.py").read_text(encoding="utf-8")
+        source = (ROOT / "spinback" / "client.py").read_text(encoding="utf-8")
         loop = source.split("@tasks.loop(seconds=60)", 1)[1].split("@tasks.loop(minutes=5)", 1)[0]
         self.assertIn("await self.refresh_guild_panel(guild)", loop)
         self.assertIn("except Exception:", loop)
@@ -2552,7 +2573,7 @@ class CoreTests(unittest.TestCase):
             ("administrator", ("server_owner_only()",)),
         )
         files = (
-            ROOT / "spinback" / "bot.py",
+            *BOT_FILES,
             ROOT / "spinback" / "commands" / "general.py",
             ROOT / "spinback" / "community" / "polls.py",
             ROOT / "spinback" / "community" / "giveaways.py",
@@ -2591,7 +2612,7 @@ class CoreTests(unittest.TestCase):
 
     def test_command_descriptions_avoid_emoji_and_slash_options_keep_hints(self):
         files = (
-            ROOT / "spinback" / "bot.py",
+            *BOT_FILES,
             ROOT / "spinback" / "commands" / "general.py",
             ROOT / "spinback" / "community" / "polls.py",
             ROOT / "spinback" / "community" / "giveaways.py",
@@ -2627,7 +2648,7 @@ class CoreTests(unittest.TestCase):
 
     def test_every_slash_command_documents_its_options(self):
         files = (
-            ROOT / "spinback" / "bot.py",
+            *BOT_FILES,
             ROOT / "spinback" / "commands" / "general.py",
             ROOT / "spinback" / "community" / "polls.py",
             ROOT / "spinback" / "community" / "giveaways.py",
