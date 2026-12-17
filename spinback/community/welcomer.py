@@ -1,3 +1,5 @@
+"""Welcome messages: the welcome card for new members and the check for which welcome channels are set."""
+
 from __future__ import annotations
 
 import discord

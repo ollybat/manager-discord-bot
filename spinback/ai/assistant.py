@@ -41,7 +41,6 @@ from spinback.core.utils import staff_member
 
 log = logging.getLogger("spinback-ai")
 
-DEFAULT_MODEL = "claude-opus-5-5"
 # Models that support server-side refusal fallbacks: if a safety check declines a reply, the API
 # retries it on a suitable model inside the same call instead of leaving the player unanswered.
 FALLBACK_MODELS = {

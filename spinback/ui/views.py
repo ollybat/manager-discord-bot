@@ -1,3 +1,6 @@
+"""Persistent buttons, menus and forms: the /dashboard shell, the ticket panel and its form, region and
+type pickers, verification, confirmations and the post-ticket rating."""
+
 from __future__ import annotations
 
 import hashlib

@@ -1,3 +1,5 @@
+"""The SQLite database: schema and migrations, tickets, configs, polls, giveaways, audit records and backups."""
+
 from __future__ import annotations
 
 import json
@@ -565,17 +567,6 @@ class Database:
                 (guild_id, ticket_id, actor_id, action, metadata, utcnow().isoformat()),
             )
 
-    def add_closed_ticket(self, *, guild_id, region, issue, closed_by, reason, closed_at):
-        with self.connect() as db:
-            db.execute(
-                "INSERT INTO closed_tickets(guild,region,issue,closed_by,reason,closed_at) VALUES(?,?,?,?,?,?)",
-                (guild_id, region, issue, closed_by, reason[:1000], closed_at),
-            )
-            db.execute(
-                "INSERT INTO audit_log(guild_id,actor_id,action,metadata,created_at) VALUES(?,?,?,?,?)",
-                (guild_id, closed_by, "closed", json.dumps({"region": region, "issue": issue}), closed_at),
-            )
-
     def closed_count(self, guild_id: int, region: str | None = None) -> int:
         """Count archived tickets, optionally limited to a support region."""
         query = "SELECT COUNT(*) FROM closed_tickets WHERE guild=?"
@@ -671,16 +662,6 @@ class Database:
                 (since, max(1, int(limit))),
             ).fetchall()
         return [row["ticket_id"] for row in rows]
-
-    def open_counts(self, guild_id: int) -> dict[str, int]:
-        """Return open-ticket counts keyed by region for the public support panel."""
-        query = (
-            "SELECT region, COUNT(*) AS ticket_count FROM tickets "
-            "WHERE guild_id=? AND status IN ('open','close_requested') GROUP BY region"
-        )
-        with self.connect() as db:
-            rows = db.execute(query, (guild_id,)).fetchall()
-        return {row["region"]: int(row["ticket_count"]) for row in rows}
 
     def poll_settings(self, guild_id: int) -> sqlite3.Row | None:
         """Return the configured poll channel and default duration for a guild."""
@@ -1973,20 +1954,6 @@ class Database:
                 self.upsert_config(guild_id, **{f"staff_role_{slot}": None})
                 return True
         return False
-
-    def anti_links_allowed_role_ids(self, guild_id):
-        row = self.config(guild_id)
-        return safe_json_list(row["anti_links_allowed_roles"] if row else "[]", int)
-
-    def upsert_anti_links_allowed_role(self, guild_id, role_id, enabled):
-        roles = self.anti_links_allowed_role_ids(guild_id)
-        if enabled:
-            if role_id not in roles:
-                roles.append(role_id)
-        else:
-            roles = [v for v in roles if v != role_id]
-        self.upsert_config(guild_id, anti_links_allowed_roles=json.dumps(roles[:100]))
-        return role_id in roles
 
     def configured_permission_role_ids(self, guild_id):
         row = self.config(guild_id)

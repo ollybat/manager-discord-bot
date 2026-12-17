@@ -1,3 +1,5 @@
+"""Settings from the environment (.env locally, Railway Variables when hosted), start-up checks and logging."""
+
 from __future__ import annotations
 
 import logging

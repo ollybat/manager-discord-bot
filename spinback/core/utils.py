@@ -293,12 +293,6 @@ def staff_member(member: discord.Member, database: Any = None) -> bool:
     return any(role.id in staff_role_ids for role in member.roles)
 
 
-def mention_or_id(guild: discord.Guild, value: str) -> str:
-    """Resolve a member ID to a mention, falling back to a raw mention for departed users."""
-    member = guild.get_member(int(value)) if value.isdigit() else None
-    return member.mention if member else f"<@{value}>"
-
-
 def normalize_link_text(text: str) -> str:
     """Normalize Unicode punctuation without joining ordinary sentence fragments."""
     normalized = unicodedata.normalize("NFKC", text)
@@ -419,11 +413,3 @@ def detected_external_links(
             found_links.append(invite)
 
     return found_links
-
-
-def contains_external_link(
-    text: str,
-    whitelist: tuple[str, ...] = (),
-) -> bool:
-    """Convenience boolean around the full external-link scanner."""
-    return bool(detected_external_links(text, whitelist))

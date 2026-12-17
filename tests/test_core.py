@@ -826,7 +826,6 @@ class CoreTests(unittest.TestCase):
         from spinback.community.wipes import (
             wipe_announcement,
             wipe_line,
-            wipe_panel_embed,
             wipe_region_emoji,
             wipe_sections,
             wipe_state,
@@ -873,18 +872,6 @@ class CoreTests(unittest.TestCase):
         self.assertIn("WIPE ANNOUNCEMENT", announcement.title)
         self.assertEqual(announcement.fields[1].value, "AAA1")
         self.assertIsNone(wipe_announcement(upcoming)[0])
-
-        panel = wipe_panel_embed(
-            SimpleNamespace(name="Test"),
-            {"wipe_channel": 5, "wipe_ping_role": 6, "wipe_announce_enabled": 1},
-            [upcoming, due, done],
-        )
-        values = "\n".join(field.value for field in panel.fields)
-        self.assertIn("<#5>", values)
-        self.assertIn("<@&6>", values)
-        self.assertIn("🟢 on", values)
-        self.assertIn("AAA1", values)
-        self.assertEqual(wipe_panel_embed(SimpleNamespace(name="Test"), None, []).fields[0].value, "not set")
 
     def test_wipe_planning_moved_to_the_rce_bot(self):
         import spinback.bot as bot_module
@@ -2051,9 +2038,8 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(winners_again, winners)
             self.assertEqual(database.active_giveaways(42), [])
 
-    def test_poll_and_giveaway_commands_are_registered_from_their_modules(self):
+    def test_giveaway_commands_are_registered_from_their_module(self):
         for name, group, expected in (
-            ("community/polls.py", "poll_group", {"config", "create", "end", "remove", "results"}),
             ("community/giveaways.py", "giveaway_group", {"config", "end", "list"}),
         ):
             path = ROOT / "spinback" / name
@@ -2080,8 +2066,8 @@ class CoreTests(unittest.TestCase):
         source = bot_sources()
         self.assertNotIn("register_poll_commands(bot", source)  # /poll belongs to the RCE bot now
         self.assertIn("register_giveaway_commands(bot, giveaway_group", source)
-        self.assertIn(
-            "def register_poll_commands",
+        self.assertNotIn(
+            "def register_poll_commands",  # open polls still finish; the /poll commands are gone
             (ROOT / "spinback" / "community" / "polls.py").read_text(encoding="utf-8"),
         )
         self.assertIn(
@@ -2089,30 +2075,15 @@ class CoreTests(unittest.TestCase):
             (ROOT / "spinback" / "community" / "giveaways.py").read_text(encoding="utf-8"),
         )
 
-    def test_poll_and_giveaway_dashboards_expose_the_expected_controls(self):
+    def test_giveaway_dashboard_exposes_the_expected_controls(self):
         from spinback.community.giveaways import GiveawayDashboardView, GiveawayEntryView, GiveawayService
-        from spinback.community.polls import PollDashboardView, PollService, PollSettingsView
 
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
-            poll_service = PollService(database)
-            poll_view = PollDashboardView(database, poll_service, 42, 7001, 9100)
-            poll_settings_view = PollSettingsView(database, poll_service, 42, 7001, 9100)
             giveaway_service = GiveawayService(database)
             giveaway_view = GiveawayDashboardView(giveaway_service, 42, 7001)
             entry_view = GiveawayEntryView(giveaway_service, "GIVEAWAY1")
-        self.assertEqual(
-            {item.label for item in poll_view.children}, {"Create Poll", "View Active", "Poll Settings"}
-        )
-        self.assertTrue(
-            {"Set Default Duration", "Use Command Channel", "Back to Poll Config"}
-            <= {
-                getattr(item, "label", None)
-                for item in poll_settings_view.children
-                if getattr(item, "label", None)
-            }
-        )
         self.assertEqual(
             {item.label for item in giveaway_view.children}, {"Configure Giveaway", "View Active"}
         )

@@ -5,7 +5,6 @@ from __future__ import annotations
 BRAND_NAME = "SpinBack Manager"
 BRAND_SHORT = "SpinBack"
 BRAND_FOOTER = "Powered by SpinBack"
-BRAND_TAGLINE = "the best competitive server"
 
 BRAND_PRIMARY = (90, 169, 255)  # light blue #5aa9ff
 BRAND_ACCENT = (47, 124, 246)  # SpinBack blue #2f7cf6, same as the RCE bot

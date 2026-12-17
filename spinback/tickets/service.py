@@ -1,3 +1,6 @@
+"""Tickets from start to finish: opening one (region, type and form), staff claims and hand-overs,
+the queue, the reimbursement form, closing with a transcript, and the inactivity checks."""
+
 from __future__ import annotations
 
 import asyncio

@@ -1,3 +1,5 @@
+"""The embed builders: ticket cards, the support panel text, priority and feedback cards, stats and archives."""
+
 from __future__ import annotations
 
 from datetime import UTC

@@ -36,10 +36,6 @@ _STOP = frozenset(
 _RETRY = re.compile(r"try again in\s+(?:(\d+)m)?\s*([\d.]+)\s*(ms|s)?", re.IGNORECASE)
 
 
-def estimate_tokens(text: str) -> int:
-    return (len(text) + CHARS_PER_TOKEN - 1) // CHARS_PER_TOKEN
-
-
 def prompt_budget(provider_key: str, env: Mapping[str, str] | None = None) -> int:
     """Tokens the user prompt may use (0 means no limit). AI_PROMPT_TOKENS overrides the default."""
     env = os.environ if env is None else env
