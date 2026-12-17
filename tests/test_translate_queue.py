@@ -5,10 +5,10 @@ import unittest
 from datetime import timedelta
 from unittest import mock
 
-from spinback import ticket_tools
-from spinback.ai import REPLY_TRANSLATE_PROMPT, TRANSLATE_PROMPT, TicketAssistant
-from spinback.tickets import TicketService, queue_embed
-from spinback.utils import utcnow
+from spinback.ai.assistant import REPLY_TRANSLATE_PROMPT, TRANSLATE_PROMPT, TicketAssistant
+from spinback.core.utils import utcnow
+from spinback.tickets import tools as ticket_tools
+from spinback.tickets.service import TicketService, queue_embed
 from test_ai import FakeChannel, make_db, open_ticket
 
 

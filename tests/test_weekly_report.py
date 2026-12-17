@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest import mock
 
-from spinback import weekly_report
+from spinback.staff import weekly_report
 from test_ai import make_db, open_ticket
 
 MONDAY = datetime(2026, 12, 14, 10, 0, tzinfo=UTC)

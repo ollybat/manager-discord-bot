@@ -6,9 +6,9 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 
-from spinback import saved_replies
-from spinback.tickets import TicketService
-from spinback.utils import utcnow
+from spinback.core.utils import utcnow
+from spinback.tickets import saved_replies
+from spinback.tickets.service import TicketService
 from test_ai import make_db, open_ticket
 
 

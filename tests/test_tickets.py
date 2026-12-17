@@ -7,9 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from spinback import bot as bot_module
-from spinback.ai import TicketAssistant
-from spinback.tickets import ReimburseModal, TicketService, transcript_file
-from spinback.views import QUESTION_SETS, DetailsModal, RegionSelect, _question_label
+from spinback.ai.assistant import TicketAssistant
+from spinback.tickets.service import ReimburseModal, TicketService, transcript_file
+from spinback.ui.views import QUESTION_SETS, DetailsModal, RegionSelect, _question_label
 from test_ai import make_db, open_ticket, settings
 
 
@@ -95,7 +95,7 @@ class AiStaffHandOverTests(unittest.TestCase):
             row = open_ticket(database)
             self.assertTrue(assistant.can_reply(row))
             staff = SimpleNamespace(author=SimpleNamespace(id=50), channel="chan")
-            with patch("spinback.tickets.staff_member", lambda member, db: member.id == 50):
+            with patch("spinback.tickets.service.staff_member", lambda member, db: member.id == 50):
                 service.on_ticket_message(staff, row)
             self.assertEqual(started, [])
             self.assertFalse(assistant.can_reply(row))
@@ -108,7 +108,7 @@ class AiStaffHandOverTests(unittest.TestCase):
             database, assistant, service, started = self._service(tmp)
             row = open_ticket(database)
             friend = SimpleNamespace(author=SimpleNamespace(id=8), channel="chan")
-            with patch("spinback.tickets.staff_member", lambda member, db: False):
+            with patch("spinback.tickets.service.staff_member", lambda member, db: False):
                 service.on_ticket_message(friend, row)
             self.assertEqual(started, [])
             self.assertTrue(assistant.can_reply(row))
@@ -120,7 +120,7 @@ if __name__ == "__main__":
 
 class AiUnavailableTests(unittest.TestCase):
     def test_api_errors_are_explained_in_plain_words(self):
-        from spinback.ai import explain_api_error
+        from spinback.ai.assistant import explain_api_error
 
         self.assertIn(
             "no credits",
@@ -133,7 +133,7 @@ class AiUnavailableTests(unittest.TestCase):
     def test_an_unavailable_helper_hands_the_ticket_to_staff(self):
         import asyncio
 
-        from spinback.ai import UNAVAILABLE_REPLY, AssistantUnavailable
+        from spinback.ai.assistant import UNAVAILABLE_REPLY, AssistantUnavailable
         from test_ai import FakeChannel, msg
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -163,7 +163,7 @@ class CloseFollowupTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_reply_into_the_deleted_ticket_channel_is_skipped(self):
         import discord
 
-        from spinback.tickets import _followup
+        from spinback.tickets.service import _followup
 
         class Gone:
             async def send(self, *args, **kwargs):
@@ -175,7 +175,7 @@ class CloseFollowupTests(unittest.IsolatedAsyncioTestCase):
     async def test_unknown_channel_400_is_skipped_but_other_errors_raise(self):
         import discord
 
-        from spinback.tickets import _followup
+        from spinback.tickets.service import _followup
 
         class Unknown:
             async def send(self, *args, **kwargs):
@@ -201,7 +201,7 @@ class SupportPanelPublishTests(unittest.TestCase):
 
         import discord
 
-        from spinback.views import publish_support_panel
+        from spinback.ui.views import publish_support_panel
 
         class Old:
             def __init__(self, refuse):

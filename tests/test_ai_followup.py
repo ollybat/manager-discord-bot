@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from spinback.ai import AssistantReply, TicketAssistant
+from spinback.ai.assistant import AssistantReply, TicketAssistant
 from test_ai import FakeChannel, make_db, msg, open_ticket, settings
 
 

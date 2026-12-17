@@ -3,8 +3,8 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from spinback.ai import SYSTEM_PROMPT, AssistantSettings, countdown, server_context
-from spinback.rce import format_status
+from spinback.ai.assistant import SYSTEM_PROMPT, AssistantSettings, countdown, server_context
+from spinback.core.rce import format_status
 from test_ai import make_db
 
 NOW = datetime(2026, 12, 16, 17, 40, tzinfo=UTC)

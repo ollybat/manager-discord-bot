@@ -3,9 +3,9 @@ import tempfile
 import unittest
 from datetime import timedelta
 
-from spinback.ai import TicketAssistant, TicketHistory
-from spinback.player_memory import PlayerHistory, PlayerTicket, for_ai, for_staff, when
-from spinback.utils import utcnow
+from spinback.ai.assistant import TicketAssistant, TicketHistory
+from spinback.ai.player_memory import PlayerHistory, PlayerTicket, for_ai, for_staff, when
+from spinback.core.utils import utcnow
 from test_ai import make_db, open_ticket, settings
 
 

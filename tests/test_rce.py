@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 from aiohttp import web
 
-from spinback.ai import AssistantSettings, TicketAssistant, TicketHistory
-from spinback.rce import PlayerProfile, RceLink
+from spinback.ai.assistant import AssistantSettings, TicketAssistant, TicketHistory
+from spinback.core.rce import PlayerProfile, RceLink
 from test_ai import make_db, open_ticket
 
 KEY = "k" * 32
@@ -168,7 +168,7 @@ class StoreProfileTests(unittest.TestCase):
     }
 
     def test_store_is_read_and_summarised_for_staff(self):
-        from spinback.rce import PlayerProfile
+        from spinback.core.rce import PlayerProfile
 
         profile = PlayerProfile.from_json(self.SAMPLE)
         self.assertEqual(len(profile.store.orders), 2)
@@ -181,7 +181,7 @@ class StoreProfileTests(unittest.TestCase):
         self.assertIn("1,250 gems", line)
 
     def test_ai_gets_every_order_with_its_state(self):
-        from spinback.rce import PlayerProfile
+        from spinback.core.rce import PlayerProfile
 
         text = PlayerProfile.from_json(self.SAMPLE).for_ai()
         self.assertIn("Order ord_1: 2× Raid Kit, £10.00, paid 2026-12-14, paid, not delivered yet", text)
@@ -190,7 +190,7 @@ class StoreProfileTests(unittest.TestCase):
         self.assertIn("VIP: yes, until 2027-01-14", text)
 
     def test_unlinked_players_still_get_their_store_record(self):
-        from spinback.rce import PlayerProfile
+        from spinback.core.rce import PlayerProfile
 
         profile = PlayerProfile.from_json({"linked": False, "store": {"orders": [], "gems": 0}})
         self.assertFalse(profile.linked)
@@ -198,7 +198,7 @@ class StoreProfileTests(unittest.TestCase):
         self.assertIn("No paid or refunded store orders", profile.for_ai())
 
     def test_bad_store_data_is_ignored(self):
-        from spinback.rce import PlayerProfile
+        from spinback.core.rce import PlayerProfile
 
         self.assertIsNone(PlayerProfile.from_json({"linked": True, "gamerTag": "x", "store": "oops"}).store)
         odd = PlayerProfile.from_json(

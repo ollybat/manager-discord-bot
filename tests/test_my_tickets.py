@@ -5,9 +5,9 @@ import unittest
 from datetime import timedelta
 from unittest import mock
 
-from spinback import reply_tracker
-from spinback.tickets import TicketService
-from spinback.utils import utcnow
+from spinback.core.utils import utcnow
+from spinback.tickets import reply_tracker
+from spinback.tickets.service import TicketService
 from test_ai import FakeChannel, make_db, open_ticket
 
 

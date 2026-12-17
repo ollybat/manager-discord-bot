@@ -4,8 +4,8 @@ from unittest import mock
 
 from aiohttp import web
 
-from spinback.ai import AssistantSettings, server_context
-from spinback.rce import RceLink, format_rules
+from spinback.ai.assistant import AssistantSettings, server_context
+from spinback.core.rce import RceLink, format_rules
 
 KEY = "k" * 32
 RULES = {

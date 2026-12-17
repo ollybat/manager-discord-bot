@@ -1,8 +1,8 @@
 import unittest
 from types import SimpleNamespace
 
-from spinback.ai import SYSTEM_PROMPT, assistant_embed, bot_icon, handover_embed, polish_reply
-from spinback.theme import CYAN, SKY, STEEL
+from spinback.ai.assistant import SYSTEM_PROMPT, assistant_embed, bot_icon, handover_embed, polish_reply
+from spinback.brand.theme import CYAN, SKY, STEEL
 
 
 class PolishTests(unittest.TestCase):
@@ -53,7 +53,7 @@ class TidyChatTests(unittest.TestCase):
         import asyncio
         import tempfile
 
-        from spinback.ai import AssistantReply, TicketAssistant
+        from spinback.ai.assistant import AssistantReply, TicketAssistant
         from test_ai import FakeChannel, make_db, msg, open_ticket, settings
 
         class Posted:
@@ -88,7 +88,7 @@ class TidyChatTests(unittest.TestCase):
         import asyncio
         from unittest import mock
 
-        from spinback.tickets import TicketService
+        from spinback.tickets.service import TicketService
 
         service = TicketService.__new__(TicketService)
         service.db = mock.Mock(configured_permission_role_ids=mock.Mock(return_value=[5]))

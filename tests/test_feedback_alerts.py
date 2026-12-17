@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from spinback import feedback_alerts
+from spinback.tickets import feedback_alerts
 from test_ai import make_db, open_ticket
 
 

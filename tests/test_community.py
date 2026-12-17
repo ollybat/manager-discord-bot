@@ -4,9 +4,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-from spinback import community
-from spinback.database import Database
-from spinback.rce import PlayerProfile
+from spinback.community import boards as community
+from spinback.core.database import Database
+from spinback.core.rce import PlayerProfile
 
 
 def make_db(tmp):

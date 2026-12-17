@@ -5,9 +5,9 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 
-from spinback.ai import AssistantSettings, server_context
-from spinback.channel_knowledge import ChannelKnowledge, configured, message_text, pick_channels
-from spinback.utils import utcnow
+from spinback.ai.assistant import AssistantSettings, server_context
+from spinback.ai.channel_knowledge import ChannelKnowledge, configured, message_text, pick_channels
+from spinback.core.utils import utcnow
 
 
 def perms(**granted):

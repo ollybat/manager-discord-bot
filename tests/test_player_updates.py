@@ -6,7 +6,7 @@ from unittest import mock
 
 import discord
 
-from spinback.player_updates import AWAY_SECONDS, REPLY_DM_GAP_SECONDS, PlayerUpdates
+from spinback.tickets.player_updates import AWAY_SECONDS, REPLY_DM_GAP_SECONDS, PlayerUpdates
 
 
 class Member:
@@ -81,7 +81,7 @@ class PlayerUpdateTests(unittest.TestCase):
 
 class CatchUpTests(unittest.TestCase):
     def test_new_handler_gets_a_private_summary(self):
-        from spinback.tickets import claim_catch_up
+        from spinback.tickets.service import claim_catch_up
 
         sent = []
         interaction = SimpleNamespace(

@@ -68,7 +68,7 @@ class BlueThemeTests(unittest.TestCase):
         self.assertEqual(hits, [])
 
     def test_palette_matches_the_rce_bot(self):
-        from spinback import theme
+        from spinback.brand import theme
 
         self.assertEqual(theme.BLUE.value, 0x2F7CF6)
         self.assertEqual(theme.SKY.value, 0x5AA9FF)

@@ -13,59 +13,40 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from . import (
-    ai_learning,
-    ai_providers,
-    channel_knowledge,
-    duty,
-    leaderboard,
-    logo,
-    reply_tracker,
-    saved_replies,
-    snapshots,
-    weekly_report,
-)
-from .ai import AssistantReplyView, TicketAssistant
-from .ai_actions import AiActionView
-from .brand import BRAND_NAME, BRAND_SHORT, RULES_SECTIONS
-from .commands import (
+from spinback.ai import channel_knowledge
+from spinback.ai import learning as ai_learning
+from spinback.ai import providers as ai_providers
+from spinback.ai.actions import AiActionView
+from spinback.ai.assistant import AssistantReplyView, TicketAssistant
+from spinback.brand import logo
+from spinback.brand.identity import BRAND_NAME, BRAND_SHORT, RULES_SECTIONS
+from spinback.brand.theme import BLUE, DANGER
+from spinback.commands.general import (
     OwnerConfigurationError,
     OwnerOnlyError,
     register_commands,
     register_info_commands,
 )
-from .community import register_community_commands, start_community
-from .config import Settings, configure_logging, validate_runtime
-from .database import SCHEMA_VERSION, Database
-from .embeds import embed, inactivity_indicator, priority_embed, ticket_stats_embed
-from .giveaways import (
-    GiveawayEntryView,
-    GiveawayService,
-    register_giveaway_commands,
+from spinback.commands.guides import prefix_guide_lines
+from spinback.commands.panels import panelize
+from spinback.community.boards import register_community_commands, start_community
+from spinback.community.giveaways import GiveawayEntryView, GiveawayService, register_giveaway_commands
+from spinback.community.polls import PollService, PollVoteView
+from spinback.community.rules import RulesEditModal, RulesService
+from spinback.community.suggestions import (
+    SuggestionModal,
+    SuggestionService,
+    SuggestionVoteView,
+    suggestion_line,
 )
-from .guides import prefix_guide_lines
-from .health import HealthServer
-from .panels import panelize
-from .polls import (
-    PollService,
-    PollVoteView,
-)
-from .rce import RceLink
-from .rules import RulesEditModal, RulesService
-from .staff_hub import StaffHubView, duty_message
-from .stats import (
-    collect as collect_ticket_stats,
-)
-from .stats import (
-    moderation_history_lines,
-    note_lines,
-    queue_overview,
-)
-from .suggestions import SuggestionModal, SuggestionService, SuggestionVoteView, suggestion_line
-from .theme import BLUE, DANGER
-from .ticket_tools import TicketControls, post_as_staff
-from .tickets import ReimburseModal, TicketService, bot_was_tagged, claim
-from .utils import (
+from spinback.community.welcomer import missing, send_welcome, welcome_embed
+from spinback.community.wipes import WipeService, announce_for_guilds
+from spinback.core import snapshots
+from spinback.core.config import Settings, configure_logging, validate_runtime
+from spinback.core.database import SCHEMA_VERSION, Database
+from spinback.core.health import HealthServer
+from spinback.core.rce import RceLink
+from spinback.core.utils import (
     PRIORITIES,
     PRIORITY_LABELS,
     active_ticket_owner,
@@ -78,7 +59,15 @@ from .utils import (
     staff_member,
     utcnow,
 )
-from .views import (
+from spinback.staff import duty, leaderboard, weekly_report
+from spinback.staff.hub import StaffHubView, duty_message
+from spinback.staff.stats import collect as collect_ticket_stats
+from spinback.staff.stats import moderation_history_lines, note_lines, queue_overview
+from spinback.tickets import reply_tracker, saved_replies
+from spinback.tickets.service import ReimburseModal, TicketService, bot_was_tagged, claim
+from spinback.tickets.tools import TicketControls, post_as_staff
+from spinback.ui.embeds import embed, inactivity_indicator, priority_embed, ticket_stats_embed
+from spinback.ui.views import (
     ConfirmView,
     DashboardView,
     LegacyTicketControls,
@@ -88,11 +77,6 @@ from .views import (
     VerifyPanel,
     publish_support_panel,
     support_panel,
-)
-from .welcomer import missing, send_welcome, welcome_embed
-from .wipes import (
-    WipeService,
-    announce_for_guilds,
 )
 
 # A harmless notice from inside discord.py (its own re.sub call) that Railway shows as a red "error".

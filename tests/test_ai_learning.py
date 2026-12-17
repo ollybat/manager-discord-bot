@@ -4,9 +4,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-from spinback import ai_learning, saved_replies
-from spinback.ai import AssistantSettings, TicketAssistant, TicketHistory, server_context
-from spinback.utils import utcnow
+from spinback.ai import learning as ai_learning
+from spinback.ai.assistant import AssistantSettings, TicketAssistant, TicketHistory, server_context
+from spinback.core.utils import utcnow
+from spinback.tickets import saved_replies
 from test_ai import make_db, open_ticket
 
 
@@ -72,7 +73,7 @@ class AiLearningTests(unittest.TestCase):
             history = TicketHistory(text="player: my base got wiped", solved="- Solved: checked logs")
             prompt = assistant._prompt(None, row, history, "Reply.")
             self.assertIn("<how_staff_solved_similar>\n- Solved: checked logs", prompt)
-            from spinback.ai import SYSTEM_PROMPT
+            from spinback.ai.assistant import SYSTEM_PROMPT
 
             self.assertIn("never mention them", SYSTEM_PROMPT)
 

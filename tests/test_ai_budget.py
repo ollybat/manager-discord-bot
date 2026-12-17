@@ -8,9 +8,9 @@ from unittest import mock
 
 from aiohttp import web
 
-from spinback import ai_budget
-from spinback.ai import AssistantSettings, AssistantUnavailable, TicketAssistant, TicketHistory
-from spinback.database import Database
+from spinback.ai import budget as ai_budget
+from spinback.ai.assistant import AssistantSettings, AssistantUnavailable, TicketAssistant, TicketHistory
+from spinback.core.database import Database
 from test_ai_providers import run_with_server
 
 GROQ_ENV = {"AI_PROVIDER": "groq", "GROQ_API_KEY": "gsk_test", "AI_MODEL": "openai/gpt-oss-120b"}
@@ -101,8 +101,8 @@ class RateLimitTests(unittest.TestCase):
             async def body(url):
                 with (
                     mock.patch.dict(os.environ, GROQ_ENV, clear=True),
-                    mock.patch("spinback.ai.ai_providers.base_url", return_value=url),
-                    mock.patch("spinback.ai.asyncio.sleep", new=mock.AsyncMock()) as slept,
+                    mock.patch("spinback.ai.assistant.ai_providers.base_url", return_value=url),
+                    mock.patch("spinback.ai.assistant.asyncio.sleep", new=mock.AsyncMock()) as slept,
                 ):
                     assistant = TicketAssistant(db, settings=AssistantSettings.from_env())
                     try:

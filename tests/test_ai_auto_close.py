@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from spinback.ai import AUTO_CLOSE_REASON, AssistantReply, TicketAssistant
+from spinback.ai.assistant import AUTO_CLOSE_REASON, AssistantReply, TicketAssistant
 from test_ai import FakeChannel, make_db, msg, open_ticket, settings
 
 
@@ -75,7 +75,7 @@ if __name__ == "__main__":
 
 class CloseRequestTests(unittest.TestCase):
     def test_clear_requests_match_and_questions_do_not(self):
-        from spinback.ai import wants_close
+        from spinback.ai.assistant import wants_close
 
         for text in ("please delete my ticket", "get rid of it", "close it", "can you close my ticket?"):
             self.assertTrue(wants_close(text), text)
@@ -83,7 +83,7 @@ class CloseRequestTests(unittest.TestCase):
             self.assertFalse(wants_close(text), text)
 
     def _service(self, tmp):
-        from spinback.tickets import TicketService
+        from spinback.tickets.service import TicketService
 
         database = make_db(tmp)
         database.set_ai_settings(1, enabled=True, actor_id=1)
@@ -110,7 +110,7 @@ class CloseRequestTests(unittest.TestCase):
             row = open_ticket(database)
 
             async def go():
-                with mock.patch("spinback.tickets.staff_member", lambda member, db: True):
+                with mock.patch("spinback.tickets.service.staff_member", lambda member, db: True):
                     service.on_ticket_message(self._message(7, "please delete my ticket"), row)
                 await asyncio.sleep(0)
 
@@ -148,7 +148,7 @@ class CloseOnRequestTests(unittest.TestCase):
     def test_says_goodbye_then_closes_once(self):
         from types import SimpleNamespace
 
-        from spinback.tickets import TicketService
+        from spinback.tickets.service import TicketService
 
         with tempfile.TemporaryDirectory() as tmp:
             database = make_db(tmp)
@@ -175,7 +175,7 @@ class CloseOnRequestTests(unittest.TestCase):
     def test_tells_staff_when_the_close_fails(self):
         from types import SimpleNamespace
 
-        from spinback.tickets import TicketService
+        from spinback.tickets.service import TicketService
 
         with tempfile.TemporaryDirectory() as tmp:
             database = make_db(tmp)

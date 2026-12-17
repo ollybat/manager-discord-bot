@@ -59,7 +59,7 @@ The bot talks out to Discord and normally never listens on a port, so if Railway
 Two clean options:
 
 1. **Remove the public domain** in Railway (service → Settings → Networking → delete the generated domain). A gateway-only bot has nothing to serve, so this is the simplest fix and needs no code change.
-2. **Keep the domain and serve a status page.** The bot already includes a small read-only endpoint (`spinback/health.py`). It binds the port Railway injects (`PORT`, falling back to 8080) and answers the domain root, `/health`, `/healthz`, and `/status` with a compact JSON document:
+2. **Keep the domain and serve a status page.** The bot already includes a small read-only endpoint (`spinback/core/health.py`). It binds the port Railway injects (`PORT`, falling back to 8080) and answers the domain root, `/health`, `/healthz`, and `/status` with a compact JSON document:
    ```json
    {"checked_at": "2026-11-16T15:12:42+00:00", "connected_servers": 1, "gateway_latency_ms": 42, "schema_version": 26, "service": "spinback-manager", "status": "ok", "uptime_seconds": 5400}
    ```

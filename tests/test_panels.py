@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import discord
 from discord import app_commands
 
-from spinback.panels import UNSET, CommandPanel, DetailsForm, panel_fields, panelize, parse_text
+from spinback.commands.panels import UNSET, CommandPanel, DetailsForm, panel_fields, panelize, parse_text
 
 
 def make_tree():

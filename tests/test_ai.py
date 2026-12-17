@@ -9,7 +9,7 @@ from unittest import mock
 
 import discord
 
-from spinback.ai import (
+from spinback.ai.assistant import (
     ASSISTANT_NAME,
     AssistantSettings,
     TicketAssistant,
@@ -17,8 +17,8 @@ from spinback.ai import (
     parse_reply,
     server_context,
 )
-from spinback.database import Database
-from spinback.utils import legacy_custom_id, parse_ticket_topic, ticket_topic, utcnow
+from spinback.core.database import Database
+from spinback.core.utils import legacy_custom_id, parse_ticket_topic, ticket_topic, utcnow
 
 
 def settings(**overrides):
@@ -352,8 +352,8 @@ class AiUpgradeTests(unittest.TestCase):
             self.assertEqual(channel.sent, [])
 
     def test_urgent_reports_raise_priority_and_hand_over(self):
-        from spinback.ai import AssistantReply
-        from spinback.tickets import TicketService
+        from spinback.ai.assistant import AssistantReply
+        from spinback.tickets.service import TicketService
 
         with tempfile.TemporaryDirectory() as tmp:
             database = make_db(tmp)
@@ -394,8 +394,8 @@ class AiUpgradeTests(unittest.TestCase):
             self.assertEqual(database.ticket(row["ticket_id"])["priority"], "urgent")
 
     def test_reply_buttons_are_owner_only_and_solved_requests_closure(self):
-        from spinback.ai import AssistantReplyView
-        from spinback.tickets import TicketService
+        from spinback.ai.assistant import AssistantReplyView
+        from spinback.tickets.service import TicketService
 
         with tempfile.TemporaryDirectory() as tmp:
             database = make_db(tmp)

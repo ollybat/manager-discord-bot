@@ -18,13 +18,11 @@ from unittest.mock import MagicMock, patch
 import discord
 from discord import app_commands
 
-from spinback.commands import _validate_image
-from spinback.config import Settings, validate_runtime
-from spinback.database import SCHEMA_VERSION, Database
-from spinback.embeds import inactivity_indicator
-from spinback.polls import PollVoteView, parse_poll_options, poll_embed
-from spinback.ticket_tools import TicketControls
-from spinback.utils import (
+from spinback.commands.general import _validate_image
+from spinback.community.polls import PollVoteView, parse_poll_options, poll_embed
+from spinback.core.config import Settings, validate_runtime
+from spinback.core.database import SCHEMA_VERSION, Database
+from spinback.core.utils import (
     active_ticket_owner,
     anti_link_config_updates,
     detected_external_links,
@@ -34,7 +32,9 @@ from spinback.utils import (
     sanitize_channel_name,
     ticket_status_title,
 )
-from spinback.views import DashboardView, LegacyTicketControls
+from spinback.tickets.tools import TicketControls
+from spinback.ui.embeds import inactivity_indicator
+from spinback.ui.views import DashboardView, LegacyTicketControls
 
 ROOT = Path(__file__).resolve().parent.parent  # the repository root
 
@@ -97,7 +97,7 @@ class CoreTests(unittest.TestCase):
 
     def test_help_fields_fit_discord_embed_limits_for_the_widest_access(self):
         from spinback.bot import bot as runtime_bot
-        from spinback.guides import ACCESS_LABELS, catalog, render_guide
+        from spinback.commands.guides import ACCESS_LABELS, catalog, render_guide
 
         entries = catalog(runtime_bot.tree)
         fields = render_guide(entries, list(ACCESS_LABELS), max_total=6000)
@@ -192,7 +192,8 @@ class CoreTests(unittest.TestCase):
     def test_bundled_logo_is_a_real_picture_inside_the_upload_limit(self):
         import base64
 
-        from spinback import brand_logo, logo
+        from spinback.brand import logo
+        from spinback.brand import logo_image as brand_logo
 
         data = brand_logo.bundled_logo_bytes()
         self.assertIs(data, brand_logo.bundled_logo_bytes())
@@ -204,7 +205,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(logo.bundled_logo()[2], brand_logo.LOGO_CONTENT_TYPE)
 
     def test_logo_upload_validation_accepts_the_supported_formats(self):
-        from spinback import logo
+        from spinback.brand import logo
 
         cases = (
             (b"\x89PNG\r\n\x1a\n" + b"rest", ("spinback-logo.png", "image/png")),
@@ -224,7 +225,7 @@ class CoreTests(unittest.TestCase):
             self.assertIn(expected_message, str(caught.exception))
 
     def test_guild_logos_round_trip_and_fall_back_to_the_bundled_mark(self):
-        from spinback import logo
+        from spinback.brand import logo
 
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
@@ -249,7 +250,7 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(logo.guild_logo(42, database), logo.bundled_logo())
 
     def test_unusable_stored_logos_fall_back_to_the_bundled_mark(self):
-        from spinback import logo
+        from spinback.brand import logo
 
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
@@ -260,8 +261,8 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(logo.guild_logo(5, database), logo.bundled_logo())
 
     def test_logo_helpers_point_embeds_and_files_at_the_same_attachment(self):
-        from spinback import logo
-        from spinback.embeds import embed
+        from spinback.brand import logo
+        from spinback.ui.embeds import embed
 
         _data, filename, _content_type = logo.guild_logo(0, None)
         self.assertEqual(logo.logo_url(filename), "attachment://" + filename)
@@ -321,7 +322,7 @@ class CoreTests(unittest.TestCase):
     def test_transcript_renders_plain_text_without_reading_attachments(self):
         from datetime import datetime
 
-        from spinback.transcript import render
+        from spinback.tickets.transcript import render
 
         read_called = False
 
@@ -390,7 +391,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(text.endswith("═" * 60 + "\n"))
 
     def test_transcript_header_handles_unclaimed_and_unresolved_members(self):
-        from spinback.transcript import render
+        from spinback.tickets.transcript import render
 
         guild = SimpleNamespace(name="SpinBack", me=None, get_member=lambda _member_id: None)
         channel = SimpleNamespace(guild=guild, created_at=None, id=789, name="ticket-42")
@@ -405,7 +406,7 @@ class CoreTests(unittest.TestCase):
     def test_build_stats_summarises_open_closed_and_claims(self):
         from datetime import datetime
 
-        from spinback.stats import build_stats, format_duration
+        from spinback.staff.stats import build_stats, format_duration
 
         now = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
 
@@ -479,8 +480,8 @@ class CoreTests(unittest.TestCase):
         self.assertAlmostEqual(rated.rating_average or 0, 4.33, places=2)
 
     def test_ticket_stats_embed_reports_queue_and_empty_states(self):
-        from spinback.embeds import ticket_stats_embed
-        from spinback.stats import TicketStats
+        from spinback.staff.stats import TicketStats
+        from spinback.ui.embeds import ticket_stats_embed
 
         guild = SimpleNamespace(name="SpinBack")
         empty = ticket_stats_embed(guild, TicketStats())
@@ -527,7 +528,7 @@ class CoreTests(unittest.TestCase):
     def test_collect_reads_ticket_workload_from_sqlite(self):
         from datetime import datetime
 
-        from spinback.stats import collect
+        from spinback.staff.stats import collect
 
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
@@ -590,7 +591,7 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(database.priority_counts(42), {})
 
     def test_priority_embed_labels_the_staff_choice(self):
-        from spinback.embeds import priority_embed
+        from spinback.ui.embeds import priority_embed
 
         actor = SimpleNamespace(display_name="Saturn Staff")
         urgent = priority_embed("urgent", actor)
@@ -670,7 +671,7 @@ class CoreTests(unittest.TestCase):
         import inspect
 
         import spinback.bot as bot_module
-        from spinback.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
+        from spinback.commands.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
 
         for command, marker in (
             (bot_module.moderation_kick, "member={member.id}; "),
@@ -708,7 +709,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(COMMAND_ACCESS["giveaway list"], "admin")
 
     def test_timestamp_marker_handles_stored_and_missing_times(self):
-        from spinback.stats import timestamp_marker
+        from spinback.staff.stats import timestamp_marker
 
         marker = timestamp_marker("2026-11-16T12:00:00+00:00")
         self.assertTrue(marker.startswith("<t:"))
@@ -719,7 +720,7 @@ class CoreTests(unittest.TestCase):
     def test_parse_wipe_time_reads_every_supported_format(self):
         from datetime import datetime, timedelta
 
-        from spinback.wipes import parse_wipe_time
+        from spinback.community.wipes import parse_wipe_time
 
         now = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
         self.assertEqual(parse_wipe_time("+3h", now), now + timedelta(hours=3))
@@ -736,7 +737,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn("wipe time", parse_wipe_time.__doc__ or "")
 
     def test_wipe_service_stores_lists_announces_and_removes(self):
-        from spinback.wipes import WipeService, new_wipe_id
+        from spinback.community.wipes import WipeService, new_wipe_id
 
         self.assertEqual(len(new_wipe_id()), 8)
         with tempfile.TemporaryDirectory() as directory:
@@ -802,7 +803,7 @@ class CoreTests(unittest.TestCase):
             self.assertIn("wipe_removed", actions)
 
     def test_wipe_helpers_render_lines_embeds_and_sections(self):
-        from spinback.wipes import (
+        from spinback.community.wipes import (
             wipe_announcement,
             wipe_line,
             wipe_panel_embed,
@@ -867,7 +868,13 @@ class CoreTests(unittest.TestCase):
 
     def test_wipe_planning_moved_to_the_rce_bot(self):
         import spinback.bot as bot_module
-        from spinback.guides import ACCESS_LABELS, COMMAND_ACCESS, PREFIX_COMMANDS, catalog, render_guide
+        from spinback.commands.guides import (
+            ACCESS_LABELS,
+            COMMAND_ACCESS,
+            PREFIX_COMMANDS,
+            catalog,
+            render_guide,
+        )
 
         self.assertIsNone(bot_module.bot.tree.get_command("wipefeed"))
         self.assertIsNone(bot_module.bot.tree.get_command("wipe"))
@@ -882,12 +889,19 @@ class CoreTests(unittest.TestCase):
         self.assertNotIn("/wipe", rendered)
         self.assertNotIn("wipefeed", rendered.lower())
 
-        for module in ("bot.py", "wipes.py", "guides.py", "dashboard_setup.py", "views.py", "database.py"):
+        for module in (
+            "bot.py",
+            "community/wipes.py",
+            "commands/guides.py",
+            "ui/dashboard_setup.py",
+            "ui/views.py",
+            "core/database.py",
+        ):
             source = (ROOT / "spinback" / module).read_text(encoding="utf-8")
             self.assertNotIn("wipefeed", source.lower(), module)
 
     def test_staff_member_ignores_discord_permissions(self):
-        from spinback.utils import staff_member
+        from spinback.core.utils import staff_member
 
         class FakeDatabase:
             def __init__(self, roles):
@@ -959,7 +973,7 @@ class CoreTests(unittest.TestCase):
 
     def test_clear_empties_the_channel_behind_a_confirmation(self):
         import spinback.bot as bot_module
-        from spinback.guides import prefix_guide_lines
+        from spinback.commands.guides import prefix_guide_lines
 
         source = inspect.getsource(bot_module.prefix_clear.callback)
         self.assertIn("ConfirmView", source)
@@ -1053,7 +1067,7 @@ class CoreTests(unittest.TestCase):
 
     def test_prefix_commands_are_registered_and_documented(self):
         from spinback.bot import bot as runtime_bot
-        from spinback.guides import PREFIX_COMMANDS, prefix_command_names, prefix_guide_lines
+        from spinback.commands.guides import PREFIX_COMMANDS, prefix_command_names, prefix_guide_lines
 
         names = prefix_command_names()
         registered = set()
@@ -1100,13 +1114,13 @@ class CoreTests(unittest.TestCase):
         self.assertIn("PERMISSION_ROLE_FIELDS", source)
         self.assertIn("/setup roles", source)
 
-        help_source = (ROOT / "spinback" / "commands.py").read_text(encoding="utf-8")
+        help_source = (ROOT / "spinback" / "commands" / "general.py").read_text(encoding="utf-8")
         self.assertIn("prefix_guide_lines", help_source)
         self.assertIn("Prefix commands", help_source)
         self.assertIn("/setup roles", help_source)
 
     def test_ticket_queue_overview_orders_by_priority_then_age(self):
-        from spinback.stats import queue_overview, sort_open_queue
+        from spinback.staff.stats import queue_overview, sort_open_queue
 
         rows = [
             {
@@ -1142,7 +1156,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual((empty_lines, empty_hidden), ([], 0))
 
     def test_moderation_history_and_note_lines_render_stored_records(self):
-        from spinback.stats import history_detail, moderation_history_lines, note_lines
+        from spinback.staff.stats import history_detail, moderation_history_lines, note_lines
 
         rows = [
             {
@@ -1222,7 +1236,7 @@ class CoreTests(unittest.TestCase):
 
     def test_new_staff_commands_are_registered_and_guided(self):
         import spinback.bot as bot_module
-        from spinback.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
+        from spinback.commands.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
 
         tickets = bot_module.ticket_group
         for name in ("list", "note", "notes"):
@@ -1242,7 +1256,7 @@ class CoreTests(unittest.TestCase):
 
     def test_guide_catalog_covers_every_runtime_command(self):
         from spinback.bot import bot as runtime_bot
-        from spinback.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog
+        from spinback.commands.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog
 
         entries = catalog(runtime_bot.tree)
         self.assertGreaterEqual(len(entries), 30)
@@ -1261,7 +1275,7 @@ class CoreTests(unittest.TestCase):
         from types import SimpleNamespace
 
         from spinback.bot import bot as runtime_bot
-        from spinback.guides import catalog, render_guide, viewer_access
+        from spinback.commands.guides import catalog, render_guide, viewer_access
 
         class FakeDatabase:
             def config(self, guild_id):
@@ -1328,7 +1342,7 @@ class CoreTests(unittest.TestCase):
 
     def test_guide_autocomplete_and_detail_helpers(self):
         from spinback.bot import bot as runtime_bot
-        from spinback.guides import build_choices, catalog, command_detail, match_entries
+        from spinback.commands.guides import build_choices, catalog, command_detail, match_entries
 
         entries = catalog(runtime_bot.tree)
         matched = match_entries(entries, "ticket")
@@ -1486,7 +1500,7 @@ class CoreTests(unittest.TestCase):
         import urllib.error
         import urllib.request
 
-        from spinback.health import DEFAULT_PORT, HealthServer, health_enabled, resolve_port
+        from spinback.core.health import DEFAULT_PORT, HealthServer, health_enabled, resolve_port
 
         self.assertEqual(resolve_port({}), DEFAULT_PORT)
         self.assertEqual(resolve_port({"PORT": "1919"}), 1919)
@@ -1529,7 +1543,7 @@ class CoreTests(unittest.TestCase):
         import urllib.error
         import urllib.request
 
-        from spinback.health import HealthServer
+        from spinback.core.health import HealthServer
 
         def broken():
             raise RuntimeError("boom")
@@ -1603,8 +1617,8 @@ class CoreTests(unittest.TestCase):
                 database.save_feedback("FB1", 42, 8801, 9)
 
     def test_feedback_view_rejects_strangers_and_records_owner_rating(self):
-        from spinback.utils import feedback_custom_id
-        from spinback.views import TicketFeedbackView
+        from spinback.core.utils import feedback_custom_id
+        from spinback.ui.views import TicketFeedbackView
 
         self.assertEqual(feedback_custom_id(5, "FB1"), "spinback:feedback:FB1:5")
         self.assertEqual(feedback_custom_id(3, "bad id!/../x"), "spinback:feedback:badidx:3")
@@ -2018,8 +2032,8 @@ class CoreTests(unittest.TestCase):
 
     def test_poll_and_giveaway_commands_are_registered_from_their_modules(self):
         for name, group, expected in (
-            ("polls.py", "poll_group", {"config", "create", "end", "remove", "results"}),
-            ("giveaways.py", "giveaway_group", {"config", "end", "list"}),
+            ("community/polls.py", "poll_group", {"config", "create", "end", "remove", "results"}),
+            ("community/giveaways.py", "giveaway_group", {"config", "end", "list"}),
         ):
             path = ROOT / "spinback" / name
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -2046,15 +2060,17 @@ class CoreTests(unittest.TestCase):
         self.assertNotIn("register_poll_commands(bot", source)  # /poll belongs to the RCE bot now
         self.assertIn("register_giveaway_commands(bot, giveaway_group", source)
         self.assertIn(
-            "def register_poll_commands", (ROOT / "spinback" / "polls.py").read_text(encoding="utf-8")
+            "def register_poll_commands",
+            (ROOT / "spinback" / "community" / "polls.py").read_text(encoding="utf-8"),
         )
         self.assertIn(
-            "def register_giveaway_commands", (ROOT / "spinback" / "giveaways.py").read_text(encoding="utf-8")
+            "def register_giveaway_commands",
+            (ROOT / "spinback" / "community" / "giveaways.py").read_text(encoding="utf-8"),
         )
 
     def test_poll_and_giveaway_dashboards_expose_the_expected_controls(self):
-        from spinback.giveaways import GiveawayDashboardView, GiveawayEntryView, GiveawayService
-        from spinback.polls import PollDashboardView, PollService, PollSettingsView
+        from spinback.community.giveaways import GiveawayDashboardView, GiveawayEntryView, GiveawayService
+        from spinback.community.polls import PollDashboardView, PollService, PollSettingsView
 
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
@@ -2103,7 +2119,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(hasattr(runtime_bot, "poll_expiration_loop"))
 
     def test_optional_postgres_baseline_lists_poll_tables(self):
-        source = (ROOT / "spinback" / "postgres.py").read_text(encoding="utf-8")
+        source = (ROOT / "spinback" / "core" / "postgres.py").read_text(encoding="utf-8")
         for table in ("poll_settings", "polls", "poll_votes"):
             self.assertIn(f"CREATE TABLE IF NOT EXISTS {table}", source)
 
@@ -2241,10 +2257,10 @@ class CoreTests(unittest.TestCase):
 
         for path in (
             ROOT / "spinback" / "bot.py",
-            ROOT / "spinback" / "views.py",
-            ROOT / "spinback" / "dashboard_setup.py",
-            ROOT / "spinback" / "tickets.py",
-            ROOT / "spinback" / "commands.py",
+            ROOT / "spinback" / "ui" / "views.py",
+            ROOT / "spinback" / "ui" / "dashboard_setup.py",
+            ROOT / "spinback" / "tickets" / "service.py",
+            ROOT / "spinback" / "commands" / "general.py",
         ):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
@@ -2280,13 +2296,13 @@ class CoreTests(unittest.TestCase):
         self.assertIn("report_channel", command)
 
     def test_dashboard_deferred_updates_fall_back_to_ephemeral_confirmation(self):
-        source = (ROOT / "spinback" / "dashboard_setup.py").read_text(encoding="utf-8")
+        source = (ROOT / "spinback" / "ui" / "dashboard_setup.py").read_text(encoding="utf-8")
         self.assertIn("async def finish(self, interaction, result_embed, view=None):", source)
         self.assertIn("await interaction.followup.send(embed=result_embed, ephemeral=True)", source)
         self.assertEqual(source.count("await interaction.edit_original_response("), 1)
 
     def test_dashboard_channel_select_resolves_command_channel_values(self):
-        from spinback.dashboard_setup import _resolve_selected_channel
+        from spinback.ui.dashboard_setup import _resolve_selected_channel
 
         selected = SimpleNamespace(id=123)
         cached_channel = object()
@@ -2324,7 +2340,7 @@ class CoreTests(unittest.TestCase):
         self.assertIs(resolved, fetched_channel)
 
     def test_dashboard_save_callbacks_acknowledge_before_database_writes(self):
-        source = (ROOT / "spinback" / "dashboard_setup.py").read_text(encoding="utf-8")
+        source = (ROOT / "spinback" / "ui" / "dashboard_setup.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
         expected_writes = {
             ("PermissionRolesStepTwoView", "save"): "self.database.upsert_config",
@@ -2364,13 +2380,13 @@ class CoreTests(unittest.TestCase):
         self.assertIn("async def on_ready():\n    await bot.clear_stale_guild_command_copies()", source)
 
     def test_custom_embed_requires_manage_messages(self):
-        source = (ROOT / "spinback" / "commands.py").read_text(encoding="utf-8")
+        source = (ROOT / "spinback" / "commands" / "general.py").read_text(encoding="utf-8")
         embed_command = source.split('name="embed"', 1)[1].split('name="sync"', 1)[0]
         self.assertIn("has_permissions(manage_messages=True, send_messages=True)", embed_command)
 
     def test_dashboard_server_owner_can_initialize_before_roles_are_configured(self):
         bot_source = (ROOT / "spinback" / "bot.py").read_text(encoding="utf-8")
-        views = (ROOT / "spinback" / "views.py").read_text(encoding="utf-8")
+        views = (ROOT / "spinback" / "ui" / "views.py").read_text(encoding="utf-8")
         command_access = bot_source.split("def _dashboard_access", 1)[1].split("def dashboard_access", 1)[0]
         view_access = views.split("def authorized", 1)[1].split("async def interaction_check", 1)[0]
         self.assertLess(
@@ -2410,12 +2426,12 @@ class CoreTests(unittest.TestCase):
         view.viewer_id = 100
         view._sync_configure_button()
         self.assertFalse(configure.disabled)
-        setup_source = (ROOT / "spinback" / "dashboard_setup.py").read_text(encoding="utf-8")
+        setup_source = (ROOT / "spinback" / "ui" / "dashboard_setup.py").read_text(encoding="utf-8")
         for wizard in view.CONFIG_WIZARDS.values():
             self.assertIn(f"class {wizard}(", setup_source)
 
     def test_dashboard_configuration_uses_native_dropdowns(self):
-        source = (ROOT / "spinback" / "dashboard_setup.py").read_text(encoding="utf-8")
+        source = (ROOT / "spinback" / "ui" / "dashboard_setup.py").read_text(encoding="utf-8")
         self.assertIn("discord.ui.RoleSelect", source)
         self.assertIn("discord.ui.ChannelSelect", source)
         self.assertIn("class TicketSetupWizardView", source)
@@ -2423,8 +2439,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn("class ReportChannelWizardView", source)
 
     def test_support_panel_uses_the_requested_copy_and_keeps_the_issue_picker(self):
-        embeds = (ROOT / "spinback" / "embeds.py").read_text(encoding="utf-8")
-        views = (ROOT / "spinback" / "views.py").read_text(encoding="utf-8")
+        embeds = (ROOT / "spinback" / "ui" / "embeds.py").read_text(encoding="utf-8")
+        views = (ROOT / "spinback" / "ui" / "views.py").read_text(encoding="utf-8")
         panel = embeds.split("def support_panel", 1)[1].split("def inactivity_indicator", 1)[0]
         for marker in (
             "In-game inquiries",
@@ -2449,7 +2465,7 @@ class CoreTests(unittest.TestCase):
         self.assertNotIn('label="How it works"', views)
 
     def test_ticket_modal_passes_all_required_details_and_region(self):
-        source = (ROOT / "spinback" / "views.py").read_text(encoding="utf-8")
+        source = (ROOT / "spinback" / "ui" / "views.py").read_text(encoding="utf-8")
         region_select = source.split("class RegionSelect", 1)[1].split("class RegionView", 1)[0]
         ticket_select = source.split("class TicketTypeSelect", 1)[1].split("class TicketPanel", 1)[0]
         self.assertIn("DetailsModal(self.service, self.issue, self.label, self.values[0])", region_select)
@@ -2463,7 +2479,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn("continuing with other guilds", loop)
 
     def test_postgres_baseline_includes_closed_ticket_archive_table(self):
-        source = (ROOT / "spinback" / "postgres.py").read_text(encoding="utf-8")
+        source = (ROOT / "spinback" / "core" / "postgres.py").read_text(encoding="utf-8")
         self.assertIn("CREATE TABLE IF NOT EXISTS closed_tickets", source)
         for column in (
             "guild BIGINT",
@@ -2486,14 +2502,14 @@ class CoreTests(unittest.TestCase):
             i.custom_id for i in LegacyTicketControls(object()).children if isinstance(i, discord.ui.Button)
         ]
         self.assertIn("spinback:ticket:request-close", legacy)
-        source = (ROOT / "spinback" / "ticket_tools.py").read_text(encoding="utf-8")
+        source = (ROOT / "spinback" / "tickets" / "tools.py").read_text(encoding="utf-8")
         self.assertIn("active_ticket_owner(row, interaction.user.id)", source)
         self.assertIn("owner_close_requested", source)
-        self.assertIn("ticket_kept_open", (ROOT / "spinback" / "views.py").read_text(encoding="utf-8"))
+        self.assertIn("ticket_kept_open", (ROOT / "spinback" / "ui" / "views.py").read_text(encoding="utf-8"))
 
     def test_discord_visibility_matches_the_documented_access(self):
         import spinback.bot as bot_module
-        from spinback import guides
+        from spinback.commands import guides
 
         expected = {
             guides.EVERYONE: 0,
@@ -2537,9 +2553,9 @@ class CoreTests(unittest.TestCase):
         )
         files = (
             ROOT / "spinback" / "bot.py",
-            ROOT / "spinback" / "commands.py",
-            ROOT / "spinback" / "polls.py",
-            ROOT / "spinback" / "giveaways.py",
+            ROOT / "spinback" / "commands" / "general.py",
+            ROOT / "spinback" / "community" / "polls.py",
+            ROOT / "spinback" / "community" / "giveaways.py",
         )
         gated = 0
         for path in files:
@@ -2576,9 +2592,9 @@ class CoreTests(unittest.TestCase):
     def test_command_descriptions_avoid_emoji_and_slash_options_keep_hints(self):
         files = (
             ROOT / "spinback" / "bot.py",
-            ROOT / "spinback" / "commands.py",
-            ROOT / "spinback" / "polls.py",
-            ROOT / "spinback" / "giveaways.py",
+            ROOT / "spinback" / "commands" / "general.py",
+            ROOT / "spinback" / "community" / "polls.py",
+            ROOT / "spinback" / "community" / "giveaways.py",
         )
         checked = 0
         for path in files:
@@ -2612,9 +2628,9 @@ class CoreTests(unittest.TestCase):
     def test_every_slash_command_documents_its_options(self):
         files = (
             ROOT / "spinback" / "bot.py",
-            ROOT / "spinback" / "commands.py",
-            ROOT / "spinback" / "polls.py",
-            ROOT / "spinback" / "giveaways.py",
+            ROOT / "spinback" / "commands" / "general.py",
+            ROOT / "spinback" / "community" / "polls.py",
+            ROOT / "spinback" / "community" / "giveaways.py",
         )
         checked = 0
         for path in files:
@@ -2638,7 +2654,7 @@ class CoreTests(unittest.TestCase):
 
     def test_help_lists_every_section_and_command_from_the_live_tree(self):
         from spinback.bot import bot as runtime_bot
-        from spinback.guides import ACCESS_LABELS, SECTIONS, catalog, render_guide
+        from spinback.commands.guides import ACCESS_LABELS, SECTIONS, catalog, render_guide
 
         entries = catalog(runtime_bot.tree)
         fields = render_guide(entries, list(ACCESS_LABELS), max_total=20000)
@@ -2670,7 +2686,7 @@ class CoreTests(unittest.TestCase):
 
     def test_help_never_advertises_removed_commands_or_stale_options(self):
         from spinback.bot import bot as runtime_bot
-        from spinback.guides import ACCESS_LABELS, catalog, render_guide
+        from spinback.commands.guides import ACCESS_LABELS, catalog, render_guide
 
         rendered = "\n".join(
             value for _, value in render_guide(catalog(runtime_bot.tree), list(ACCESS_LABELS), max_total=6000)
@@ -2711,7 +2727,7 @@ class CoreTests(unittest.TestCase):
     def test_anti_links_source_checks(self):
         self.assertTrue(detected_external_links("visit https://example.com or discord.gg/example"))
         self.assertEqual(detected_external_links("example.com is okay", ("example.com",)), [])
-        for path in sorted((ROOT / "spinback").glob("*.py")):
+        for path in sorted((ROOT / "spinback").rglob("*.py")):
             source = path.read_text(encoding="utf-8")
             tree = ast.parse(source, filename=str(path))
             self.assertNotIn("[more lines in file", source.lower(), str(path))

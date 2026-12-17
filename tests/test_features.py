@@ -16,14 +16,14 @@ from types import SimpleNamespace
 
 import discord
 
-from spinback.database import Database
+from spinback.core.database import Database
 
 ROOT = Path(__file__).resolve().parent.parent  # the repository root
 
 
 class SpinBackFeatureTests(unittest.TestCase):
     def test_ticket_channel_names_show_priority_and_stay_bounded(self):
-        from spinback.utils import (
+        from spinback.core.utils import (
             PRIORITY_MARKERS,
             sanitize_channel_name,
             suggestion_custom_id,
@@ -64,7 +64,7 @@ class SpinBackFeatureTests(unittest.TestCase):
             suggestion_custom_id("up", "")
 
     def test_reimburse_form_collects_and_formats_the_four_answers(self):
-        from spinback.tickets import REIMBURSE_PROMPTS, ReimburseModal, reimbursement_details
+        from spinback.tickets.service import REIMBURSE_PROMPTS, ReimburseModal, reimbursement_details
 
         self.assertEqual(
             [label for label, _, _ in REIMBURSE_PROMPTS],
@@ -113,7 +113,7 @@ class SpinBackFeatureTests(unittest.TestCase):
 
     def test_reimburse_command_is_public_and_opens_the_form(self):
         import spinback.bot as bot_module
-        from spinback.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
+        from spinback.commands.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
 
         command = bot_module.bot.tree.get_command("reimburse")
         self.assertIsNotNone(command)
@@ -126,7 +126,7 @@ class SpinBackFeatureTests(unittest.TestCase):
         self.assertIn("/reimburse", rendered)
 
     def test_suggestions_store_votes_and_toggle_cleanly(self):
-        from spinback.suggestions import (
+        from spinback.community.suggestions import (
             SuggestionService,
             new_suggestion_id,
             suggestion_embed,
@@ -189,8 +189,8 @@ class SpinBackFeatureTests(unittest.TestCase):
 
     def test_suggestion_commands_and_vote_view_are_wired(self):
         import spinback.bot as bot_module
-        from spinback.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
-        from spinback.suggestions import SuggestionModal, SuggestionVoteView
+        from spinback.commands.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
+        from spinback.community.suggestions import SuggestionModal, SuggestionVoteView
 
         group = bot_module.bot.tree.get_command("suggestion")
         self.assertIsNotNone(group)
@@ -216,7 +216,7 @@ class SpinBackFeatureTests(unittest.TestCase):
             self.assertIn(command, rendered)
 
     def test_suggestion_vote_view_counts_toggles_and_reports(self):
-        from spinback.suggestions import SuggestionService, SuggestionVoteView
+        from spinback.community.suggestions import SuggestionService, SuggestionVoteView
 
         class Recorder:
             def __init__(self):
@@ -260,7 +260,7 @@ class SpinBackFeatureTests(unittest.TestCase):
             self.assertIn("no longer available", outsider.replied.calls[0][0][0])
 
     def test_suggestion_publish_requires_a_configured_channel(self):
-        from spinback.suggestions import SuggestionService
+        from spinback.community.suggestions import SuggestionService
 
         class Recorder:
             def __init__(self):
@@ -295,8 +295,8 @@ class SpinBackFeatureTests(unittest.TestCase):
         self.assertIn("suggestion channel is missing", second.sent.calls[0][0][0].lower())
 
     def test_rules_panel_puts_the_buttons_inside_the_container(self):
-        from spinback.brand import BRAND_NAME, BRAND_SHORT
-        from spinback.rules import RULES_COLOUR, RulesService, rules_panel_view
+        from spinback.brand.identity import BRAND_NAME, BRAND_SHORT
+        from spinback.community.rules import RULES_COLOUR, RulesService, rules_panel_view
 
         self.assertEqual(BRAND_NAME, "SpinBack Manager")
         self.assertEqual(BRAND_SHORT, "SpinBack")
@@ -347,8 +347,8 @@ class SpinBackFeatureTests(unittest.TestCase):
         self.assertIsInstance(view.children[0].children[0], discord.ui.TextDisplay)
 
     def test_rules_storage_defaults_and_service_reads(self):
-        from spinback.brand import RULES_DEFAULTS
-        from spinback.rules import RulesService, rules_section_embed
+        from spinback.brand.identity import RULES_DEFAULTS
+        from spinback.community.rules import RulesService, rules_section_embed
 
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
@@ -382,8 +382,13 @@ class SpinBackFeatureTests(unittest.TestCase):
             self.assertEqual((config["rules_channel"], config["rules_message"]), (500, 600))
 
     def test_rules_buttons_and_edit_modal(self):
-        from spinback.rules import RulesEditModal, RulesService, rules_panel_view, rules_section_meta
-        from spinback.utils import rules_custom_id
+        from spinback.community.rules import (
+            RulesEditModal,
+            RulesService,
+            rules_panel_view,
+            rules_section_meta,
+        )
+        from spinback.core.utils import rules_custom_id
 
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
@@ -437,7 +442,7 @@ class SpinBackFeatureTests(unittest.TestCase):
             self.assertEqual(modal.with_current_text("old rules").children[0].default, "old rules")
 
     def test_rules_post_replaces_the_previous_panel_and_restart_refreshes_it(self):
-        from spinback.rules import RulesService
+        from spinback.community.rules import RulesService
 
         class FakeMessage:
             def __init__(self, message_id):
@@ -532,7 +537,7 @@ class SpinBackFeatureTests(unittest.TestCase):
 
     def test_rules_commands_are_registered_and_guided(self):
         import spinback.bot as bot_module
-        from spinback.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
+        from spinback.commands.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
 
         group = bot_module.bot.tree.get_command("rules")
         self.assertIsNotNone(group)
@@ -547,8 +552,8 @@ class SpinBackFeatureTests(unittest.TestCase):
             self.assertIn(command, rendered)
 
     def test_rules_panel_icons_prefer_overrides_then_the_server_emoji(self):
-        from spinback.brand import RULES_INTRO
-        from spinback.rules import RulesService, resolved_emojis, rules_panel_view, server_emoji
+        from spinback.brand.identity import RULES_INTRO
+        from spinback.community.rules import RulesService, resolved_emojis, rules_panel_view, server_emoji
 
         class FakeEmoji:
             def __init__(self, name, emoji_id):
@@ -610,7 +615,7 @@ class SpinBackFeatureTests(unittest.TestCase):
         self.assertEqual(plain[-1], "***Powered by SpinBack***")
 
     def test_saving_rules_from_the_modal_can_set_the_panel_icon(self):
-        from spinback.rules import RulesService
+        from spinback.community.rules import RulesService
 
         class Recorder:
             def __init__(self):
@@ -676,9 +681,9 @@ class SpinBackFeatureTests(unittest.TestCase):
             self.assertEqual(database.rules_emojis(3), {})
 
     def test_ticket_panel_follows_the_support_design(self):
-        from spinback import community
-        from spinback.embeds import TICKET_PANEL_CATEGORIES, TICKET_PANEL_FOOTER, TICKET_TYPE_KEYS
-        from spinback.views import QUESTION_SETS, TicketTypeSelect, support_panel
+        from spinback.community import boards as community
+        from spinback.ui.embeds import TICKET_PANEL_CATEGORIES, TICKET_PANEL_FOOTER, TICKET_TYPE_KEYS
+        from spinback.ui.views import QUESTION_SETS, TicketTypeSelect, support_panel
 
         class FakeEmoji:
             name = "spinback"
@@ -725,9 +730,9 @@ class SpinBackFeatureTests(unittest.TestCase):
             self.assertIn(key, QUESTION_SETS)
 
     def test_panels_and_messages_carry_the_server_logo(self):
-        from spinback import logo
-        from spinback.embeds import ticket_embed
-        from spinback.welcomer import welcome_embed
+        from spinback.brand import logo
+        from spinback.community.welcomer import welcome_embed
+        from spinback.ui.embeds import ticket_embed
 
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
@@ -753,7 +758,7 @@ class SpinBackFeatureTests(unittest.TestCase):
             self.assertEqual(uploaded_ticket.thumbnail.url, "attachment://spinback-logo.png")
 
     def test_rules_panel_uses_the_server_logo(self):
-        from spinback.rules import RulesService, rules_panel_view
+        from spinback.community.rules import RulesService, rules_panel_view
 
         class FakeDatabase:
             def __init__(self, row=None):
@@ -786,7 +791,7 @@ class SpinBackFeatureTests(unittest.TestCase):
 
     def test_setup_logo_is_guided_and_documented(self):
         import spinback.bot as bot_module
-        from spinback import guides
+        from spinback.commands import guides
 
         tree = bot_module.bot.tree
         self.assertEqual(
@@ -815,12 +820,12 @@ class SpinBackFeatureTests(unittest.TestCase):
         self.assertIn("### Your own logo", readme)
         self.assertIn("## Your own logo", guide)
         self.assertIn("schema version is 27", project_map)
-        self.assertIn("spinback/logo.py", project_map)
-        self.assertIn("spinback/brand_logo.py", project_map)
+        self.assertIn("spinback/brand/logo.py", project_map)
+        self.assertIn("spinback/brand/logo_image.py", project_map)
 
     def test_new_utility_commands_are_registered_with_plain_descriptions(self):
         import spinback.bot as bot_module
-        from spinback import guides
+        from spinback.commands import guides
 
         tree = bot_module.bot.tree
         info = tree.get_command("info")
@@ -876,7 +881,7 @@ class SpinBackFeatureTests(unittest.TestCase):
         from datetime import timedelta
 
         import spinback.bot as bot_module
-        from spinback.utils import utcnow
+        from spinback.core.utils import utcnow
 
         class FakeResponse:
             def __init__(self):
@@ -923,14 +928,14 @@ class SpinBackFeatureTests(unittest.TestCase):
             self.assertIn("Newest record", fields)
 
     def test_ticket_regions_cover_eu_and_na(self):
-        from spinback.utils import (
+        from spinback.core.utils import (
             TICKET_REGION_VALUES,
             TICKET_REGIONS,
             region_display,
             region_flag,
             region_hint,
         )
-        from spinback.views import RegionSelect
+        from spinback.ui.views import RegionSelect
 
         self.assertEqual([value for value, _, _ in TICKET_REGIONS], ["EU", "NA"])
         self.assertEqual(TICKET_REGION_VALUES, frozenset({"EU", "NA"}))
@@ -946,7 +951,7 @@ class SpinBackFeatureTests(unittest.TestCase):
         self.assertEqual(select.custom_id, "spinback:ticket:region")
 
     def test_ticket_embed_shows_the_region_that_was_chosen(self):
-        from spinback.embeds import ticket_embed
+        from spinback.ui.embeds import ticket_embed
 
         for region, flag in (("EU", "🇪🇺"), ("NA", "🇺🇸")):
             panel = ticket_embed("general", region, "Details of the problem")
@@ -954,7 +959,7 @@ class SpinBackFeatureTests(unittest.TestCase):
             self.assertEqual(fields["🌍 Region"], f"{flag} {region}")
 
     def test_ticket_creation_refuses_regions_outside_eu_and_na(self):
-        from spinback.tickets import TicketService
+        from spinback.tickets.service import TicketService
 
         class FakeResponse:
             def is_done(self):
@@ -991,7 +996,7 @@ class SpinBackFeatureTests(unittest.TestCase):
 
     def test_every_shipped_file_uses_the_spinback_brand(self):
         stale = ("Grid A1", "GridA1", "grid_a1")
-        for path in sorted((ROOT / "spinback").glob("*.py")) + [
+        for path in sorted((ROOT / "spinback").rglob("*.py")) + [
             ROOT / "README.md",
             ROOT / "docs" / "PROJECT_MAP.md",
             ROOT / "docs" / "SETUP_GUIDE.md",

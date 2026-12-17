@@ -3,8 +3,8 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from spinback.staff_hub import ago, collect, hub_embed
-from spinback.tickets import TicketService
+from spinback.staff.hub import ago, collect, hub_embed
+from spinback.tickets.service import TicketService
 from test_ai import make_db, open_ticket
 
 

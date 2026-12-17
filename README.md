@@ -2,7 +2,7 @@
 
 This repository preserves the existing SQLite deployment and `DATABASE_PATH` contract. SQLite migrations are additive and schema version 27; use `Database.backup()` before upgrades. A startup schema/integrity check runs before the Discord client starts.
 
-PostgreSQL is not a runtime backend or a tested SQLite migration path: `spinback/database.py` always uses SQLite and `DATABASE_PATH`. The separate `spinback/postgres.py` module is an optional operator helper with a baseline schema sketch; it does not migrate data or switch the bot runtime. Setting `DATABASE_URL` has no effect on the bot. The SQLite source is never modified. Install `requirements-postgres-tools.txt` only if you explicitly use that helper.
+PostgreSQL is not a runtime backend or a tested SQLite migration path: `spinback/core/database.py` always uses SQLite and `DATABASE_PATH`. The separate `spinback/core/postgres.py` module is an optional operator helper with a baseline schema sketch; it does not migrate data or switch the bot runtime. Setting `DATABASE_URL` has no effect on the bot. The SQLite source is never modified. Install `requirements-postgres-tools.txt` only if you explicitly use that helper.
 
 ## AI on the free Groq plan
 

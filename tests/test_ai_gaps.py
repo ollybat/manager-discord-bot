@@ -3,9 +3,10 @@ import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
 
-from spinback import ai_learning, weekly_report
-from spinback.ai import REPLY_SCHEMA, SYSTEM_PROMPT, parse_reply
-from spinback.ai_providers import JSON_INSTRUCTION
+from spinback.ai import learning as ai_learning
+from spinback.ai.assistant import REPLY_SCHEMA, SYSTEM_PROMPT, parse_reply
+from spinback.ai.providers import JSON_INSTRUCTION
+from spinback.staff import weekly_report
 from test_ai import make_db, open_ticket
 
 

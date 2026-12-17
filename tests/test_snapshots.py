@@ -5,9 +5,9 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from spinback import snapshots
-from spinback.database import Database
-from spinback.guides import BOT_OWNER, COMMAND_ACCESS
+from spinback.commands.guides import BOT_OWNER, COMMAND_ACCESS
+from spinback.core import snapshots
+from spinback.core.database import Database
 
 
 def database(tmp):

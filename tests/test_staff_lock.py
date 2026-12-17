@@ -3,7 +3,7 @@ import unittest
 from discord import app_commands
 
 import spinback.bot as bot_module
-from spinback import guides
+from spinback.commands import guides
 
 
 def leaves(tree):

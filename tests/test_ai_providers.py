@@ -8,9 +8,9 @@ from unittest import mock
 
 from aiohttp import web
 
-from spinback import ai_providers
-from spinback.ai import AssistantSettings, AssistantUnavailable, TicketAssistant, parse_reply
-from spinback.database import Database
+from spinback.ai import providers as ai_providers
+from spinback.ai.assistant import AssistantSettings, AssistantUnavailable, TicketAssistant, parse_reply
+from spinback.core.database import Database
 
 
 async def run_with_server(handler, body):

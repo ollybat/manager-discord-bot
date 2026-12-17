@@ -7,9 +7,9 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest import mock
 
-from spinback import duty, leaderboard
-from spinback.guides import COMMAND_ACCESS, STAFF
-from spinback.tickets import TicketService
+from spinback.commands.guides import COMMAND_ACCESS, STAFF
+from spinback.staff import duty, leaderboard
+from spinback.tickets.service import TicketService
 from test_ai import make_db, open_ticket
 
 

@@ -7,7 +7,7 @@ from unittest import mock
 
 import discord
 
-from spinback.ai import SYSTEM_PROMPT, TicketAssistant, parse_reply
+from spinback.ai.assistant import SYSTEM_PROMPT, TicketAssistant, parse_reply
 from test_ai import FakeChannel, make_db, msg, open_ticket, settings
 
 

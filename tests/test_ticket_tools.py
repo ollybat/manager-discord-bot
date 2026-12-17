@@ -6,9 +6,9 @@ from unittest.mock import patch
 
 import discord
 
-from spinback.ai import AssistantReply, TicketAssistant, strip_mentions
-from spinback.ticket_tools import TOOLS, StaffToolsView, TicketControls
-from spinback.tickets import TicketService, bot_was_tagged
+from spinback.ai.assistant import AssistantReply, TicketAssistant, strip_mentions
+from spinback.tickets.service import TicketService, bot_was_tagged
+from spinback.tickets.tools import TOOLS, StaffToolsView, TicketControls
 from test_ai import make_db, open_ticket, settings
 
 BOT_ID = 999
@@ -58,7 +58,7 @@ class RoutingTests(unittest.TestCase):
             self.assertTrue(assistant.can_answer_mention(row))
 
             async def run():
-                with patch("spinback.tickets.staff_member", lambda member, db: member.id == 50):
+                with patch("spinback.tickets.service.staff_member", lambda member, db: member.id == 50):
                     service.on_ticket_message(message(7, f"<@{BOT_ID}> where is my VIP?"), row)
                     service.on_ticket_message(message(50, f"<@{BOT_ID}> summarise"), row)
                 await asyncio.sleep(0)
@@ -71,7 +71,7 @@ class RoutingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             database, assistant, service, started, tagged = self._service(tmp)
             row = open_ticket(database)
-            with patch("spinback.tickets.staff_member", lambda member, db: member.id in {50, 51}):
+            with patch("spinback.tickets.service.staff_member", lambda member, db: member.id in {50, 51}):
                 service.on_ticket_message(message(50, "Hi, looking now"), row)
                 self.assertEqual(database.ticket_by_channel(row["channel_id"])["claimed_by"], 50)
                 # A second staff member does not steal it.
@@ -84,7 +84,7 @@ class RoutingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             database, assistant, service, started, tagged = self._service(tmp)
             row = open_ticket(database)
-            with patch("spinback.tickets.staff_member", lambda member, db: False):
+            with patch("spinback.tickets.service.staff_member", lambda member, db: False):
                 service.on_ticket_message(message(8, "hello"), row)
             self.assertIsNone(database.ticket_by_channel(row["channel_id"])["claimed_by"])
 
@@ -103,7 +103,7 @@ class AnswerMentionTests(unittest.TestCase):
                 return "**Problem:** VIP missing"
 
             async def fake_history(channel, row):
-                from spinback.ai import TicketHistory
+                from spinback.ai.assistant import TicketHistory
 
                 return TicketHistory(text="Player: my VIP is missing")
 

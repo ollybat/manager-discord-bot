@@ -4,9 +4,15 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from spinback.ai import REPLY_SCHEMA, AssistantReply, AssistantReplyView, TicketAssistant, parse_reply
-from spinback.ai_actions import ADD_ID, CLOSE_ID, COPY_ID, KEEP_ID, UNLINK_ID, AiActionView
-from spinback.ai_providers import JSON_INSTRUCTION
+from spinback.ai.actions import ADD_ID, CLOSE_ID, COPY_ID, KEEP_ID, UNLINK_ID, AiActionView
+from spinback.ai.assistant import (
+    REPLY_SCHEMA,
+    AssistantReply,
+    AssistantReplyView,
+    TicketAssistant,
+    parse_reply,
+)
+from spinback.ai.providers import JSON_INSTRUCTION
 from test_ai import FakeChannel, make_db, msg, open_ticket, settings
 
 
