@@ -205,8 +205,10 @@ that only staff can act on, and anything already answered.
 
 <actions>
 You can offer the player a button that does something for them. Set action to:
-- close_ticket when the player says the problem is fixed, says thanks and is done, or asks you to close the \
-ticket. Tell them to press the Close ticket button under your message to close it.
+- close_ticket when the player says the problem is fixed and they are done, or asks you to close, delete or \
+get rid of the ticket. Say a short goodbye; the ticket is closed for them (or they get a Close ticket button). \
+Do not pick it when they only say thanks but may still have a question, or when someone other than the \
+player asks.
 - unlink_account when the player asks to unlink, remove or change the gamer tag linked to their Discord \
 account. Tell them to press the Unlink button under your message to confirm, and that they can link a new \
 gamer tag afterwards the same way they linked before. Only when <available_actions> lists it; otherwise hand \
@@ -385,6 +387,7 @@ class TicketHistory:
     profile: str = ""  # facts from the RCE bot about the ticket owner, when it is linked
     past: str = ""  # the player's earlier tickets on this server
     solved: str = ""  # how staff solved recent, well-rated tickets of the same type
+    last_author_id: int = 0  # who wrote the newest message from a person (not a bot)
 
 
 def parse_reply(text: str) -> AssistantReply:
@@ -610,6 +613,15 @@ def bot_icon(guild: Any) -> str | None:
     return str(getattr(avatar, "url", "") or "") or None
 
 
+AUTO_CLOSE_REASON = "Closed by the AI helper because the player asked"
+
+
+def auto_close_enabled() -> bool:
+    """Whether the AI closes a ticket by itself when its owner asks it to (AI_AUTO_CLOSE, on by default).
+    Off, the AI shows a Close ticket button instead."""
+    return os.getenv("AI_AUTO_CLOSE", "1").strip().lower() not in {"0", "false", "no", "off"}
+
+
 def player_can_close() -> bool:
     """Whether "That fixed it" closes the ticket straight away (AI_PLAYER_CLOSE, on by default) or only asks
     staff to close it."""
@@ -730,6 +742,7 @@ class TicketAssistant:
         self._waiting: dict[int, asyncio.Task] = {}
         self._again: set[int] = set()
         self.view_factory = None
+        self.close_ticket = None  # (channel, reason) -> closes the ticket; set by the bot
         self.action_view_factory = None  # kind -> the confirm buttons for an AI action (ai_actions.py)
         self.channels = ChannelKnowledge()  # what the server's own info channels say
         self._buttons: dict[int, Any] = {}  # channel id -> the AI reply that currently shows buttons
@@ -975,6 +988,9 @@ class TicketAssistant:
         messages.reverse()
         me = getattr(channel.guild, "me", None)
         history = format_history(messages, int(row["owner_id"]), getattr(me, "id", None))
+        people = [m for m in messages if not getattr(getattr(m, "author", None), "bot", False)]
+        if people:
+            history.last_author_id = int(getattr(people[-1].author, "id", 0) or 0)
         try:
             await self.channels.ensure(channel.guild)
             if self.rce is not None:
@@ -1097,13 +1113,23 @@ class TicketAssistant:
             answer = replace(answer, action="none")
         if answer.needs_staff:
             self.db.mark_ticket_ai_handed_off(row["ticket_id"])
+        auto_close = (
+            answer.action == "close_ticket"
+            and auto_close_enabled()
+            and self.close_ticket is not None
+            and history.last_author_id == int(row["owner_id"])
+        )
         kwargs: dict[str, Any] = {
             "embed": assistant_embed(
                 answer.reply, handed_off=answer.needs_staff, icon_url=bot_icon(channel.guild)
             )
         }
+        if auto_close:
+            kwargs["embed"].set_footer(text="🔒 Closing this ticket now, as you asked")
         factory = view_factory or self.view_factory
-        if answer.action != "none" and self.action_view_factory is not None:
+        if auto_close:
+            pass
+        elif answer.action != "none" and self.action_view_factory is not None:
             kwargs["view"] = self.action_view_factory(answer.action)
         elif factory is not None and not answer.needs_staff:
             kwargs["view"] = factory()
@@ -1138,6 +1164,12 @@ class TicketAssistant:
                 await on_answer(channel, row, answer)
             except Exception:
                 log.exception("Could not finish the assistant hand-over in %s", channel.id)
+        if auto_close:
+            self.db.audit(row["guild_id"], row["ticket_id"], int(row["owner_id"]), "ai_auto_closed")
+            try:
+                await self.close_ticket(channel, AUTO_CLOSE_REASON)
+            except Exception:
+                log.exception("The AI could not close ticket %s", row["ticket_id"])
         return True
 
     @property
