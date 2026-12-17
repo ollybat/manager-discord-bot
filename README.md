@@ -2,7 +2,27 @@
 
 This repository preserves the existing SQLite deployment and `DATABASE_PATH` contract. SQLite migrations are additive and schema version 27; use `Database.backup()` before upgrades. A startup schema/integrity check runs before the Discord client starts.
 
-PostgreSQL is not a runtime backend or a tested SQLite migration path: `spinback/database.py` always uses SQLite and `DATABASE_PATH`. The separate `spinback/postgres.py` module is an optional operator helper with a baseline schema sketch; it does not migrate data or switch the bot runtime. Setting `DATABASE_URL` has no effect on the bot. The SQLite source is never modified. Install `requirements-postgres-tools.txt` only if you explicitly use that helper.
+PostgreSQL is not a runtime backend or a tested SQLite migration path: `spinback/core/database.py` always uses SQLite and `DATABASE_PATH`. The separate `spinback/core/postgres.py` module is an optional operator helper with a baseline schema sketch; it does not migrate data or switch the bot runtime. Setting `DATABASE_URL` has no effect on the bot. The SQLite source is never modified. Install `requirements-postgres-tools.txt` only if you explicitly use that helper.
+
+## Where things are
+
+```text
+bot.py              start the bot: python bot.py (Railway runs the same)
+spinback/
+  bot.py            start-up and events
+  client.py         the bot itself: settings, start-up and background loops
+  commands/         slash and ! commands, one file per area, plus /help
+  tickets/          opening, working on and closing tickets
+  ai/               the ticket AI
+  staff/            duty, staff leaderboard, staff hub, stats, weekly report
+  community/        boards, giveaways, polls, suggestions, welcomes, wipes, rules
+  ui/               dashboard, buttons and forms, embeds
+  brand/            names, colours and the logo
+  core/             settings, database, backups, status endpoint, RCE link
+tests/              the test suite (python -m pytest -q)
+scripts/            source checks run by CI
+docs/               PROJECT_MAP.md (every file explained) and SETUP_GUIDE.md
+```
 
 ## AI on the free Groq plan
 
@@ -47,8 +67,9 @@ Only the person who opened a panel can use it, and permissions are checked when 
 
 For interactive setup, open `/dashboard` and use the module buttons. Permission roles, ticket channels, welcome channels, verification, announcements, and report routing use Discord role/channel dropdowns instead of copying IDs. Publishing public panels is a separate, clearly labeled action.
 
-### Polls
+### Giveaways
 
+Community polls moved to the SpinBack RCE bot. Polls opened here before the move keep their vote menus and still end on time.
 
 Server managers can use `/giveaway config` to choose an announcement channel, optionally ping a role, enter a free-text reward, set 1–50 winners, and choose a duration (24 hours by default). Members get one persistent entry per giveaway; the bot draws winners when the timer expires or when staff run `/giveaway end giveaway_id`. Active giveaways and entries survive restarts.
 
@@ -209,10 +230,11 @@ All server members can use `/report member reason proof_link proof_file`. Report
 
 Keep tokens, databases, transcripts, and logs private. Validate with:
 
-```text
-python validate_bot.py
-python validate_dashboard.py
-python -m unittest -v test_core.py test_features.py
+```bash
+python scripts/validate_bot.py
+python scripts/validate_dashboard.py
+ruff check . && ruff format --check .
+python -m pytest -q
 ```
 
-These checks parse every Python module, reject truncation placeholders and destructive/tunnel tokens, and exercise migrations, report-channel persistence, safe proof URLs, ticket constraints, atomic closure, orphan cleanup, poll persistence/voting, schema columns, configured roles, persistent component IDs, `safe_json_list`, status-title formatting, channel-name sanitization, command/dashboard dropdown source behavior, ticket channel naming, the reimbursement form, suggestion votes, and the rules panel. `test_features.py` holds the newer SpinBack feature suite and `test_core.py` the SQLite core; CI runs both through `pytest`. Do not execute the bot as part of validation.
+These checks parse every Python module, reject truncation placeholders and destructive/tunnel tokens, and exercise migrations, report-channel persistence, safe proof URLs, ticket constraints, atomic closure, orphan cleanup, poll persistence/voting, schema columns, configured roles, persistent component IDs, `safe_json_list`, status-title formatting, channel-name sanitization, command/dashboard dropdown source behavior, ticket channel naming, the reimbursement form, suggestion votes, and the rules panel. The tests live in `tests/` (one file per feature, `tests/test_core.py` for the SQLite core); CI runs all of them through `pytest`. Do not execute the bot as part of validation.
