@@ -10,6 +10,12 @@ Every slash command is for the staff roles saved by `/setup roles`, except the o
 
 **`/staffhub`** is a private overview for staff: who is waiting for staff (longest first, with links), the tickets you hold, urgent and high tickets, what the AI helper did today, and this week's ratings. It has a 🔄 Refresh button.
 
+**`/duty`** clocks you on or off. While anyone is on duty, staff pings (AI handovers, players asking for staff, urgent tickets) mention the on-duty staff instead of every staff role; when nobody is on duty the staff roles are pinged as before. A shift ends by itself after 12 hours. Set `DUTY_PINGS=0` in Railway Variables to always ping the roles. The staff hub shows who is on duty and has a **Go on / off duty** button.
+
+**`/reply`** sends one of the server's saved replies in the ticket you're in, picked from a list. `{player}` and `{staff}` are filled in, and it counts as your reply (it claims an unclaimed ticket and pauses the AI). Add or change saved replies from the ticket's **Staff tools → Saved replies**.
+
+**`/leaderboard`** ranks staff over the last 7 days: tickets closed, tickets claimed, the average rating on tickets they held, how fast they picked tickets up, and hours on duty. It's also a button on the staff hub.
+
 ## Commands open panels
 
 No slash command asks for options any more. Type the command, for example `/ban`, `/ticket transfer` or `/setup tickets`, and a private SpinBack panel opens:

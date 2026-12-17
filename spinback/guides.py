@@ -63,6 +63,10 @@ SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "🎫 Tickets",
         (
+            "staffhub",
+            "duty",
+            "reply",
+            "leaderboard",
             "ticket list",
             "ticket claim",
             "ticket transfer",
@@ -181,6 +185,9 @@ COMMAND_ACCESS: dict[str, str] = {
     "help": EVERYONE,
     "dashboard": DASHBOARD,
     "staffhub": STAFF,
+    "duty": STAFF,
+    "leaderboard": STAFF,
+    "reply": STAFF,
     "info server": EVERYONE,
     "info user": EVERYONE,
     "info bot": EVERYONE,
