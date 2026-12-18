@@ -185,7 +185,7 @@ class GiveawayService:
         except Exception:
             if message is not None:
                 try:
-                    await message.delete(reason="Giveaway setup did not complete")
+                    await message.delete()
                 except discord.DiscordException:
                     log.exception(
                         "Could not remove incomplete giveaway message %s", getattr(message, "id", "unknown")

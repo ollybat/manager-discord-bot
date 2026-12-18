@@ -392,12 +392,26 @@ class TicketHistory:
     last_author_id: int = 0  # who wrote the newest message from a person (not a bot)
 
 
+def _json_inside(text: str | None) -> Any:
+    """The JSON object in an answer wrapped in prose or a code block, or None."""
+    raw = str(text or "")
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        return json.loads(raw[start : end + 1])
+    except ValueError:
+        return None
+
+
 def parse_reply(text: str) -> AssistantReply:
     """Read the model's JSON answer; fall back to the raw text if it is not valid JSON."""
     try:
         data = json.loads(text)
     except (TypeError, ValueError):
-        return AssistantReply(reply=(text or "").strip())
+        data = _json_inside(text)
+        if data is None:
+            return AssistantReply(reply=(text or "").strip())
     if not isinstance(data, dict):
         return AssistantReply(reply=str(data))
     priority = str(data.get("suggested_priority") or "normal").lower()
@@ -846,7 +860,7 @@ class TicketAssistant:
         api_key = ai_providers.clean_key(os.getenv(provider.key_env, ""), provider)
         url = ai_providers.base_url(provider)
 
-        async def call(pictures: list[str], model: str | None = None) -> str:
+        async def call(pictures: list[str], model: str | None = None, json_mode: bool = True) -> str:
             return await ai_providers.chat(
                 provider,
                 api_key=api_key,
@@ -856,12 +870,17 @@ class TicketAssistant:
                 images=pictures,
                 structured=structured,
                 url=url,
+                json_mode=json_mode,
             )
 
         async def attempt(pictures: list[str]) -> str:
             try:
                 return await call(pictures)
             except ai_providers.ProviderError as error:
+                # Strict JSON mode refused the answer: ask again in plain text (parse_reply finds the JSON).
+                if structured and ai_providers.json_mode_failed(error.status, error.message):
+                    log.info("%s JSON mode failed; retrying as plain text", provider.name)
+                    return await call(pictures, json_mode=False)
                 # The model was retired: move to one the provider still has, and try once more.
                 if error.status == 404 and await self._switch_model(provider, api_key, url):
                     return await call(pictures)

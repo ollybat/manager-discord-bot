@@ -90,6 +90,7 @@ class Database:
                 "anti_links_whitelist_domains": "TEXT NOT NULL DEFAULT '[]'",
                 "anti_links_bypass_roles": "TEXT NOT NULL DEFAULT '[]'",
                 "anti_links_allowed_roles": "TEXT NOT NULL DEFAULT '[]'",
+                "anti_links_timeout_minutes": "INTEGER NOT NULL DEFAULT 0",
             }
             for n, d in cols.items():
                 if n not in existing:
@@ -341,6 +342,7 @@ class Database:
             "anti_links_whitelist_domains",
             "anti_links_bypass_roles",
             "anti_links_allowed_roles",
+            "anti_links_timeout_minutes",
         }
         unknown_fields = set(values) - allowed_fields
         if unknown_fields:

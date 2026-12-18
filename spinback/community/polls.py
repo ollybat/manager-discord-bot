@@ -333,7 +333,7 @@ class PollService:
         except Exception:
             if message is not None:
                 try:
-                    await message.delete(reason="Poll setup did not complete")
+                    await message.delete()
                 except discord.DiscordException:
                     log.exception(
                         "Could not remove unlinked poll message %s", getattr(message, "id", "unknown")
