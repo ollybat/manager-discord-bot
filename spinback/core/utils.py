@@ -329,6 +329,59 @@ def normalize_domain(value: str) -> str | None:
     return domain if _DOMAIN_RE.fullmatch(domain) else None
 
 
+ANTI_LINK_LIST_MAX = 50
+
+
+def anti_link_list_updates(
+    config: Any,
+    *,
+    allow_domain: str | None = None,
+    unallow_domain: str | None = None,
+    bypass_role_id: int | None = None,
+) -> tuple[dict[str, str], list[str]]:
+    """Changes to the anti-link allowed sites and bypass roles, and a line saying what changed for each.
+
+    A bypass role is toggled: picking one already on the list takes it off. Raises ValueError for a bad site.
+    """
+    domains = safe_json_list(config["anti_links_whitelist_domains"] if config else "[]", str)
+    roles = safe_json_list(config["anti_links_bypass_roles"] if config else "[]", int)
+    updates: dict[str, str] = {}
+    notes: list[str] = []
+    if allow_domain:
+        domain = normalize_domain(allow_domain)
+        if domain and domain.startswith("www.") and domain.count(".") > 1:
+            domain = domain[4:]
+        if not domain:
+            raise ValueError(f"`{allow_domain[:60]}` isn't a website address. Type it like `youtube.com`.")
+        if domain not in domains:
+            if len(domains) >= ANTI_LINK_LIST_MAX:
+                raise ValueError(f"Up to {ANTI_LINK_LIST_MAX} allowed sites. Remove one first.")
+            domains.append(domain)
+        notes.append(f"Allowed `{domain}` (and its subdomains).")
+    if unallow_domain:
+        domain = normalize_domain(unallow_domain) or unallow_domain.strip().lower()
+        if domain not in domains and domain.startswith("www."):
+            domain = domain[4:]
+        if domain in domains:
+            domains.remove(domain)
+            notes.append(f"`{domain}` is blocked again.")
+        else:
+            notes.append(f"`{domain}` wasn't on the allowed list.")
+    if allow_domain or unallow_domain:
+        updates["anti_links_whitelist_domains"] = json.dumps(sorted(set(domains)))
+    if bypass_role_id is not None:
+        if bypass_role_id in roles:
+            roles.remove(bypass_role_id)
+            notes.append(f"<@&{bypass_role_id}> is checked again.")
+        else:
+            if len(roles) >= ANTI_LINK_LIST_MAX:
+                raise ValueError(f"Up to {ANTI_LINK_LIST_MAX} bypass roles. Remove one first.")
+            roles.append(bypass_role_id)
+            notes.append(f"<@&{bypass_role_id}> can post links now.")
+        updates["anti_links_bypass_roles"] = json.dumps(roles)
+    return updates, notes
+
+
 def anti_link_config_updates(
     enabled: bool | None = None,
     action: str | None = None,

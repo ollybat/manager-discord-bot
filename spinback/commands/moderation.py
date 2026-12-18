@@ -14,7 +14,9 @@ from spinback.client import bot
 from spinback.commands.access import admin, staff
 from spinback.core.utils import (
     anti_link_config_updates,
+    anti_link_list_updates,
     is_http_url,
+    safe_json_list,
 )
 from spinback.staff.stats import moderation_history_lines
 from spinback.ui.embeds import embed
@@ -31,6 +33,9 @@ log = logging.getLogger("spinback-manager")
     action="Action to take; omit to keep the current value",
     log_channel="Optional moderation log channel; omit to keep the current value",
     clear_log_channel="Clear the configured moderation log channel",
+    allow_site="A website members may post, like youtube.com (its subdomains too)",
+    block_site="Take a website off the allowed list",
+    bypass_role="A role that may post any link; pick it again to take it off",
 )
 @app_commands.choices(
     action=[
@@ -45,6 +50,9 @@ async def anti_links(
     action: app_commands.Choice[str] | None = None,
     log_channel: discord.TextChannel | None = None,
     clear_log_channel: bool = False,
+    allow_site: app_commands.Range[str, 1, 100] | None = None,
+    block_site: app_commands.Range[str, 1, 100] | None = None,
+    bypass_role: discord.Role | None = None,
 ):
     await i.response.defer(ephemeral=True)
     if not i.guild:
@@ -56,11 +64,22 @@ async def anti_links(
             log_channel.id if log_channel else None,
             clear_log_channel=clear_log_channel,
         )
+        list_updates, notes = anti_link_list_updates(
+            bot.database.config(i.guild.id),
+            allow_domain=allow_site,
+            unallow_domain=block_site,
+            bypass_role_id=bypass_role.id if bypass_role else None,
+        )
     except ValueError as error:
         return await i.followup.send(f"❌ {error}", ephemeral=True)
+    updates.update(list_updates)
     if updates:
         bot.database.upsert_config(i.guild.id, **updates)
     config = bot.database.config(i.guild.id)
+    sites = safe_json_list(config["anti_links_whitelist_domains"] if config else "[]", str)
+    roles = safe_json_list(config["anti_links_bypass_roles"] if config else "[]", int)
+    me = i.guild.me
+    can_delete = bool(me and me.guild_permissions.manage_messages)
     active = bool(config and config["anti_links_enabled"])
     mode = config["anti_links_action"] if config else "delete_warn"
     channel_id = config["anti_links_log_channel"] if config else None
@@ -69,6 +88,14 @@ async def anti_links(
         embed=embed(
             "🛡️ Anti-links settings",
             f"Protection: {'enabled' if active else 'disabled'}\nAction: {mode}\nLog channel: {log_text}"
+            + f"\nAllowed sites: {', '.join(f'`{d}`' for d in sites) or 'none'}"
+            + f"\nRoles that can post links: {' '.join(f'<@&{r}>' for r in roles) or 'staff only'}"
+            + ("\n" + "".join(f"\n• {note}" for note in notes) if notes else "")
+            + (
+                ""
+                if can_delete
+                else "\n\n⚠️ I don't have **Manage Messages**, so I can't delete links. Give my role that permission."
+            )
             + (
                 "\n\n✅ Supplied settings were saved; omitted settings were left unchanged."
                 if updates

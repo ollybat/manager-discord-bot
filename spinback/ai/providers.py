@@ -238,6 +238,12 @@ async def _image_data_url(session: aiohttp.ClientSession, url: str) -> str | Non
     return f"data:{kind};base64,{base64.b64encode(data).decode()}"
 
 
+def json_mode_failed(status: int, message: str) -> bool:
+    """The service's JSON mode rejected the model's answer (Groq: 400 "Failed to generate JSON")."""
+    text = str(message or "").lower()
+    return status == 400 and ("failed to generate json" in text or "json_validate_failed" in text)
+
+
 async def chat(
     provider: Provider,
     *,
@@ -249,8 +255,13 @@ async def chat(
     structured: bool,
     url: str,
     session: aiohttp.ClientSession | None = None,
+    json_mode: bool = True,
 ) -> str:
-    """One chat completion from an OpenAI-compatible service. Raises ProviderError on an HTTP error."""
+    """One chat completion from an OpenAI-compatible service. Raises ProviderError on an HTTP error.
+
+    `json_mode=False` still asks for JSON in the prompt but lets the model answer as plain text: the way back
+    when the service's strict JSON mode refuses an answer ("Failed to generate JSON").
+    """
     owned = session is None
     session = session or aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS))
     try:
@@ -276,7 +287,7 @@ async def chat(
             # A reasoning model. Player replies (structured) get a little more thinking for a better
             # answer; summaries and drafts stay quick. Groq answers either in a few seconds.
             body["reasoning_effort"] = "medium" if structured else "low"
-        if structured:
+        if structured and json_mode:
             body["response_format"] = {"type": "json_object"}
         async with session.post(
             f"{url}/chat/completions",
