@@ -78,11 +78,19 @@ def _prune_anti_link_cooldown(now):
             _anti_link_warning_cooldown.pop(key, None)
 
 
+# Where anti-links looks: text channels, their threads and forum posts, and the chat in voice channels.
+_LINK_CHANNELS = (discord.TextChannel, discord.Thread, discord.VoiceChannel, discord.StageChannel)
+
+
 async def _scan_link_message(message):
+    """Delete a message with an outside link, then warn or log as /anti-links says.
+
+    Staff (the owner, admins, anyone with Manage Messages) and the bypass/allowed roles are never checked.
+    """
     if (
         message.author.bot
         or not message.guild
-        or not isinstance(message.channel, discord.TextChannel)
+        or not isinstance(message.channel, _LINK_CHANNELS)
         or not isinstance(message.author, discord.Member)
     ):
         return
@@ -107,9 +115,18 @@ async def _scan_link_message(message):
     )
     if not links:
         return
+    # Message.delete() takes no reason: passing one raised TypeError and nothing was ever deleted.
     try:
-        await message.delete(reason="Anti-links protection")
-    except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+        await message.delete()
+    except discord.NotFound:
+        pass
+    except discord.Forbidden:
+        log.warning(
+            "Anti-links: missing Manage Messages in #%s, so message %s stayed up",
+            getattr(message.channel, "name", "?"),
+            message.id,
+        )
+    except discord.HTTPException:
         log.warning("Could not delete anti-link message %s", message.id)
     mode = (
         config["anti_links_action"]
@@ -120,8 +137,8 @@ async def _scan_link_message(message):
     now = time.monotonic()
     _prune_anti_link_cooldown(now)
     if mode == "delete_log" and config["anti_links_log_channel"]:
-        log_channel = message.guild.get_channel(config["anti_links_log_channel"])
-        if isinstance(log_channel, discord.TextChannel):
+        log_channel = message.guild.get_channel_or_thread(config["anti_links_log_channel"])
+        if isinstance(log_channel, discord.abc.Messageable):
             try:
                 safe_domains = discord.utils.escape_markdown(", ".join(links))[:900]
                 await log_channel.send(
@@ -144,8 +161,13 @@ async def _scan_link_message(message):
 
 @bot.event
 async def on_message(message: discord.Message):
+    if not message.author.bot and message.guild:
+        # Never let a link check stop tickets and commands from working.
+        try:
+            await _scan_link_message(message)
+        except Exception:
+            log.exception("Anti-links check failed for message %s", message.id)
     if not message.author.bot and isinstance(message.channel, discord.TextChannel):
-        await _scan_link_message(message)
         row = bot.database.ticket_by_channel(message.channel.id)
         if row:
             bot.database.mark_activity(row["ticket_id"])

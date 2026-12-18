@@ -73,7 +73,9 @@ async def anti_links(
                 "\n\n✅ Supplied settings were saved; omitted settings were left unchanged."
                 if updates
                 else "\n\nNo changes requested; showing current settings."
-            ),
+            )
+            + "\n\n-# Staff are never checked: the owner, admins and anyone with Manage Messages can post links,"
+            " so test it with a normal member account. The bot needs Manage Messages to delete links.",
         ),
         ephemeral=True,
     )
