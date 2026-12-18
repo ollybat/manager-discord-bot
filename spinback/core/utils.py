@@ -330,6 +330,29 @@ def normalize_domain(value: str) -> str | None:
 
 
 ANTI_LINK_LIST_MAX = 50
+ANTI_LINK_STRIKES = 3
+ANTI_LINK_STRIKE_WINDOW_SECONDS = 600.0
+ANTI_LINK_TIMEOUT_MAX_MINUTES = 1440
+
+
+def anti_link_strike(
+    strikes: dict[Any, list[float]],
+    key: Any,
+    now: float,
+    *,
+    window: float = ANTI_LINK_STRIKE_WINDOW_SECONDS,
+) -> int:
+    """Count one blocked link for key and return how many it has inside the window.
+
+    Old strikes and keys with none left are dropped, so the dict never grows without limit.
+    """
+    cutoff = now - window
+    for other in [k for k, times in strikes.items() if not times or times[-1] < cutoff]:
+        strikes.pop(other, None)
+    times = [t for t in strikes.get(key, []) if t >= cutoff]
+    times.append(now)
+    strikes[key] = times
+    return len(times)
 
 
 def anti_link_list_updates(
@@ -388,8 +411,11 @@ def anti_link_config_updates(
     log_channel_id: int | None = None,
     *,
     clear_log_channel: bool = False,
+    timeout_minutes: int | None = None,
 ) -> dict[str, int | str | None]:
     """Build a partial anti-link settings update without resetting omitted fields."""
+    if timeout_minutes is not None and not 0 <= timeout_minutes <= ANTI_LINK_TIMEOUT_MAX_MINUTES:
+        raise ValueError(f"the repeat timeout must be 0 (off) to {ANTI_LINK_TIMEOUT_MAX_MINUTES} minutes")
     if action is not None and action not in {"delete", "delete_warn", "delete_log"}:
         raise ValueError("action must be delete, delete_warn, or delete_log")
     if clear_log_channel and log_channel_id is not None:
@@ -404,6 +430,8 @@ def anti_link_config_updates(
         updates["anti_links_log_channel"] = int(log_channel_id)
     elif clear_log_channel:
         updates["anti_links_log_channel"] = None
+    if timeout_minutes is not None:
+        updates["anti_links_timeout_minutes"] = int(timeout_minutes)
     return updates
 
 

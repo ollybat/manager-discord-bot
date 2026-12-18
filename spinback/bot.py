@@ -3,6 +3,7 @@ hint), handles command errors and runs the bot."""
 
 from __future__ import annotations
 
+import datetime
 import logging
 import time
 
@@ -19,10 +20,14 @@ from spinback.commands.general import (
 )
 from spinback.community.welcomer import send_welcome
 from spinback.core.utils import (
+    ANTI_LINK_STRIKE_WINDOW_SECONDS,
+    ANTI_LINK_STRIKES,
+    anti_link_strike,
     detected_external_links,
     safe_json_list,
 )
 from spinback.tickets.service import bot_was_tagged
+from spinback.ui.embeds import embed
 
 log = logging.getLogger("spinback-manager")
 
@@ -136,27 +141,97 @@ async def _scan_link_message(message):
     key = (message.guild.id, message.channel.id, member.id)
     now = time.monotonic()
     _prune_anti_link_cooldown(now)
-    if mode == "delete_log" and config["anti_links_log_channel"]:
-        log_channel = message.guild.get_channel_or_thread(config["anti_links_log_channel"])
-        if isinstance(log_channel, discord.abc.Messageable):
-            try:
-                safe_domains = discord.utils.escape_markdown(", ".join(links))[:900]
-                await log_channel.send(
-                    f"🛡️ Deleted external link from {member.mention} in {message.channel.mention}. Domains: `{safe_domains}`",
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
-            except discord.DiscordException:
-                log.warning("Could not write anti-link log for %s", message.id)
+    strikes = anti_link_strike(_anti_link_strikes, (message.guild.id, member.id), now)
+    timed_out = await _anti_link_timeout(message, config, strikes)
+    if mode == "delete_log" or timed_out:
+        await _anti_link_log(message, config, links, strikes, timed_out)
     if mode == "delete_warn" and now - _anti_link_warning_cooldown.get(key, 0) > _ANTI_LINK_COOLDOWN_SECONDS:
         _anti_link_warning_cooldown[key] = now
         try:
             await message.channel.send(
-                f"{member.mention}, external links are not allowed here.",
-                delete_after=8,
+                f"{member.mention}, outside links aren't allowed here."
+                + (
+                    f" You were timed out for {timed_out} minute(s) after {strikes} links."
+                    if timed_out
+                    else (" Keep posting them and you'll be timed out." if _timeout_minutes(config) else "")
+                ),
+                delete_after=10,
                 allowed_mentions=discord.AllowedMentions(users=[member]),
             )
         except discord.DiscordException:
             pass
+
+
+_anti_link_strikes: dict[tuple[int, int], list[float]] = {}
+
+
+def _timeout_minutes(config) -> int:
+    try:
+        return max(0, int(config["anti_links_timeout_minutes"] or 0))
+    except (IndexError, KeyError, TypeError, ValueError):
+        return 0
+
+
+async def _anti_link_timeout(message, config, strikes: int) -> int:
+    """Time a member out once they hit the strike limit, when /anti-links has a repeat timeout set.
+
+    Returns the minutes applied, or 0 when nothing was done.
+    """
+    minutes = _timeout_minutes(config)
+    if not minutes or strikes < ANTI_LINK_STRIKES:
+        return 0
+    member = message.author
+    me = message.guild.me
+    if not me or not me.guild_permissions.moderate_members or member.top_role >= me.top_role:
+        log.warning("Anti-links: can't time out %s (needs Moderate Members and a higher role)", member.id)
+        return 0
+    try:
+        await member.timeout(
+            datetime.timedelta(minutes=minutes),
+            reason=f"Anti-links: {strikes} outside links in {int(ANTI_LINK_STRIKE_WINDOW_SECONDS // 60)} minutes",
+        )
+    except discord.DiscordException:
+        log.warning("Anti-links: Discord refused the timeout for %s", member.id)
+        return 0
+    _anti_link_strikes.pop((message.guild.id, member.id), None)
+    actor = bot.user.id if bot.user else 0
+    bot.database.audit(
+        message.guild.id, None, actor, "timeout", f"member={member.id}; minutes={minutes}; anti-links repeat"
+    )
+    return minutes
+
+
+async def _anti_link_log(message, config, links, strikes: int, timed_out: int) -> None:
+    """Post what was removed, who posted it and where, to the /anti-links log channel."""
+    channel_id = config["anti_links_log_channel"]
+    if not channel_id:
+        return
+    log_channel = message.guild.get_channel_or_thread(channel_id)
+    if not isinstance(log_channel, discord.abc.Messageable):
+        return
+    member = message.author
+    card = embed(
+        "🛡️ Link removed" + (" · member timed out" if timed_out else ""),
+        f"{member.mention} posted an outside link in {message.channel.mention}.",
+    )
+    card.add_field(name="Member", value=f"{member} · `{member.id}`", inline=True)
+    card.add_field(name="Strikes (10 min)", value=str(strikes), inline=True)
+    if timed_out:
+        card.add_field(name="Timeout", value=f"{timed_out} minute(s)", inline=True)
+    card.add_field(
+        name="Links",
+        value=discord.utils.escape_markdown(", ".join(links))[:1000] or "?",
+        inline=False,
+    )
+    text = discord.utils.escape_markdown(message.content or "")[:900]
+    if text:
+        card.add_field(name="Message", value=text, inline=False)
+    card.set_footer(text=f"Message ID {message.id} · Channel ID {message.channel.id}")
+    card.timestamp = discord.utils.utcnow()
+    try:
+        await log_channel.send(embed=card, allowed_mentions=discord.AllowedMentions.none())
+    except discord.DiscordException:
+        log.warning("Could not write anti-link log for %s", message.id)
 
 
 @bot.event

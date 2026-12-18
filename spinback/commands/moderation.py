@@ -36,6 +36,7 @@ log = logging.getLogger("spinback-manager")
     allow_site="A website members may post, like youtube.com (its subdomains too)",
     block_site="Take a website off the allowed list",
     bypass_role="A role that may post any link; pick it again to take it off",
+    repeat_timeout="Minutes to time out anyone who posts 3 links in 10 minutes (0 turns it off)",
 )
 @app_commands.choices(
     action=[
@@ -53,6 +54,7 @@ async def anti_links(
     allow_site: app_commands.Range[str, 1, 100] | None = None,
     block_site: app_commands.Range[str, 1, 100] | None = None,
     bypass_role: discord.Role | None = None,
+    repeat_timeout: app_commands.Range[int, 0, 1440] | None = None,
 ):
     await i.response.defer(ephemeral=True)
     if not i.guild:
@@ -63,6 +65,7 @@ async def anti_links(
             action.value if action else None,
             log_channel.id if log_channel else None,
             clear_log_channel=clear_log_channel,
+            timeout_minutes=repeat_timeout,
         )
         list_updates, notes = anti_link_list_updates(
             bot.database.config(i.guild.id),
@@ -80,6 +83,8 @@ async def anti_links(
     roles = safe_json_list(config["anti_links_bypass_roles"] if config else "[]", int)
     me = i.guild.me
     can_delete = bool(me and me.guild_permissions.manage_messages)
+    timeout_minutes = int(config["anti_links_timeout_minutes"] or 0) if config else 0
+    can_timeout = bool(me and me.guild_permissions.moderate_members)
     active = bool(config and config["anti_links_enabled"])
     mode = config["anti_links_action"] if config else "delete_warn"
     channel_id = config["anti_links_log_channel"] if config else None
@@ -90,11 +95,17 @@ async def anti_links(
             f"Protection: {'enabled' if active else 'disabled'}\nAction: {mode}\nLog channel: {log_text}"
             + f"\nAllowed sites: {', '.join(f'`{d}`' for d in sites) or 'none'}"
             + f"\nRoles that can post links: {' '.join(f'<@&{r}>' for r in roles) or 'staff only'}"
+            + f"\nRepeat timeout: {f'{timeout_minutes} min after 3 links in 10 min' if timeout_minutes else 'off'}"
             + ("\n" + "".join(f"\n• {note}" for note in notes) if notes else "")
             + (
                 ""
                 if can_delete
                 else "\n\n⚠️ I don't have **Manage Messages**, so I can't delete links. Give my role that permission."
+            )
+            + (
+                "\n⚠️ I don't have **Moderate Members**, so the repeat timeout can't work. Give my role that permission."
+                if timeout_minutes and not can_timeout
+                else ""
             )
             + (
                 "\n\n✅ Supplied settings were saved; omitted settings were left unchanged."
