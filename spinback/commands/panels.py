@@ -114,6 +114,63 @@ def command_path(command: app_commands.Command) -> str:
     return "/" + command.qualified_name
 
 
+class SavedChannel:
+    """A saved channel pick, brought back so the command's own channel check still runs on it."""
+
+    def __init__(self, channel: Any) -> None:
+        self.channel = channel
+        self.id = channel.id
+        self.mention = channel.mention
+
+    def resolve(self) -> Any:
+        return self.channel
+
+
+def pack(field: Field, value: Any) -> dict[str, Any] | None:
+    """A pick as plain JSON, or None for what can't be saved (files)."""
+    if value is UNSET or value is None or field.kind is Opt.attachment:
+        return None
+    if field.kind is Opt.user:
+        return {"user": value.id}
+    if field.kind is Opt.role:
+        return {"role": value.id}
+    if field.kind is Opt.channel:
+        return {"channel": value.id}
+    if field.kind is Opt.mentionable:
+        return {"role": value.id} if isinstance(value, discord.Role) else {"user": value.id}
+    if isinstance(value, (str, int, float, bool)):
+        return {"value": value}
+    return None
+
+
+def unpack(field: Field, saved: Any, guild: Any) -> Any:
+    """A saved pick back as the panel holds it, or UNSET when it is gone (left the server, deleted)."""
+    if not isinstance(saved, dict) or guild is None:
+        return UNSET
+    if "user" in saved:
+        return guild.get_member(int(saved["user"])) or UNSET
+    if "role" in saved:
+        return guild.get_role(int(saved["role"])) or UNSET
+    if "channel" in saved:
+        channel = guild.get_channel_or_thread(int(saved["channel"]))
+        return SavedChannel(channel) if channel is not None else UNSET
+    value = saved.get("value", UNSET)
+    if value is UNSET:
+        return UNSET
+    if field.picker and not field.param.choices and field.kind is not Opt.boolean:
+        return value  # a suggestion picked from a list
+    if field.param.choices and value not in {choice.value for choice in field.param.choices}:
+        return UNSET
+    if field.kind is Opt.boolean:
+        return bool(value)
+    if not field.picker:
+        try:
+            return parse_text(field, str(value))
+        except ValueError:
+            return UNSET
+    return value
+
+
 class CommandPanel(discord.ui.View):
     """The private panel one person fills in to run one command."""
 
@@ -130,6 +187,8 @@ class CommandPanel(discord.ui.View):
         self.page = 0
         self.problem = ""
         self.opener: discord.Interaction | None = None
+        self.notice = ""
+        self.has_saved = False
         self.build()
 
     # ----- state -------------------------------------------------------------------------------
@@ -157,12 +216,14 @@ class CommandPanel(discord.ui.View):
             box.add_field(name=f"{mark} {field.label} · {need}", value=detail[:1024], inline=False)
         if self.problem:
             box.add_field(name="⚠️ Check this", value=self.problem[:1024], inline=False)
+        if self.notice:
+            box.add_field(name="💾 Saved picks", value=self.notice[:1024], inline=False)
         steps = []
         if self.pickers:
             steps.append("pick from the menus")
         if self.texts:
             steps.append("press **✏️ Details** to type the rest")
-        steps.append("then **Run**")
+        steps.append("then **Run** (💾 Save keeps your picks for next time)")
         box.set_footer(text=f"{BRAND_FOOTER} · " + ", ".join(steps).replace("**", ""))
         return box
 
@@ -190,9 +251,19 @@ class CommandPanel(discord.ui.View):
         run = discord.ui.Button(label="Run", emoji="✅", style=discord.ButtonStyle.success, row=4)
         run.disabled = bool(self.missing)
         run.callback = self.run
+        save = discord.ui.Button(label="Save", emoji="💾", style=discord.ButtonStyle.primary, row=4)
+        save.disabled = not self.packed()
+        save.callback = self.save
         cancel = discord.ui.Button(label="Cancel", style=discord.ButtonStyle.secondary, row=4)
         cancel.callback = self.cancel
         self.add_item(run)
+        self.add_item(save)
+        if self.has_saved:
+            forget = discord.ui.Button(
+                label="Forget saved", emoji="🧹", style=discord.ButtonStyle.secondary, row=4
+            )
+            forget.callback = self.forget
+            self.add_item(forget)
         self.add_item(cancel)
 
     def picker_for(self, field: Field, row: int) -> discord.ui.Item:
@@ -225,6 +296,8 @@ class CommandPanel(discord.ui.View):
 
             select.callback = picked_choice
             return select
+        if isinstance(current, SavedChannel):
+            current = current.channel
         defaults = [current] if current is not UNSET and hasattr(current, "id") else []
         if field.kind is Opt.user:
             select = discord.ui.UserSelect(placeholder=placeholder, row=row, default_values=defaults)
@@ -289,6 +362,59 @@ class CommandPanel(discord.ui.View):
             return True
         await interaction.response.send_message("🔒 This panel belongs to someone else.", ephemeral=True)
         return False
+
+    # ----- saving ------------------------------------------------------------------------------
+    def packed(self) -> dict[str, Any]:
+        picks = {}
+        for field in self.fields:
+            saved = pack(field, self.values[field.name])
+            if saved is not None:
+                picks[field.name] = saved
+        return picks
+
+    def restore(self, picks: dict[str, Any], guild: Any) -> int:
+        """Fill the panel from saved picks; returns how many came back."""
+        restored = 0
+        for field in self.fields:
+            if field.name not in picks:
+                continue
+            value = unpack(field, picks[field.name], guild)
+            if value is not UNSET:
+                self.values[field.name] = value
+                restored += 1
+        return restored
+
+    @staticmethod
+    def _store(interaction: discord.Interaction) -> Any:
+        return getattr(interaction.client, "database", None)
+
+    async def save(self, interaction: discord.Interaction) -> None:
+        store = self._store(interaction)
+        picks = self.packed()
+        if store is None or interaction.guild is None or not picks:
+            self.problem = "Nothing to save yet: pick or type something first."
+            return await self.refresh(interaction)
+        try:
+            store.save_panel_picks(
+                interaction.guild.id, interaction.user.id, self.command.qualified_name, picks
+            )
+        except Exception:
+            log.exception("Could not save panel picks for %s", command_path(self.command))
+            self.problem = "Saving failed. Your picks are still here; try again."
+            return await self.refresh(interaction)
+        self.has_saved = True
+        self.problem = ""
+        skipped = " Files aren't saved." if any(f.kind is Opt.attachment for f in self.fields) else ""
+        self.notice = f"Saved {len(picks)} pick(s). This panel opens with them next time.{skipped}"
+        await self.refresh(interaction)
+
+    async def forget(self, interaction: discord.Interaction) -> None:
+        store = self._store(interaction)
+        if store is not None and interaction.guild is not None:
+            store.save_panel_picks(interaction.guild.id, interaction.user.id, self.command.qualified_name, {})
+        self.has_saved = False
+        self.notice = "Forgotten. Next time this panel opens empty."
+        await self.refresh(interaction)
 
     # ----- finishing ---------------------------------------------------------------------------
     async def cancel(self, interaction: discord.Interaction) -> None:
@@ -393,6 +519,17 @@ def _opener(command: app_commands.Command, original: Any):
     async def open_panel(interaction: discord.Interaction, params: dict[str, Any]) -> None:
         panel = CommandPanel(command, interaction.user.id, original)
         panel.opener = interaction
+        store = getattr(interaction.client, "database", None)
+        if store is not None and interaction.guild is not None:
+            try:
+                picks = store.panel_picks(interaction.guild.id, interaction.user.id, command.qualified_name)
+            except Exception:
+                log.exception("Could not load saved picks for %s", command_path(command))
+                picks = {}
+            if picks:
+                panel.has_saved = True
+                count = panel.restore(picks, interaction.guild)
+                panel.notice = f"Loaded {count} saved pick(s). Change anything, or press 🧹 to forget them."
         await panel.load_suggestions(interaction)
         await interaction.response.send_message(
             embed=panel.embed(interaction.guild, interaction.client), view=panel, ephemeral=True

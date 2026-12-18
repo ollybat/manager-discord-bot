@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+import os
+
 import discord
 
 from spinback.brand import logo
@@ -9,64 +12,80 @@ from spinback.brand.identity import BRAND_SHORT
 from spinback.core.database import Database
 from spinback.ui.embeds import embed
 
+log = logging.getLogger(__name__)
+
 
 def ordinal(number: int) -> str:
     suffix = "th" if 10 <= number % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
     return f"{number}{suffix}"
 
 
+WEBSITE_URL = (os.getenv("SPINBACK_WEBSITE_URL", "").strip() or "https://spinback.up.railway.app").rstrip("/")
+"""The SpinBack website the welcome card links to; set SPINBACK_WEBSITE_URL in Railway to change it."""
+
+
+def _channel(config, key: str) -> int | None:
+    try:
+        return int(config[key]) if config and config[key] else None
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None
+
+
 def missing(guild: discord.Guild, config: discord.Row | None) -> list[str]:
-    if not config:
-        return ["Welcomer is not configured. Run `/setup welcomer` first."]
-    labels = {
-        "welcome_channel": "Welcome",
-        "verify_channel": "Verify",
-        "link_channel": "Links",
-        "bot_commands_channel": "Bot commands",
-        "shop_channel": "Shop",
-    }
-    return [
-        f"{label} channel is missing or not a text channel."
-        for key, label in labels.items()
-        if not config[key] or not isinstance(guild.get_channel(config[key]), discord.TextChannel)
+    """What stops the welcome card from posting. Only the welcome channel is needed; the rest are extras."""
+    channel_id = _channel(config, "welcome_channel")
+    if not channel_id:
+        return ["No welcome channel yet. Run `/setup welcomer` and pick one."]
+    if not isinstance(guild.get_channel(channel_id), discord.TextChannel):
+        return [
+            "The welcome channel was deleted or isn't a text channel. Pick another with `/setup welcomer`."
+        ]
+    return []
+
+
+def welcome_text(member_mention: str, count: int, config, website: str = WEBSITE_URL) -> str:
+    """The card's body: who joined, then the three first steps (plus account linking when it is set up)."""
+    rules = _channel(config, "rules_channel") or _channel(config, "verify_channel")
+    link = _channel(config, "link_channel")
+    panel = _channel(config, "panel_channel")
+    lines = [
+        f"Hey {member_mention}, you are the **{ordinal(count)}** member to join our server!",
+        "",
+        "📋 **Read the Rules**",
+        f"Make sure to check out our server rules{f' in <#{rules}>' if rules else ''} to get started.",
+        "🌐 **Get Started**",
+        f"[Visit the {BRAND_SHORT} website]({website})",
+        "💎 **Earn Gems**",
+        f"Earn gems just by playing and spend them in the [Gem Shop]({website}/store).",
     ]
+    if link:
+        lines += ["🔗 **Link Your Account**", f"Link your gamer tag in <#{link}> to get your gems and perks."]
+    if panel:
+        lines += ["🎫 **Need Help?**", f"Open a ticket in <#{panel}> and staff will help you."]
+    return "\n".join(lines)
 
 
 def welcome_embed(
     bot: discord.Client, guild: discord.Guild, member: discord.Member, config: discord.Row
 ) -> discord.Embed:
-    count = guild.member_count or len(guild.members)
-    result = embed(
-        "🌙 Welcome to the community",
-        f"Welcome {member.mention} — you are our **{ordinal(count)} member**!\n\nWelcome to the community. Start with verification, connect your account, and explore the useful channels below.",
-    )
-    if bot.user:
-        result.set_author(name=f"{BRAND_SHORT} • Manager", icon_url=bot.user.display_avatar.url)
-    else:
-        result.set_author(name=f"{BRAND_SHORT} • Manager")
-    result.add_field(
-        name="🧭 Server navigation",
-        value=f"✅ **Verify / Server Selector**\nHead to <#{config['verify_channel']}>.\n\n🔗 **Link Your Account**\nLink your account in <#{config['link_channel']}>.\n\n🤖 **Bot Commands**\nUse <#{config['bot_commands_channel']}>.\n\n🛒 **Visit Our Store**\nCheck <#{config['shop_channel']}>.",
-        inline=False,
-    )
-    result.add_field(
-        name="🎫 Support",
-        value=f"Open a ticket from the **{BRAND_SHORT} Support Center** panel. EU and NA support are available.",
-        inline=False,
-    )
-    result.set_footer(text=f"💙 {BRAND_SHORT} • Manager • Welcome to the community")
+    count = guild.member_count or len(getattr(guild, "members", ()) or ())
+    result = embed(f"Welcome to {BRAND_SHORT}!", welcome_text(member.mention, count, config))
     logo.attach_logo(result, guild.id, getattr(bot, "database", None), thumbnail=True)
     return result
 
 
 async def send_welcome(bot: discord.Client, database: Database, member: discord.Member) -> None:
     config = database.config(member.guild.id)
-    problems = missing(member.guild, config)
-    if problems:
+    if missing(member.guild, config):
         return
-    channel = member.guild.get_channel(config["welcome_channel"])
+    channel = member.guild.get_channel(int(config["welcome_channel"]))
     if isinstance(channel, discord.TextChannel):
-        await channel.send(
-            embed=welcome_embed(bot, member.guild, member, config),
-            file=logo.logo_file(member.guild.id, database),
-        )
+        try:
+            await channel.send(
+                content=member.mention,
+                embed=welcome_embed(bot, member.guild, member, config),
+                file=logo.logo_file(member.guild.id, database),
+                allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False),
+            )
+        except discord.DiscordException:
+            log.warning("Could not post the welcome for %s in #%s", member.id, channel.name)

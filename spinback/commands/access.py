@@ -88,6 +88,9 @@ PLAYER_COMMANDS = frozenset(
         "info user",
         "info bot",
         "info server",
+        "hub",
+        "mytickets",
+        "status",
     }
 )
 """The only slash commands players may use; every other one is for the staff roles saved by /setup roles."""
@@ -100,6 +103,55 @@ async def _staff_gate(interaction: discord.Interaction) -> bool:
     if _privileged(interaction, True):
         return True
     raise StaffAccessError(_access_notice(interaction.guild))
+
+
+def _player_paths(command) -> list[str]:
+    if isinstance(command, app_commands.Group):
+        return [
+            child.qualified_name
+            for child in command.walk_commands()
+            if child.qualified_name in PLAYER_COMMANDS
+        ]
+    return [command.qualified_name] if command.qualified_name in PLAYER_COMMANDS else []
+
+
+def _visibility(command) -> discord.Permissions:
+    """The Discord permission that shows a command, matching the access the /help guide lists for it.
+
+    For a group it is the easiest of its parts, so nobody loses sight of a part they may use.
+    """
+    from spinback.commands import guides
+
+    paths = (
+        [child.qualified_name for child in command.walk_commands()]
+        if isinstance(command, app_commands.Group)
+        else [command.qualified_name]
+    )
+    tiers = {guides.COMMAND_ACCESS.get(path, guides.STAFF) for path in paths}
+    if tiers & {guides.STAFF, guides.MANAGE_MESSAGES}:
+        return discord.Permissions(manage_messages=True)
+    if tiers & {guides.ADMIN, guides.DASHBOARD}:
+        return discord.Permissions(manage_guild=True)
+    if tiers & {guides.SERVER_OWNER, guides.BOT_OWNER}:
+        return discord.Permissions(administrator=True)
+    return discord.Permissions(manage_messages=True)
+
+
+def hide_from_players(tree: app_commands.CommandTree) -> list[str]:
+    """Hide every top-level command or group with no player command in it from Discord's list for members
+    without the staff permission, so players only see what they may use. Returns the names hidden here.
+
+    Discord can only hide a whole top-level command, so /ticket, /info and /suggestion stay listed for their
+    player parts; their staff parts are still refused by the staff lock. Server owners can change who sees
+    what in Server Settings, Integrations.
+    """
+    hidden = []
+    for command in tree.get_commands():
+        if command.default_permissions is not None or _player_paths(command) or command.name in OWN_ACCESS:
+            continue
+        command.default_permissions = _visibility(command)
+        hidden.append(command.name)
+    return hidden
 
 
 def lock_to_staff(tree: app_commands.CommandTree) -> int:
