@@ -59,6 +59,17 @@ warnings.filterwarnings(
 settings = Settings.from_env()
 configure_logging(settings.log_level)
 log = logging.getLogger("spinback-manager")
+
+
+def member_status(guilds) -> str:
+    """The bot's status: members across its servers, not counting bots where Discord says who they are."""
+    total = 0
+    for guild in guilds:
+        humans = [m for m in getattr(guild, "members", []) if not m.bot]
+        total += len(humans) if humans else (guild.member_count or 0)
+    return f"{total:,} SpinBack members"
+
+
 intents = discord.Intents.default()
 intents.members = True
 intents.message_content = True
@@ -193,6 +204,7 @@ class SpinBackBot(commands.Bot):
         self.wipe_announcer.start()
         self.ai_followup_loop.start()
         self.weekly_report_loop.start()
+        self.member_status_loop.start()
         if snapshots.enabled():
             self.snapshot_loop.start()
         # Imported here, not at the top: the command modules import this file for the bot object.
@@ -315,6 +327,18 @@ class SpinBackBot(commands.Bot):
             log.warning(
                 "Panel refresh encountered a Discord error for guild %s; will retry next cycle", guild.id
             )
+
+    @tasks.loop(minutes=10)
+    async def member_status_loop(self):
+        """Show the member count as the bot's status, like "3,511 SpinBack members"."""
+        try:
+            await self.change_presence(activity=discord.CustomActivity(name=member_status(self.guilds)))
+        except Exception:
+            log.exception("Member count status failed")
+
+    @member_status_loop.before_loop
+    async def _before_member_status(self):
+        await self.wait_until_ready()
 
     @tasks.loop(hours=1)
     async def snapshot_loop(self):
