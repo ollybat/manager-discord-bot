@@ -41,10 +41,12 @@ ACCESS_LABELS: dict[str, str] = {
 CONTEXTUAL_ACCESS = frozenset({TICKET_PARTICIPANT, POLL_CREATOR})
 
 SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("🚀 Start here", ("help", "dashboard")),
+    ("🚀 Start here", ("help", "hub", "dashboard")),
     (
         "🌐 Everyone",
         (
+            "mytickets",
+            "status",
             "info server",
             "info user",
             "info bot",
@@ -224,6 +226,9 @@ COMMAND_ACCESS: dict[str, str] = {
     "embed": STAFF,
     "embed-edit": STAFF,
     "account": EVERYONE,
+    "hub": EVERYONE,
+    "mytickets": EVERYONE,
+    "status": EVERYONE,
     "bounty add": STAFF,
     "bounty wipe": STAFF,
     "bounty claim": STAFF,

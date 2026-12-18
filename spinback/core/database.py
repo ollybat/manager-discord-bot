@@ -239,6 +239,9 @@ class Database:
                 """CREATE TABLE IF NOT EXISTS ticket_ai (ticket_id TEXT PRIMARY KEY, replies INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0, handed_off_at TEXT)"""
             )
             db.execute(
+                """CREATE TABLE IF NOT EXISTS panel_saves (guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, command TEXT NOT NULL, picks TEXT NOT NULL DEFAULT '{}', saved_at TEXT NOT NULL, PRIMARY KEY (guild_id, user_id, command))"""
+            )
+            db.execute(
                 "INSERT OR IGNORE INTO schema_migrations VALUES (?,?)", (SCHEMA_VERSION, utcnow().isoformat())
             )
 
@@ -287,6 +290,36 @@ class Database:
                 "schema_version": version,
                 "expected_version": SCHEMA_VERSION,
             }
+
+    def panel_picks(self, guild_id: int, user_id: int, command: str) -> dict[str, Any]:
+        """The picks someone saved on a command's panel, or {} when they saved none."""
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT picks FROM panel_saves WHERE guild_id=? AND user_id=? AND command=?",
+                (guild_id, user_id, command),
+            ).fetchone()
+        if not row:
+            return {}
+        try:
+            picks = json.loads(row["picks"])
+        except (TypeError, ValueError):
+            return {}
+        return picks if isinstance(picks, dict) else {}
+
+    def save_panel_picks(self, guild_id: int, user_id: int, command: str, picks: dict[str, Any]) -> None:
+        """Remember someone's picks on a command's panel; an empty dict forgets them."""
+        with self.connect() as db:
+            if not picks:
+                db.execute(
+                    "DELETE FROM panel_saves WHERE guild_id=? AND user_id=? AND command=?",
+                    (guild_id, user_id, command),
+                )
+                return
+            db.execute(
+                "INSERT INTO panel_saves (guild_id, user_id, command, picks, saved_at) VALUES (?,?,?,?,?) "
+                "ON CONFLICT(guild_id, user_id, command) DO UPDATE SET picks=excluded.picks, saved_at=excluded.saved_at",
+                (guild_id, user_id, command, json.dumps(picks)[:8000], utcnow().isoformat()),
+            )
 
     def config(self, guild_id: int) -> sqlite3.Row | None:
         """Fetch one guild's persisted configuration, if it has been initialized."""
@@ -372,6 +405,15 @@ class Database:
         )
         with self.connect() as db:
             return db.execute(query, (guild_id, owner_id)).fetchone()
+
+    def owner_tickets(self, guild_id: int, owner_id: int, limit: int = 10) -> list[sqlite3.Row]:
+        """One member's tickets in this server, open ones first, then the newest closed ones."""
+        query = (
+            "SELECT * FROM tickets WHERE guild_id=? AND owner_id=? "
+            "ORDER BY CASE WHEN status IN ('open','close_requested') THEN 0 ELSE 1 END, opened_at DESC LIMIT ?"
+        )
+        with self.connect() as db:
+            return db.execute(query, (guild_id, owner_id, max(1, min(25, int(limit))))).fetchall()
 
     def open_tickets(self, guild_id: int) -> list[sqlite3.Row]:
         """Return all open tickets for one guild in database order."""

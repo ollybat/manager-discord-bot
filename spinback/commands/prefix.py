@@ -72,10 +72,12 @@ async def prefix_help(ctx):
     await ctx.send(embed=guide)
 
 
-@bot.command(name="whois", help="Show a member's account age, join date, roles, and records.")
+@bot.command(name="whois", help="Show a member's account age, join date, roles, and records (staff only).")
 async def prefix_whois(ctx, member: discord.Member):
     if not ctx.guild:
         return await ctx.send("❌ Member details are only available inside a server.")
+    if not await _require_staff_prefix(ctx):  # it shows warnings, bans and timeouts
+        return
     records = bot.database.member_history(ctx.guild.id, member.id)
     detail = embed(f"🔎 {member}", f"{member.mention} • `{member.id}`", BLUE)
     detail.add_field(

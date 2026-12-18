@@ -208,9 +208,13 @@ class SpinBackBot(commands.Bot):
         if snapshots.enabled():
             self.snapshot_loop.start()
         # Imported here, not at the top: the command modules import this file for the bot object.
-        from spinback.commands.access import PLAYER_COMMANDS, lock_to_staff
+        from spinback.commands.access import PLAYER_COMMANDS, hide_from_players, lock_to_staff
 
         locked = lock_to_staff(self.tree)
+        hidden = hide_from_players(self.tree)
+        log.info(
+            "Staff lock: hid %s staff-only command group(s) from players: %s", len(hidden), ", ".join(hidden)
+        )
         log.info(
             "Staff lock: %s command(s) are staff-only; players keep %s",
             locked,

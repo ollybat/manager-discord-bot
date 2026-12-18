@@ -12,7 +12,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from spinback.client import bot, settings
-from spinback.commands import ai, community, info, moderation, prefix, setup, staff, tickets
+from spinback.commands import ai, community, info, moderation, player_hub, prefix, setup, staff, tickets
 from spinback.commands.access import StaffAccessError, _access_notice
 from spinback.commands.general import (
     OwnerConfigurationError,
@@ -32,7 +32,7 @@ from spinback.ui.embeds import embed
 log = logging.getLogger("spinback-manager")
 
 # Importing a command module registers its commands on the bot; this is the full list.
-COMMAND_MODULES = (setup, tickets, moderation, staff, info, ai, community, prefix)
+COMMAND_MODULES = (setup, tickets, moderation, staff, info, ai, community, player_hub, prefix)
 
 
 @bot.event
