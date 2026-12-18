@@ -345,33 +345,38 @@ async def setup_tickets(
     )
 
 
-@setup_group.command(name="welcomer", description="Choose the welcome, links, shop and verify channels")
+@setup_group.command(name="welcomer", description="Choose where new members are welcomed")
 @app_commands.default_permissions(manage_guild=True)
 @admin()
 @app_commands.describe(
-    welcome_channel="Channel for new-member greetings",
-    link_channel="Channel containing server links",
-    bot_commands_channel="Channel for bot commands",
-    shop_channel="Channel for store information",
-    verify_channel="Channel for verification guidance",
+    welcome_channel="Channel where the welcome card is posted",
+    link_channel="Optional: where players link their gamer tag",
+    bot_commands_channel="Optional: channel for bot commands",
+    shop_channel="Optional: channel with store information",
+    verify_channel="Optional: rules or verify channel, used if the rules panel isn't posted",
 )
 async def setup_welcomer(
     i,
     welcome_channel: discord.TextChannel,
-    link_channel: discord.TextChannel,
-    bot_commands_channel: discord.TextChannel,
-    shop_channel: discord.TextChannel,
-    verify_channel: discord.TextChannel,
+    link_channel: discord.TextChannel | None = None,
+    bot_commands_channel: discord.TextChannel | None = None,
+    shop_channel: discord.TextChannel | None = None,
+    verify_channel: discord.TextChannel | None = None,
 ):
-    bot.database.upsert_config(
-        guild(i).id,
-        welcome_channel=welcome_channel.id,
-        link_channel=link_channel.id,
-        bot_commands_channel=bot_commands_channel.id,
-        shop_channel=shop_channel.id,
-        verify_channel=verify_channel.id,
+    updates = {"welcome_channel": welcome_channel.id}
+    for key, channel in (
+        ("link_channel", link_channel),
+        ("bot_commands_channel", bot_commands_channel),
+        ("shop_channel", shop_channel),
+        ("verify_channel", verify_channel),
+    ):
+        if channel is not None:
+            updates[key] = channel.id
+    bot.database.upsert_config(guild(i).id, **updates)
+    await i.response.send_message(
+        f"✅ New members are welcomed in {welcome_channel.mention}. Run `/welcomer preview` to see the card.",
+        ephemeral=True,
     )
-    await i.response.send_message(f"✅ Welcomer configured for {welcome_channel.mention}.", ephemeral=True)
 
 
 @welcomer_group.command(name="preview", description="Preview the welcome message privately")
@@ -410,6 +415,9 @@ async def welcomer_test(i):
         )
     await i.response.defer(ephemeral=True)
     await channel.send(
-        embed=welcome_embed(bot, guild(i), i.user, config), file=logo.logo_file(guild(i).id, bot.database)
+        content=i.user.mention,
+        embed=welcome_embed(bot, guild(i), i.user, config),
+        file=logo.logo_file(guild(i).id, bot.database),
+        allowed_mentions=discord.AllowedMentions.none(),
     )
     await i.followup.send(f"✅ Welcome test sent to {channel.mention}.", ephemeral=True)
