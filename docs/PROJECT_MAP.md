@@ -86,7 +86,16 @@ Imports only go one way: command modules import the bot from `client.py`, and `c
 ### `spinback/core/`: The plumbing every feature uses: settings, the SQLite database, backups, the status endpoint and the RCE bot link.
 
 - `spinback/core/config.py`: Settings from the environment (.env locally, Railway Variables when hosted), start-up checks and logging.
-- `spinback/core/database.py`: The SQLite database: schema and migrations, tickets, configs, polls, giveaways, audit records and backups.
+- `spinback/core/database.py`: The SQLite database: schema and migrations, tickets, configs, polls, giveaways, audit records and backups. It holds the schema, migrations, config and backups, and mixes in one class per topic from `spinback/core/db/`.
+- `spinback/core/db/tickets.py`: Tickets: opening, updating, notes, history, feedback, closing and the audit trail.
+- `spinback/core/db/staff_roles.py`: Staff roles: which Discord roles count as staff and which can see tickets.
+- `spinback/core/db/ai.py`: The ticket AI: per-server settings and each ticket's AI state.
+- `spinback/core/db/polls.py`: Polls: settings, polls, options and votes.
+- `spinback/core/db/giveaways.py`: Giveaways: creating, entering and drawing winners.
+- `spinback/core/db/wipes.py`: Wipe announcements: scheduled wipes and when they were announced.
+- `spinback/core/db/rules.py`: Rules and branding: rule texts, the rules panel, reaction emojis and the server logo.
+- `spinback/core/db/suggestions.py`: Suggestions: posted suggestions and their votes.
+- `spinback/core/db/constants.py`: Role fields and audit action names the database parts share.
 - `spinback/core/health.py`: Optional read-only status endpoint for hosted deployments.
 - `spinback/core/postgres.py`: Optional PostgreSQL adapter helpers.
 - `spinback/core/rce.py`: Link to the SpinBack RCE bot: who is this Discord member in game?
