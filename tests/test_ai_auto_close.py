@@ -207,6 +207,7 @@ class CloseOnRequestTests(unittest.TestCase):
             database = make_db(tmp)
             row = open_ticket(database)
             service = TicketService(database)
+            service.close_grace = 0
             calls = []
 
             async def close_system(guild, channel, reason):
@@ -234,6 +235,7 @@ class CloseOnRequestTests(unittest.TestCase):
             database = make_db(tmp)
             row = open_ticket(database)
             service = TicketService(database)
+            service.close_grace = 0
             notices = []
 
             async def close_system(guild, channel, reason):
@@ -253,3 +255,120 @@ class CloseOnRequestTests(unittest.TestCase):
             asyncio.run(service.close_on_request(channel, row))
             self.assertIn("couldn't close", sent[-1])
             self.assertEqual(notices, ["The player asked to close this ticket"])
+
+
+class KeepOpenAndStaffCloseTests(unittest.TestCase):
+    def _service(self, tmp, grace=0.0):
+        from types import SimpleNamespace
+
+        from spinback.tickets.service import TicketService
+
+        database = make_db(tmp)
+        row = open_ticket(database)
+        service = TicketService(database)
+        service.close_grace = grace
+        closes, sent = [], []
+
+        async def close_system(guild, channel, reason):
+            closes.append(reason)
+            database.update_ticket(row["ticket_id"], status="closed")
+
+        async def send(content=None, **kwargs):
+            sent.append(content or kwargs["embed"].description)
+            return SimpleNamespace(edit=_noop_edit)
+
+        service.close_system = close_system
+        channel = SimpleNamespace(id=row["channel_id"], guild=SimpleNamespace(id=1), send=send)
+        return database, service, row, channel, closes, sent
+
+    def test_keep_open_cancels(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database, service, row, channel, closes, sent = self._service(tmp, grace=5)
+
+            async def go():
+                task = asyncio.ensure_future(service.close_on_request(channel, row))
+                await asyncio.sleep(0.01)
+                result = service.keep_open(channel.id, SimpleNamespace(id=row["owner_id"]))
+                await task
+                return result
+
+            self.assertEqual(asyncio.run(go()), "cancelled")
+            self.assertEqual(closes, [])
+            self.assertTrue(database.has_audit(row["ticket_id"], "ai_close_cancelled"))
+            self.assertIn("staying open", sent[-1])
+
+    def test_keep_open_refuses_strangers(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database, service, row, channel, closes, sent = self._service(tmp, grace=0.05)
+
+            async def go():
+                task = asyncio.ensure_future(service.close_on_request(channel, row))
+                await asyncio.sleep(0.01)
+                with mock.patch("spinback.tickets.service.staff_member", lambda member, db: False):
+                    result = service.keep_open(channel.id, SimpleNamespace(id=999))
+                await task
+                return result
+
+            self.assertEqual(asyncio.run(go()), "denied")
+            self.assertEqual(closes, [AUTO_CLOSE_REASON])
+
+    def test_second_request_while_waiting_is_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database, service, row, channel, closes, sent = self._service(tmp, grace=0.05)
+
+            async def go():
+                await asyncio.gather(
+                    service.close_on_request(channel, row), service.close_on_request(channel, row)
+                )
+
+            asyncio.run(go())
+            self.assertEqual(closes, [AUTO_CLOSE_REASON])
+
+    def test_staff_close_audits_staff_typed_close(self):
+        from spinback.tickets.service import STAFF_CLOSE_REASON
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database, service, row, channel, closes, sent = self._service(tmp)
+            asyncio.run(service.close_on_request(channel, row, by_staff=55))
+            self.assertEqual(closes, [STAFF_CLOSE_REASON])
+            self.assertTrue(database.has_audit(row["ticket_id"], "staff_typed_close"))
+            self.assertFalse(database.has_audit(row["ticket_id"], "ai_auto_closed"))
+
+    def test_staff_typing_close_closes(self):
+        from types import SimpleNamespace
+
+        from spinback.tickets.service import TicketService
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = make_db(tmp)
+            row = open_ticket(database)
+            service = TicketService(database)
+            calls = []
+
+            async def close_on_request(channel, row, by_staff=None):
+                calls.append(by_staff)
+
+            service.close_on_request = close_on_request
+
+            def message(text):
+                return SimpleNamespace(
+                    author=SimpleNamespace(id=55), channel="chan", content=text, mentions=[], guild=None
+                )
+
+            async def go():
+                with mock.patch("spinback.tickets.service.staff_member", lambda member, db: True):
+                    service.on_ticket_message(message("I'll close this once you send the clip"), row)
+                    service.on_ticket_message(message("close ticket"), row)
+                await asyncio.sleep(0)
+
+            with mock.patch.object(service, "auto_claim", lambda *a, **k: None):
+                asyncio.run(go())
+            self.assertEqual(calls, [55])
+
+
+async def _noop_edit(**kwargs):
+    return None
