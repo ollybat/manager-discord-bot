@@ -19,6 +19,7 @@ from spinback.ai.assistant import (
     AUTO_CLOSE_REASON,
     auto_close_enabled,
     handover_embed,
+    says_keep_open,
     staff_wants_close,
     strip_mentions,
     wants_close,
@@ -250,6 +251,7 @@ class TicketService:
         self.updates = PlayerUpdates()  # DMs that keep the ticket owner in the loop
         self.close_grace = close_grace_seconds()  # how long "Keep it open" stays pressable before closing
         self._closing: dict[int, asyncio.Event] = {}  # channel id -> set when someone presses Keep it open
+        self._committed: set[int] = set()  # channels whose countdown ended and are being closed now
 
     def start_assistant(self, channel: discord.TextChannel, row=None, *, immediately: bool = False) -> None:
         """Let the AI helper answer in a ticket in the background, if it is switched on there."""
@@ -268,6 +270,11 @@ class TicketService:
         is_owner = message.author.id == row["owner_id"]
         # In their own ticket the owner is the player, even when they are also staff.
         is_staff = staff_member(message.author, self.db) and not is_owner
+        text = strip_mentions(getattr(message, "content", "") or "")
+        channel_id = getattr(getattr(message, "channel", None), "id", None)
+        if channel_id in self._closing and (is_owner or is_staff) and says_keep_open(text):
+            self.keep_open(channel_id, message.author)  # typing "wait, don't close" works like the button
+            return
         if (
             is_owner
             and auto_close_enabled()
@@ -307,28 +314,40 @@ class TicketService:
         owner or staff may) or 'nothing' (no countdown is running)."""
         event = self._closing.get(channel_id)
         row = self.db.ticket_by_channel(channel_id)
-        if event is None or row is None or event.is_set():
+        if event is None or row is None or event.is_set() or channel_id in self._committed:
             return "nothing"
         if int(row["owner_id"]) != getattr(member, "id", None) and not staff_member(member, self.db):
             return "denied"
         event.set()
         return "cancelled"
 
-    async def close_on_request(self, channel, row, by_staff: int | None = None) -> None:
+    async def close_on_request(
+        self, channel, row, by_staff: int | None = None, *, from_ai: bool = False
+    ) -> None:
         """The owner (or a staff member, by_staff) asked to close the ticket: say goodbye with a Keep it open
         button, wait close_grace seconds, then close it the usual way (archive, then delete the channel)."""
         fresh = self.db.ticket_by_channel(channel.id)
         if fresh is None or fresh["status"] not in {"open", "close_requested"} or channel.id in self._closing:
             return
         cancel = self._closing[channel.id] = asyncio.Event()
+        cancel_pending = getattr(self.assistant, "cancel_pending", None)
+        if cancel_pending is not None:
+            cancel_pending(
+                channel.id
+            )  # an AI reply still waiting must not close the ticket behind the countdown
         try:
-            await self._close_after_grace(channel, row, by_staff, cancel)
+            await self._close_after_grace(channel, row, by_staff, cancel, from_ai)
         finally:
             self._closing.pop(channel.id, None)
+            self._committed.discard(channel.id)
 
-    async def _close_after_grace(self, channel, row, by_staff: int | None, cancel: asyncio.Event) -> None:
+    async def _close_after_grace(
+        self, channel, row, by_staff: int | None, cancel: asyncio.Event, from_ai: bool = False
+    ) -> None:
         seconds = max(0, round(self.close_grace))
-        if by_staff:
+        if from_ai:
+            text = "🔒 Closing this ticket."
+        elif by_staff:
             text = "🔒 Closing this ticket, as staff asked."
         else:
             text = "👋 No problem, closing your ticket now. Thanks for reaching out, and good luck out there!"
@@ -364,13 +383,15 @@ class TicketService:
             except discord.DiscordException:
                 log.warning("Could not post the keep-open note in %s", channel.id)
             return
+        self._committed.add(channel.id)  # from here a Keep it open press is too late
         reason = STAFF_CLOSE_REASON if by_staff else AUTO_CLOSE_REASON
-        self.db.audit(
-            row["guild_id"],
-            row["ticket_id"],
-            by_staff or int(row["owner_id"]),
-            "staff_typed_close" if by_staff else "ai_auto_closed",
-        )
+        if not from_ai:  # the AI already recorded its own close
+            self.db.audit(
+                row["guild_id"],
+                row["ticket_id"],
+                by_staff or int(row["owner_id"]),
+                "staff_typed_close" if by_staff else "ai_auto_closed",
+            )
         try:
             await self.close_system(channel.guild, channel, reason)
         except Exception:

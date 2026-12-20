@@ -90,9 +90,11 @@ class SpinBackBot(commands.Bot):
         self.tickets.assistant = self.assistant
         self.assistant.view_factory = lambda: AssistantReplyView(self.tickets)
         self.assistant.action_view_factory = lambda kind: AiActionView(self.tickets, kind)
-        self.assistant.close_ticket = lambda channel, reason: self.tickets.close_system(
-            channel.guild, channel, reason
+        # The AI's own closes get the same Keep it open countdown as typed ones.
+        self.assistant.close_ticket = lambda channel, reason: self.tickets.close_on_request(
+            channel, self.database.ticket_by_channel(channel.id), from_ai=True
         )
+        self.assistant.is_closing = lambda channel_id: channel_id in self.tickets._closing
         self._global_sync_last_at = 0.0
         self.settings_owner_id = settings.owner_id
         self.started_at = time.time()

@@ -390,6 +390,7 @@ class TicketHistory:
     past: str = ""  # the player's earlier tickets on this server
     solved: str = ""  # how staff solved recent, well-rated tickets of the same type
     last_author_id: int = 0  # who wrote the newest message from a person (not a bot)
+    last_owner_text: str = ""  # the ticket owner's newest message, to respect "don't close it"
 
 
 def _json_inside(text: str | None) -> Any:
@@ -674,6 +675,11 @@ def wants_close(text: str) -> bool:
     return bool(core) and bool(_CLOSE_SHORT.match(core))
 
 
+def says_keep_open(text: str) -> bool:
+    """Whether a message asks to keep the ticket ("don't close it", "not yet", "wait")."""
+    return bool(_NEGATION.search(" ".join(str(text or "").split())))
+
+
 def staff_wants_close(text: str) -> bool:
     """Whether a staff member typed a short close command in a ticket ("close", "close ticket", "delete
     ticket"). A longer sentence about closing never counts."""
@@ -810,6 +816,7 @@ class TicketAssistant:
         self._again: set[int] = set()
         self.view_factory = None
         self.close_ticket = None  # (channel, reason) -> closes the ticket; set by the bot
+        self.is_closing = None  # (channel_id) -> True while a close countdown runs there; set by the bot
         self.action_view_factory = None  # kind -> the confirm buttons for an AI action (ai_actions.py)
         self.channels = ChannelKnowledge()  # what the server's own info channels say
         self._buttons: dict[int, Any] = {}  # channel id -> the AI reply that currently shows buttons
@@ -1099,6 +1106,13 @@ class TicketAssistant:
         people = [m for m in messages if not getattr(getattr(m, "author", None), "bot", False)]
         if people:
             history.last_author_id = int(getattr(people[-1].author, "id", 0) or 0)
+        owner_said = [
+            m
+            for m in people
+            if int(getattr(getattr(m, "author", None), "id", 0) or 0) == int(row["owner_id"])
+        ]
+        if owner_said:
+            history.last_owner_text = str(getattr(owner_said[-1], "content", "") or "")
         try:
             await self.channels.ensure(channel.guild)
             if self.rce is not None:
@@ -1149,11 +1163,20 @@ class TicketAssistant:
         self._waiting[channel.id] = task
         return task
 
+    def cancel_pending(self, channel_id: int) -> None:
+        """Drop a reply still waiting out its short pause (the ticket is about to close)."""
+        task = self._waiting.pop(channel_id, None)
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+
+    def _closing(self, channel_id: int) -> bool:
+        return bool(self.is_closing is not None and self.is_closing(channel_id))
+
     async def respond(
         self, channel: discord.TextChannel, row: Any, on_answer=None, view_factory=None
     ) -> bool:
         """Post one assistant reply in a ticket. Returns True when something was posted."""
-        if not self.can_reply(row):
+        if not self.can_reply(row) or self._closing(channel.id):
             return False
         lock = self._locks.setdefault(channel.id, asyncio.Lock())
         if lock.locked():
@@ -1221,11 +1244,14 @@ class TicketAssistant:
             answer = replace(answer, action="none")
         if answer.needs_staff:
             self.db.mark_ticket_ai_handed_off(row["ticket_id"])
+        if self._closing(channel.id):
+            return False  # the ticket is in its close countdown: say nothing more
         auto_close = (
             answer.action == "close_ticket"
             and auto_close_enabled()
             and self.close_ticket is not None
             and history.last_author_id == int(row["owner_id"])
+            and not says_keep_open(history.last_owner_text)
         )
         kwargs: dict[str, Any] = {
             "embed": assistant_embed(

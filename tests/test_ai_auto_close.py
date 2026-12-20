@@ -372,3 +372,132 @@ class KeepOpenAndStaffCloseTests(unittest.TestCase):
 
 async def _noop_edit(**kwargs):
     return None
+
+
+class ReviewFixTests(unittest.TestCase):
+    def test_negated_close_gets_the_button_not_a_close(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, channel, closed = run(
+                tmp,
+                [msg(7, "it's fixed but don't close yet, my mate has a question")],
+                AssistantReply("Sure.", action="close_ticket"),
+            )
+            self.assertEqual(closed, [])
+            self.assertEqual(channel.sent[-1][1]["view"], "ACTION:close_ticket")
+
+    def test_no_ai_reply_while_a_close_countdown_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = make_db(tmp)
+            row = open_ticket(database)
+            assistant = TicketAssistant(database, settings=settings(max_replies=5))
+            assistant.is_closing = lambda channel_id: True
+            asked = []
+
+            async def reply(*args):
+                asked.append(1)
+                return AssistantReply("hi", action="close_ticket")
+
+            assistant.reply_for = reply
+            channel = FakeChannel([msg(7, "ty")], row["channel_id"])
+            self.assertFalse(asyncio.run(assistant.respond(channel, row)))
+            self.assertEqual(channel.sent, [])
+
+    def test_cancel_pending_stops_a_queued_reply(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = make_db(tmp)
+            row = open_ticket(database)
+            assistant = TicketAssistant(database, settings=settings(max_replies=5))
+            asked = []
+
+            async def respond(*args, **kwargs):
+                asked.append(1)
+
+            assistant.respond = respond
+            channel = FakeChannel([msg(7, "ty")], row["channel_id"])
+
+            async def go():
+                task = assistant.schedule(channel, row, delay=0.05)
+                assistant.cancel_pending(channel.id)
+                await asyncio.sleep(0.1)
+                return task
+
+            task = asyncio.run(go())
+            self.assertTrue(task.done())
+            self.assertEqual(asked, [])
+
+    def _service(self, tmp, grace):
+        from types import SimpleNamespace
+
+        from spinback.tickets.service import TicketService
+
+        database = make_db(tmp)
+        row = open_ticket(database)
+        service = TicketService(database)
+        service.close_grace = grace
+        closes = []
+
+        async def close_system(guild, channel, reason):
+            closes.append(reason)
+            database.update_ticket(row["ticket_id"], status="closed")
+
+        async def send(content=None, **kwargs):
+            return SimpleNamespace(edit=_noop_edit)
+
+        service.close_system = close_system
+        channel = SimpleNamespace(id=row["channel_id"], guild=SimpleNamespace(id=1), send=send)
+        return database, service, row, channel, closes
+
+    def test_typing_dont_close_during_the_countdown_cancels_it(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database, service, row, channel, closes = self._service(tmp, grace=5)
+            service.start_assistant = lambda *a, **k: None
+
+            async def go():
+                task = asyncio.ensure_future(service.close_on_request(channel, row))
+                await asyncio.sleep(0.01)
+                message = SimpleNamespace(
+                    author=SimpleNamespace(id=row["owner_id"]),
+                    channel=channel,
+                    content="NO wait dont close it",
+                    mentions=[],
+                )
+                service.on_ticket_message(message, row)
+                await task
+
+            asyncio.run(go())
+            self.assertEqual(closes, [])
+            self.assertTrue(database.has_audit(row["ticket_id"], "ai_close_cancelled"))
+
+    def test_keep_open_after_the_close_has_started_says_nothing(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database, service, row, channel, closes = self._service(tmp, grace=0)
+            seen = []
+
+            async def close_system(guild, ch, reason):
+                seen.append(service.keep_open(ch.id, SimpleNamespace(id=row["owner_id"])))
+                database.update_ticket(row["ticket_id"], status="closed")
+
+            service.close_system = close_system
+            asyncio.run(service.close_on_request(channel, row))
+            self.assertEqual(seen, ["nothing"])
+
+    def test_close_cancels_a_queued_ai_reply(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database, service, row, channel, closes = self._service(tmp, grace=0)
+            cancelled = []
+            service.assistant = SimpleNamespace(cancel_pending=cancelled.append)
+            asyncio.run(service.close_on_request(channel, row))
+            self.assertEqual(cancelled, [channel.id])
+
+    def test_ai_close_goes_through_the_countdown_without_a_second_audit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database, service, row, channel, closes = self._service(tmp, grace=0)
+            asyncio.run(service.close_on_request(channel, row, from_ai=True))
+            self.assertEqual(closes, [AUTO_CLOSE_REASON])
+            self.assertFalse(database.has_audit(row["ticket_id"], "ai_auto_closed"))
