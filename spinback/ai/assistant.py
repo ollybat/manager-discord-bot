@@ -634,7 +634,7 @@ AUTO_CLOSE_REASON = "Closed by the AI helper because the player asked"
 
 _CLOSE_VERB = r"(?:close|delete|remove|end|shut|finish|cancel|get\s+rid\s+of|bin|lock)"
 _CLOSE_SHORT = re.compile(
-    rf"^\s*(?:pls|please|plz|can\s+you|could\s+you|u\s+can|you\s+can)?\s*{_CLOSE_VERB}"
+    rf"^\s*(?:pls|please|plz|can\s+you|could\s+you|can\s+u|could\s+u|u\s+can|you\s+can)?\s*{_CLOSE_VERB}"
     r"\s*(?:it|this|that|ticket|the\s+ticket|my\s+ticket|this\s+ticket|it\s+now)?"
     r"\s*(?:now|pls|please|plz|thanks|thank\s+you|ty|thx)?\s*[.!]*\s*$",
     re.IGNORECASE,
@@ -643,13 +643,44 @@ _CLOSE_TICKET = re.compile(rf"\b{_CLOSE_VERB}\b[^.?!\n]{{0,25}}\bticket\b", re.I
 _HOW_QUESTION = re.compile(r"^\s*(?:how|why|when|what|where|who|do\s+i|can\s+i|is\s+there)\b", re.IGNORECASE)
 
 
+# "don't close it", "not yet", "wait": the player wants the ticket kept, whatever else the message says.
+_NEGATION = re.compile(r"\b(?:don[’']?t|do\s+not|not\s+yet|wait|never|no\s+need)\b", re.IGNORECASE)
+# Friendly words around the request ("all good, you can close it bro") that should not hide it.
+_LEADING_FILLER = re.compile(
+    r"^(?:(?:all\s+good|all\s+sorted|sorted|thanks|thank\s+you|ty|thx|cheers|ok|okay|im\s+done|i[’']?m\s+done"
+    r"|issue\s+fixed|fixed|done|great|perfect|nice)\b[\s,.!]*)+",
+    re.IGNORECASE,
+)
+_TRAILING_FILLER = re.compile(
+    r"(?:[\s,]+(?:bro|mate|man|pls|please|plz|now|thanks|thank\s+you|ty|thx|cheers))+[.!]*\s*$", re.IGNORECASE
+)
+_CAN_BE_CLOSED = re.compile(r"\bticket\s+can\s+be\s+(?:closed|deleted|removed)\b", re.IGNORECASE)
+_STAFF_CLOSE = re.compile(
+    r"^(?:close|delete|end)(?:\s+(?:it|this|ticket|the\s+ticket|this\s+ticket))?(?:\s+(?:pls|please|plz|now))?[.!]*$",
+    re.IGNORECASE,
+)
+
+
 def wants_close(text: str) -> bool:
     """Whether a player's message clearly asks for their ticket to be closed ("please delete my ticket",
-    "close it", "get rid of this ticket"), and not a question about how tickets work."""
+    "all good you can close it", "close it bro"), and not a question about how tickets work or a request to
+    keep it ("don't close it")."""
     text = " ".join(str(text or "").split())
-    if not text or len(text) > 200 or _HOW_QUESTION.search(text):
+    if not text or len(text) > 200 or _HOW_QUESTION.search(text) or _NEGATION.search(text):
         return False
-    return bool(_CLOSE_SHORT.match(text) or _CLOSE_TICKET.search(text))
+    if _CAN_BE_CLOSED.search(text) or _CLOSE_TICKET.search(text):
+        return True
+    core = _TRAILING_FILLER.sub("", _LEADING_FILLER.sub("", text)).strip(" ,.!")
+    return bool(core) and bool(_CLOSE_SHORT.match(core))
+
+
+def staff_wants_close(text: str) -> bool:
+    """Whether a staff member typed a short close command in a ticket ("close", "close ticket", "delete
+    ticket"). A longer sentence about closing never counts."""
+    text = " ".join(str(text or "").split())
+    if not text or len(text.split()) > 4 or _NEGATION.search(text):
+        return False
+    return bool(_STAFF_CLOSE.match(text))
 
 
 def auto_close_enabled() -> bool:

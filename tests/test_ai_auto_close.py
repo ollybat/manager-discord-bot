@@ -82,6 +82,59 @@ class CloseRequestTests(unittest.TestCase):
         for text in ("how do I close a ticket", "close this door", "why did you close my ticket", "my base"):
             self.assertFalse(wants_close(text), text)
 
+    def test_negations_never_close(self):
+        from spinback.ai.assistant import wants_close
+
+        for text in (
+            "dont close my ticket",
+            "do not delete this ticket",
+            "don't close it yet",
+            "not yet, wait",
+            "wait dont close",
+            "pls don't delete it",
+            "no need to close",
+        ):
+            self.assertFalse(wants_close(text), text)
+
+    def test_everyday_phrasings_close(self):
+        from spinback.ai.assistant import wants_close
+
+        for text in (
+            "all good you can close it",
+            "sorted thanks you can close",
+            "ok close it",
+            "close it bro",
+            "im done close it",
+            "can u close this",
+            "thanks all sorted, close please",
+            "ticket can be closed",
+            "issue fixed you can close the ticket",
+            "close ticket",
+            "delete ticket",
+        ):
+            self.assertTrue(wants_close(text), text)
+        for text in (
+            "how do i close my ticket",
+            "why did you close my ticket",
+            "done",
+            "I'll close my base door tonight",
+            "close this door",
+        ):
+            self.assertFalse(wants_close(text), text)
+
+    def test_staff_short_commands(self):
+        from spinback.ai.assistant import staff_wants_close
+
+        for text in ("close", "close ticket", "close this", "delete ticket", "close pls"):
+            self.assertTrue(staff_wants_close(text), text)
+        for text in (
+            "I'll close this once you send the clip",
+            "can you close the gate",
+            "closed",
+            "close this door",
+        ):
+            self.assertFalse(staff_wants_close(text), text)
+
     def _service(self, tmp):
         from spinback.tickets.service import TicketService
 
