@@ -265,6 +265,59 @@ def format_rules(data: Any) -> str:
     return "\n\n".join(blocks)
 
 
+KNOWLEDGE_CHARS = 3500
+KNOWLEDGE_ITEMS = 50
+
+
+def _when(value: Any) -> str:
+    """An ISO time from the RCE bot as "Thu 19 Dec 19:00 UTC", or "" when there is none."""
+    if not value:
+        return ""
+    try:
+        from datetime import datetime
+
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return f"{moment:%a %d %b %H:%M} UTC"
+
+
+def format_knowledge(data: Any) -> str:
+    """The store catalogue and clan events from the RCE bot, as the AI reads them."""
+    if not isinstance(data, dict):
+        return ""
+    blocks: list[str] = []
+    store = [item for item in data.get("store") or [] if isinstance(item, dict) and item.get("name")]
+    if store:
+        lines = []
+        for item in store[:KNOWLEDGE_ITEMS]:
+            price = item.get("price")
+            money = f" £{float(price):.2f}" if isinstance(price, (int, float)) else ""
+            billing = f" {item['billing']}" if item.get("billing") else ""
+            about = f": {item['description']}" if item.get("description") else ""
+            lines.append(f"- {item['name']} ({item.get('category') or 'Store'}){money}{billing}{about}")
+        blocks.append(
+            "Store (prices in GBP; players buy on the website store or with /viewstore on the RCE bot):\n"
+            + "\n".join(lines)
+        )
+    events = [e for e in data.get("events") or [] if isinstance(e, dict) and e.get("name")]
+    if events:
+        lines = []
+        for event in events[:KNOWLEDGE_ITEMS]:
+            bits = [str(event.get("state") or "")]
+            when = _when(event.get("nextAt"))
+            if when:
+                bits.append(f"next {when}")
+            if event.get("format"):
+                bits.append(str(event["format"]))
+            if event.get("prize"):
+                bits.append(f"prize: {event['prize']}")
+            lines.append(f"- {event['name']}: " + ", ".join(b for b in bits if b))
+        blocks.append("Clan events (players join on the website's Clan Events page):\n" + "\n".join(lines))
+    text = "\n\n".join(blocks)
+    return text if len(text) <= KNOWLEDGE_CHARS else text[:KNOWLEDGE_CHARS].rsplit("\n", 1)[0]
+
+
 STATUS_CACHE_SECONDS = 60
 
 
@@ -293,6 +346,7 @@ class RceLink:
         self._cache: dict[tuple[int, int], tuple[float, PlayerProfile | None]] = {}
         self._rules: dict[int, tuple[float, str, bool]] = {}  # guild -> (when, text, worked)
         self._status: dict[int, tuple[float, str]] = {}  # guild -> (when, line)
+        self._knowledge: dict[int, tuple[float, str]] = {}  # guild -> (when, text)
         self._session: aiohttp.ClientSession | None = None
 
     @property
@@ -413,6 +467,37 @@ class RceLink:
             log.warning("Could not reach the RCE bot for server status: %s", type(error).__name__)
         self._status[guild_id] = (time.monotonic(), line)
         return line
+
+    def knowledge_text(self, guild_id: int) -> str:
+        """The last store and events fetched for this server (call ensure_knowledge first)."""
+        return self._knowledge.get(int(guild_id), (0.0, ""))[1]
+
+    async def ensure_knowledge(self, guild_id: int) -> str:
+        """The store catalogue and clan events from the RCE bot, re-read at most every 15 minutes.
+        An older RCE bot answers 404: the AI then simply has no store section."""
+        if not self.configured:
+            return ""
+        guild_id = int(guild_id)
+        cached = self._knowledge.get(guild_id)
+        if cached and time.monotonic() - cached[0] < RULES_CACHE_SECONDS:
+            return cached[1]
+        text = cached[1] if cached else ""
+        try:
+            if self._session is None or self._session.closed:
+                self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS))
+            async with self._session.get(
+                f"{self.url}/internal/knowledge",
+                params={"guild": str(guild_id)},
+                headers={"Authorization": f"Bearer {self.key}"},
+            ) as response:
+                if response.status == 200:
+                    text = format_knowledge(await response.json())
+                else:
+                    log.info("RCE bot knowledge lookup answered %s", response.status)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as error:
+            log.warning("Could not reach the RCE bot for store and events: %s", type(error).__name__)
+        self._knowledge[guild_id] = (time.monotonic(), text)
+        return text
 
     async def close(self) -> None:
         if self._session is not None and not self._session.closed:

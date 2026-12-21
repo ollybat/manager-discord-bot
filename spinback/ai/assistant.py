@@ -30,7 +30,7 @@ from typing import Any
 
 import discord
 
-from spinback.ai import ai_log, player_memory
+from spinback.ai import ai_log, player_memory, server_layout
 from spinback.ai import budget as ai_budget
 from spinback.ai import learning as ai_learning
 from spinback.ai import providers as ai_providers
@@ -148,6 +148,11 @@ are not sure a detail is right on console, say so in a few words instead of gues
 - Speak to the player as "you"; never call them "the player" or "the user".
 - End with the clear next step. When you are waiting for details, say so; when staff are coming, say so.
 - Do not repeat the same greeting or questions you already sent earlier in the ticket.
+- When you send the player somewhere, use the exact channel name from "This Discord server" (for example \
+#rules or #support) and the exact command or website page. Never make up a channel, role or command.
+- For store questions, quote the product name and price from the store list exactly; for events, give the \
+next time from the events list. If neither list has it, say staff will confirm.
+- End with at most one question, and only when you need the answer to help.
 </style>
 
 <examples>
@@ -189,7 +194,8 @@ Set mocking_bot to true only when the player's latest message clearly insults, m
 AI (for example "you're a useless dumb bot", "lol this AI is trash", "talking to a brainless robot"). Do not \
 count swearing in general, frustration with the game or a raid, saying an answer was wrong or unhelpful, asking \
 for a human, jokes about Rust, or anything about other players. When unsure, it is false. When it is true, \
-reply with one calm sentence and do not argue.
+reply with one calm, friendly sentence that steers back to their problem; do not argue, lecture or mention \
+warnings or timeouts (the bot adds the warning line itself).
 </mocking>
 
 <hand_over>
@@ -510,6 +516,8 @@ def server_context(
     approved_answers: str = "",
     live_status: str = "",
     now: datetime | None = None,
+    layout: str = "",
+    rce_knowledge: str = "",
 ) -> str:
     """Facts about this server the assistant may rely on: staff notes, rules, upcoming wipes and the
     newest posts in its info channels."""
@@ -548,6 +556,10 @@ def server_context(
             "Official server rules and website terms (from the SpinBack RCE bot; quote these when a player "
             "asks about a rule, a ban or a refund):\n" + rce_rules
         )
+    if rce_knowledge:
+        parts.append("From the SpinBack RCE bot (live):\n" + rce_knowledge)
+    if layout:
+        parts.append("This Discord server:\n" + layout)
     if approved_answers:
         parts.append("Approved staff answers (this server's saved replies):\n" + approved_answers)
     if channel_posts:
@@ -1060,6 +1072,12 @@ class TicketAssistant:
         guild_id = getattr(guild, "id", 0)
         rce_rules = self.rce.rules_text(guild_id) if self.rce is not None else ""
         live = self.rce.status_text(guild_id) if self.rce is not None else ""
+        store = self.rce.knowledge_text(guild_id) if self.rce is not None else ""
+        try:
+            layout = server_layout.layout_text(guild)
+        except Exception:  # the layout is a nice-to-have; never block a reply on it
+            log.exception("Could not read the layout of %s", guild_id)
+            layout = ""
         try:
             answers = ai_learning.approved_answers(self.db, guild_id)
         except Exception:  # learning is a nice-to-have; never block a reply on it
@@ -1074,6 +1092,8 @@ class TicketAssistant:
             rce_rules,
             answers,
             live_status=live,
+            layout=layout,
+            rce_knowledge=store,
         )
 
     async def reply_for(self, guild: Any, row: Any, history: TicketHistory) -> AssistantReply | None:
@@ -1129,6 +1149,7 @@ class TicketAssistant:
             if self.rce is not None:
                 await self.rce.ensure_rules(row["guild_id"])
                 await self.rce.ensure_status(row["guild_id"])
+                await self.rce.ensure_knowledge(row["guild_id"])
         except Exception:  # channel posts are a nice-to-have; never block a reply on them
             log.exception("Could not read the info channels of %s", getattr(channel.guild, "id", 0))
         if self.rce is not None:

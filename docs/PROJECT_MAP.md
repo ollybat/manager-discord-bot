@@ -44,12 +44,14 @@ Imports only go one way: command modules import the bot from `client.py`, and `c
 
 ### `spinback/ai/`: The ticket AI: the assistant itself, its providers, its request budget and what it learns and remembers.
 
+- `spinback/ai/ai_log.py`: The AI log: the private #spinback-ai-logs channel and the cards posted there.
 - `spinback/ai/actions.py`: Things the AI helper can do in a ticket, each one behind a button the player has to press.
 - `spinback/ai/assistant.py`: SpinBack ticket assistant: answers players inside their ticket until staff take over.
 - `spinback/ai/budget.py`: Keep each AI request small enough for free plans, without losing what matters.
 - `spinback/ai/channel_knowledge.py`: The AI reads the server's own info channels (rules, announcements, wipes, FAQ, store...).
 - `spinback/ai/learning.py`: What the ticket AI learns from the server's own staff.
 - `spinback/ai/player_memory.py`: Player memory: a player's earlier tickets, for the AI helper and for staff.
+- `spinback/ai/server_layout.py`: The Discord server's public channels and roles, as text for the AI.
 - `spinback/ai/providers.py`: Which AI service answers tickets: Anthropic, or a free OpenAI-compatible one (Groq, Google Gemini).
 
 ### `spinback/staff/`: Staff tools: on-duty shifts, the staff leaderboard, the staff hub, workload stats and the weekly report.
