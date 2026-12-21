@@ -340,7 +340,7 @@ class CoreTests(unittest.TestCase):
             self.assertIsNone(database.config(42)["owner_role"])
 
     def test_transcript_renders_plain_text_without_reading_attachments(self):
-        from datetime import datetime
+        from datetime import datetime, timedelta
 
         from spinback.tickets.transcript import render
 
@@ -351,76 +351,126 @@ class CoreTests(unittest.TestCase):
             read_called = True
             return b"image-bytes"
 
+        start = datetime(2026, 12, 21, 17, 55, 38, tzinfo=UTC)
+        me = SimpleNamespace(id=1, display_name="SpinBack Manager", bot=True)
+        rce = SimpleNamespace(id=2, display_name="SpinBack RCE", bot=True)
+        owner = SimpleNamespace(id=7004, display_name="OLLY vex", bot=False)
+        roles = [SimpleNamespace(id=n) for n in range(5)]
+
+        def msg(seconds, author, content="", **extra):
+            base = {"mentions": [], "role_mentions": [], "embeds": [], "components": [], "attachments": []}
+            base.update(extra)
+            return SimpleNamespace(
+                author=author, content=content, created_at=start + timedelta(seconds=seconds), **base
+            )
+
         attachment = SimpleNamespace(
-            content_type="image/png",
-            size=12,
-            filename="screenshot.png",
-            url="https://cdn.example/screenshot.png",
-            read=read_image,
+            filename="spinback-logo.jpg", url="https://cdn.example/logo.jpg", read=read_image
         )
-        now = datetime(2026, 10, 24, 6, 23, 55, tzinfo=UTC)
-        message = SimpleNamespace(
-            author=SimpleNamespace(display_name="Player", bot=False),
-            content="Here is the screenshot",
-            created_at=now,
-            attachments=[attachment],
+        embed = SimpleNamespace(
+            title="SpinBack AI", description="Here are the rules.", fields=[], author=None
         )
-        bot_message = SimpleNamespace(
-            author=SimpleNamespace(display_name="Saturn Manager", bot=True),
-            content="",
-            created_at=now,
-            attachments=[],
-        )
-        owner = SimpleNamespace(display_name="Ticket Owner")
-        staff = SimpleNamespace(display_name="Saturn Staff")
-        members = {7004: owner, 7005: staff}
+        messages = [
+            msg(0, me, "<@7004>", mentions=[owner], attachments=[attachment]),
+            msg(
+                1,
+                me,
+                "📣 <@&0> <@&1> — A support ticket needs attention (ticket **C7E59B36**).",
+                role_mentions=roles,
+            ),
+            msg(14, owner, "hello <@1>", mentions=[me]),
+            msg(15, me, embeds=[embed]),
+            msg(341, owner, "!pop"),
+            msg(
+                342,
+                rce,
+                embeds=[SimpleNamespace(title="Population", description="12 online", fields=[], author=None)],
+            ),
+            msg(
+                13589,
+                me,
+                "📣 <@&0> — The AI helper handed this ticket over to staff (ticket **C7E59B36**).",
+                role_mentions=roles,
+            ),
+            msg(
+                15585,
+                me,
+                "📣 <@&0> — This ticket has waited 33 min with nobody on it (ticket **C7E59B36**).",
+                role_mentions=roles,
+            ),
+            msg(16106, owner, "close my ticket <@1>", mentions=[me]),
+        ]
         guild = SimpleNamespace(
-            name="SpinBack",
-            me=SimpleNamespace(display_name="Saturn Manager"),
-            get_member=lambda member_id: members.get(member_id),
+            name="SpinBack", me=me, get_member=lambda member_id: {7004: owner}.get(member_id)
         )
-        channel = SimpleNamespace(
-            guild=guild,
-            created_at=now,
-            id=456,
-            name="claimed-general-79588",
-        )
+        channel = SimpleNamespace(guild=guild, created_at=start, id=456, name="eu-general-olly-c7e59b36")
+        record = {
+            "ticket_id": "C7E59B36",
+            "opened_at": start.isoformat(),
+            "closed_at": (start + timedelta(seconds=16119)).isoformat(),
+            "claimed_by": None,
+            "status": "closed",
+        }
         text = asyncio.run(
             render(
-                [message, bot_message],
+                messages,
                 channel,
-                {"id": "TICKET1", "owner": "7004"},
-                {"closed_at": "2026-10-24T06:24:17+00:00", "claimed_by": 7005},
+                {"id": "C7E59B36", "owner": "7004"},
+                record,
+                closed_by=owner,
+                reason="Solved",
             )
         )
 
         self.assertFalse(read_called)
-        self.assertNotIn("<html", text)
-        self.assertEqual(text.splitlines()[1], "  TICKET TRANSCRIPT")
-        self.assertIn("Server:        SpinBack", text)
-        self.assertIn("Ticket:        #claimed-general-79588", text)
-        self.assertIn("Messages:      2", text)
-        self.assertIn("Created:       10/24/2026, 6:23:55 AM", text)
-        self.assertIn("Closed:        10/24/2026, 6:24:17 AM", text)
-        self.assertIn("Ticket Owner:  Ticket Owner", text)
-        self.assertIn("Claimed By:    Saturn Staff", text)
-        self.assertIn("[10/24/2026, 6:23:55 AM] Player", text)
-        self.assertIn("    Here is the screenshot", text)
-        self.assertIn("[10/24/2026, 6:23:55 AM] Saturn Manager [BOT]", text)
-        self.assertIn("📎 screenshot.png — https://cdn.example/screenshot.png", text)
-        self.assertTrue(text.endswith("═" * 60 + "\n"))
+        self.assertIn("📋 SUPPORT TICKET TRANSCRIPT", text.splitlines()[1])
+        self.assertTrue(text.startswith("╔"))
+        for line in (
+            "• Server:          SpinBack",
+            "• Channel:         #eu-general-olly-c7e59b36",
+            "• Ticket ID:       C7E59B36",
+            "• Ticket Owner:    OLLY vex (ID: 7004)",
+            "• Claimed By:      ❌ Unclaimed (No staff responded)",
+            "• Final Status:    🔒 Closed by User — Solved",
+            "• Opened:          Dec 21, 2026 at 5:55:38 PM",
+            "• Escalated:       Dec 21, 2026 at 9:42:07 PM (After 3h 46m)",
+            "• Closed:          Dec 21, 2026 at 10:24:17 PM",
+            "• Total Duration:  4 hours, 28 minutes, 39 seconds",
+            "• Message Count:   9 messages (3 User | 6 Bot)",
+            "• Avg Bot Reply:   ~1.0 seconds",
+            "[05:55:38 PM] 🤖 SpinBack Manager [BOT]",
+            "   ├─ Mentioned: @OLLY vex",
+            "   └─ 📎 Attachment: spinback-logo.jpg — https://cdn.example/logo.jpg",
+            '   └─ 📣 Staff Alert: Pinged 5 Staff Roles — "A support ticket needs attention"',
+            '   └─ ⏰ SLA Reminder: Pinged 5 Staff Roles — "This ticket has waited 33 min with nobody on it"',
+            "[05:55:52 PM] 👤 OLLY vex",
+            "   └─ hello @SpinBack Manager",
+            "[06:01:20 PM] ⚙️ SpinBack RCE [BOT]",
+            "   └─ 📦 [Embed: Population]",
+            "         12 online",
+            '3. User ran the "!pop" command via SpinBack RCE.',
+            "4. The AI helper handed the ticket over and re-pinged staff.",
+            "5. Ticket went unanswered for 33 minutes, triggering an automated reminder.",
+            "6. User closed the ticket: Solved.",
+        ):
+            self.assertIn(line, text)
+        self.assertIn("2. User talked to the AI helper (2 messages).", text)
+        self.assertTrue(text.endswith("═" * 76 + "\n"))
+        self.assertTrue(all(len(line) <= 120 for line in text.splitlines()[:3]))
 
     def test_transcript_header_handles_unclaimed_and_unresolved_members(self):
         from spinback.tickets.transcript import render
 
         guild = SimpleNamespace(name="SpinBack", me=None, get_member=lambda _member_id: None)
         channel = SimpleNamespace(guild=guild, created_at=None, id=789, name="ticket-42")
-        text = asyncio.run(render([], channel, {"owner": "9999"}))
-        self.assertIn("Ticket:        #ticket-42", text)
-        self.assertIn("Messages:      0", text)
-        self.assertIn("Created:       Unknown", text)
-        self.assertIn("Ticket Owner:  Unknown", text)
-        self.assertIn("Claimed By:    Not claimed", text)
+        text = asyncio.run(render([], channel, {"owner": "9999"}, {"status": "open"}))
+        self.assertIn("• Channel:         #ticket-42", text)
+        self.assertIn("• Message Count:   0 messages (0 User | 0 Bot)", text)
+        self.assertIn("• Opened:          Unknown", text)
+        self.assertIn("• Ticket Owner:    Unknown (ID: 9999)", text)
+        self.assertIn("• Claimed By:      ❌ Unclaimed (No staff responded)", text)
+        self.assertIn("• Final Status:    🟢 Still open", text)
+        self.assertIn("• Copy Made:", text)
         self.assertIn("Generated by SpinBack Manager • ", text)
 
     def test_build_stats_summarises_open_closed_and_claims(self):
