@@ -23,7 +23,7 @@ from spinback.core.db.tickets import TicketsMixin
 from spinback.core.db.wipes import WipesMixin
 from spinback.core.utils import DEFAULT_PRIORITY, utcnow
 
-SCHEMA_VERSION = 27
+SCHEMA_VERSION = 28
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -255,6 +255,12 @@ class Database(
             )
             db.execute(
                 """CREATE TABLE IF NOT EXISTS ai_settings (guild_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, knowledge TEXT NOT NULL DEFAULT '', updated_at TEXT, updated_by INTEGER)"""
+            )
+            ai_columns = {row[1] for row in db.execute("PRAGMA table_info(ai_settings)")}
+            if "log_channel" not in ai_columns:
+                db.execute("ALTER TABLE ai_settings ADD COLUMN log_channel INTEGER")
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS ai_strikes (guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, count INTEGER NOT NULL DEFAULT 0, last_at TEXT NOT NULL, PRIMARY KEY (guild_id, user_id))"""
             )
             db.execute(
                 """CREATE TABLE IF NOT EXISTS ticket_ai (ticket_id TEXT PRIMARY KEY, replies INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0, handed_off_at TEXT)"""

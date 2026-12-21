@@ -115,11 +115,12 @@ class AiHelperTests(unittest.TestCase):
     def test_settings_and_ticket_state_persist(self):
         with tempfile.TemporaryDirectory() as tmp:
             database = make_db(tmp)
-            self.assertEqual(database.ai_settings(1), {"enabled": True, "knowledge": ""})
+            self.assertEqual(database.ai_settings(1), {"enabled": True, "knowledge": "", "log_channel": None})
             database.set_ai_settings(1, knowledge="Wipes Thursday 7pm UK")
             database.set_ai_settings(1, enabled=False)
             self.assertEqual(
-                database.ai_settings(1), {"enabled": False, "knowledge": "Wipes Thursday 7pm UK"}
+                database.ai_settings(1),
+                {"enabled": False, "knowledge": "Wipes Thursday 7pm UK", "log_channel": None},
             )
             database.count_ticket_ai_reply("T1")
             database.count_ticket_ai_reply("T1")

@@ -820,7 +820,7 @@ class SpinBackFeatureTests(unittest.TestCase):
             self.assertIn("bundled", text)
         self.assertIn("### Your own logo", readme)
         self.assertIn("## Your own logo", guide)
-        self.assertIn("schema version is 27", project_map)
+        self.assertIn("schema version is 28", project_map)
         self.assertIn("spinback/brand/logo.py", project_map)
         self.assertIn("spinback/brand/logo_image.py", project_map)
 

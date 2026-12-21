@@ -30,9 +30,9 @@ from typing import Any
 
 import discord
 
+from spinback.ai import ai_log, player_memory, server_layout
 from spinback.ai import budget as ai_budget
 from spinback.ai import learning as ai_learning
-from spinback.ai import player_memory
 from spinback.ai import providers as ai_providers
 from spinback.ai.channel_knowledge import ChannelKnowledge
 from spinback.brand.identity import BRAND_NAME, RULES_SECTIONS
@@ -59,9 +59,12 @@ MAX_IMAGES = 4
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 PRIORITY_RANK = {"low": 0, "normal": 1, "high": 2, "urgent": 3}
-# A player who mocks the AI in their ticket is timed out for this long (AI_MOCK_TIMEOUT_MINUTES, 0 = off).
 DEFAULT_FOLLOWUP_MINUTES = 30
+# Mocking the AI: AI_MOCK_WARNINGS warnings first (0 = time out at once), then an AI_MOCK_TIMEOUT_MINUTES
+# timeout (0 = warnings only). Strikes older than AI_STRIKE_HOURS no longer count.
 DEFAULT_MOCK_TIMEOUT_MINUTES = 10
+DEFAULT_MOCK_WARNINGS = 3
+DEFAULT_STRIKE_HOURS = 24
 SOLVED_ID = "spinback:ai:solved"
 STAFF_ID = "spinback:ai:staff"
 PRIORITY_EMOJI = {"low": "🟢", "normal": "🔵", "high": "🟠", "urgent": "🔴"}
@@ -145,6 +148,11 @@ are not sure a detail is right on console, say so in a few words instead of gues
 - Speak to the player as "you"; never call them "the player" or "the user".
 - End with the clear next step. When you are waiting for details, say so; when staff are coming, say so.
 - Do not repeat the same greeting or questions you already sent earlier in the ticket.
+- When you send the player somewhere, use the exact channel name from "This Discord server" (for example \
+#rules or #support) and the exact command or website page. Never make up a channel, role or command.
+- For store questions, quote the product name and price from the store list exactly; for events, give the \
+next time from the events list. If neither list has it, say staff will confirm.
+- End with at most one question, and only when you need the answer to help.
 </style>
 
 <examples>
@@ -186,7 +194,8 @@ Set mocking_bot to true only when the player's latest message clearly insults, m
 AI (for example "you're a useless dumb bot", "lol this AI is trash", "talking to a brainless robot"). Do not \
 count swearing in general, frustration with the game or a raid, saying an answer was wrong or unhelpful, asking \
 for a human, jokes about Rust, or anything about other players. When unsure, it is false. When it is true, \
-reply with one calm sentence and do not argue.
+reply with one calm, friendly sentence that steers back to their problem; do not argue, lecture or mention \
+warnings or timeouts (the bot adds the warning line itself).
 </mocking>
 
 <hand_over>
@@ -489,6 +498,14 @@ def format_history(messages: list[Any], owner_id: int, bot_id: int | None) -> Ti
     return TicketHistory("\n".join(lines), images[-MAX_IMAGES:])
 
 
+def _env_int(name: str, default: int, low: int, high: int) -> int:
+    try:
+        value = int(os.getenv(name, default))
+    except ValueError:
+        return default
+    return max(low, min(value, high))
+
+
 def server_context(
     database: Any,
     guild: Any,
@@ -499,6 +516,8 @@ def server_context(
     approved_answers: str = "",
     live_status: str = "",
     now: datetime | None = None,
+    layout: str = "",
+    rce_knowledge: str = "",
 ) -> str:
     """Facts about this server the assistant may rely on: staff notes, rules, upcoming wipes and the
     newest posts in its info channels."""
@@ -537,6 +556,10 @@ def server_context(
             "Official server rules and website terms (from the SpinBack RCE bot; quote these when a player "
             "asks about a rule, a ban or a refund):\n" + rce_rules
         )
+    if rce_knowledge:
+        parts.append("From the SpinBack RCE bot (live):\n" + rce_knowledge)
+    if layout:
+        parts.append("This Discord server:\n" + layout)
     if approved_answers:
         parts.append("Approved staff answers (this server's saved replies):\n" + approved_answers)
     if channel_posts:
@@ -1049,6 +1072,12 @@ class TicketAssistant:
         guild_id = getattr(guild, "id", 0)
         rce_rules = self.rce.rules_text(guild_id) if self.rce is not None else ""
         live = self.rce.status_text(guild_id) if self.rce is not None else ""
+        store = self.rce.knowledge_text(guild_id) if self.rce is not None else ""
+        try:
+            layout = server_layout.layout_text(guild)
+        except Exception:  # the layout is a nice-to-have; never block a reply on it
+            log.exception("Could not read the layout of %s", guild_id)
+            layout = ""
         try:
             answers = ai_learning.approved_answers(self.db, guild_id)
         except Exception:  # learning is a nice-to-have; never block a reply on it
@@ -1063,6 +1092,8 @@ class TicketAssistant:
             rce_rules,
             answers,
             live_status=live,
+            layout=layout,
+            rce_knowledge=store,
         )
 
     async def reply_for(self, guild: Any, row: Any, history: TicketHistory) -> AssistantReply | None:
@@ -1118,6 +1149,7 @@ class TicketAssistant:
             if self.rce is not None:
                 await self.rce.ensure_rules(row["guild_id"])
                 await self.rce.ensure_status(row["guild_id"])
+                await self.rce.ensure_knowledge(row["guild_id"])
         except Exception:  # channel posts are a nice-to-have; never block a reply on them
             log.exception("Could not read the info channels of %s", getattr(channel.guild, "id", 0))
         if self.rce is not None:
@@ -1202,12 +1234,22 @@ class TicketAssistant:
             log.debug("Could not clear old AI buttons in %s", channel_id)
 
     async def _respond_locked(self, channel: discord.TextChannel, row: Any, on_answer, view_factory) -> bool:
+        history: TicketHistory | None = None
         try:
             async with channel.typing():
                 history = await self._history(channel, row)
                 answer = await self.reply_for(channel.guild, row, history)
         except AssistantUnavailable as error:
             # The player should never be left waiting on a helper that cannot answer: hand over to staff once.
+            await ai_log.post(
+                channel.guild,
+                self.db,
+                "ai_unavailable",
+                title="The AI could not answer",
+                lines=[f"**Problem:** {ai_log.clip(error, 500)}", "**Done:** handed the ticket to staff"],
+                ticket_id=row["ticket_id"],
+                channel=channel,
+            )
             answer = AssistantReply(
                 reply=UNAVAILABLE_REPLY,
                 needs_staff=True,
@@ -1250,6 +1292,7 @@ class TicketAssistant:
             answer.action == "close_ticket"
             and auto_close_enabled()
             and self.close_ticket is not None
+            and history is not None
             and history.last_author_id == int(row["owner_id"])
             and not says_keep_open(history.last_owner_text)
         )
@@ -1288,10 +1331,17 @@ class TicketAssistant:
                 {
                     "needs_staff": answer.needs_staff,
                     "suggested_priority": answer.suggested_priority,
-                    "images": len(history.images),
+                    "images": len(history.images) if history is not None else 0,
                     "action": answer.action,
                 }
             ),
+        )
+        await self._log_answer(
+            channel,
+            row,
+            answer,
+            question=history.last_owner_text if history is not None else "",
+            closing=auto_close,
         )
         if on_answer is not None:
             try:
@@ -1372,16 +1422,81 @@ class TicketAssistant:
             return DEFAULT_MOCK_TIMEOUT_MINUTES
         return max(0, min(minutes, 7 * 24 * 60))
 
-    async def time_out_mocker(self, channel: Any, member: Any, row: Any) -> str:
-        """Time out a player who made fun of the AI in their ticket.
+    async def _log_answer(
+        self,
+        channel: Any,
+        row: Any,
+        answer: AssistantReply,
+        *,
+        question: str = "",
+        closing: bool = False,
+        tagged_by: Any = None,
+    ) -> None:
+        """Post what the AI just said to the AI log: a reply, a hand-over or a close."""
+        guild = getattr(channel, "guild", None)
+        if closing:
+            kind, title = "ai_closed", "The AI is closing a ticket, as the player asked"
+        elif answer.needs_staff:
+            kind, title = "ai_handover", f"Handed to staff ({answer.suggested_priority} priority)"
+        else:
+            kind, title = "ai_reply", "The AI answered" + (" a tag" if tagged_by is not None else "")
+        lines = []
+        if question:
+            lines.append(f"**Asked:** {ai_log.clip(question)}")
+        lines.append(f"**Answered:** {ai_log.clip(answer.reply, 500)}")
+        if answer.needs_staff and answer.staff_summary:
+            lines.append(f"**For staff:** {ai_log.clip(answer.staff_summary, 400)}")
+        if answer.action != "none":
+            lines.append(f"**Offered:** {answer.action.replace('_', ' ')}")
+        if answer.mocking_bot:
+            lines.append("**Mocking:** yes (see the warning card)")
+        if tagged_by is not None:
+            lines.append(f"**Tagged by:** {getattr(tagged_by, 'mention', tagged_by)}")
+        owner = (
+            guild.get_member(int(row["owner_id"]))
+            if guild is not None and hasattr(guild, "get_member")
+            else None
+        )
+        await ai_log.post(
+            guild,
+            self.db,
+            kind,
+            title=title,
+            lines=lines,
+            ticket_id=row["ticket_id"],
+            member=owner if isinstance(owner, discord.Member) else None,
+            channel=channel,
+        )
+        if answer.unknown_question:
+            await ai_log.post(
+                guild,
+                self.db,
+                "ai_knowledge_gap",
+                title="The AI didn't know this: add it with /ai info",
+                lines=[f"**Question:** {ai_log.clip(answer.unknown_question)}"],
+                ticket_id=row["ticket_id"],
+                channel=channel,
+            )
 
-        Returns a line to add under the AI's reply, or "" when nobody was timed out (staff, admins and
-        members above the bot are never touched, and the bot needs the Timeout Members permission).
+    @property
+    def mock_warnings(self) -> int:
+        """How many warnings come before the timeout (AI_MOCK_WARNINGS; 0 = time out at once)."""
+        return _env_int("AI_MOCK_WARNINGS", DEFAULT_MOCK_WARNINGS, 0, 10)
+
+    @property
+    def strike_hours(self) -> int:
+        """How long a warning counts (AI_STRIKE_HOURS)."""
+        return _env_int("AI_STRIKE_HOURS", DEFAULT_STRIKE_HOURS, 1, 24 * 30)
+
+    async def handle_mocker(self, channel: Any, member: Any, row: Any) -> str:
+        """A player made fun of the AI: warn them (1/3, 2/3, 3/3), and time them out on the next one.
+
+        Returns the line to add under the AI's reply, or "" when nothing happens (staff, admins, the owner
+        and bots are never warned). Every warning and timeout is posted to the AI log.
         """
-        minutes = self.mock_timeout_minutes
         guild = getattr(channel, "guild", None)
         me = getattr(guild, "me", None)
-        if minutes <= 0 or not isinstance(member, discord.Member) or me is None:
+        if guild is None or me is None or not isinstance(member, discord.Member):
             return ""
         if (
             member.bot
@@ -1390,41 +1505,105 @@ class TicketAssistant:
             or staff_member(member, self.db)
         ):
             return ""
+        warnings, minutes = self.mock_warnings, self.mock_timeout_minutes
+        strike = self.db.add_ai_strike(guild.id, member.id, hours=self.strike_hours)
+        ticket_id = row["ticket_id"]
+        self.db.audit(
+            row["guild_id"],
+            ticket_id,
+            0,
+            "ai_mock_strike",
+            json.dumps({"member": member.id, "strike": strike}),
+        )
+        if strike <= warnings or minutes <= 0:
+            shown = min(strike, warnings) if warnings else strike
+            await ai_log.post(
+                guild,
+                self.db,
+                "ai_warning",
+                title=f"Warning {shown}/{warnings} for mocking the AI" if warnings else "Mocked the AI",
+                lines=[f"**Next:** {self._next_step(strike, warnings, minutes)}"],
+                ticket_id=ticket_id,
+                member=member,
+                channel=channel,
+            )
+            if not warnings:
+                return ""
+            if minutes <= 0:
+                return f"⚠️ **Warning {shown}/{warnings}**: please don't make fun of the helper."
+            return (
+                f"⚠️ **Warning {strike}/{warnings}**: please don't make fun of the helper. "
+                f"After {warnings} warnings you'll be timed out for {minutes} minutes."
+            )
         if not me.guild_permissions.moderate_members or member.top_role >= me.top_role:
             log.warning(
                 "Cannot time out %s for mocking the AI: missing permission or role too low", member.id
             )
+            await ai_log.post(
+                guild,
+                self.db,
+                "ai_timeout_failed",
+                title="Could not time out a player for mocking the AI",
+                lines=[
+                    f"**Strikes:** {strike} (past {warnings} warnings)",
+                    "**Fix:** give the bot **Timeout Members** and put its role above players' roles.",
+                ],
+                ticket_id=ticket_id,
+                member=member,
+                channel=channel,
+            )
             return ""
         try:
-            await member.timeout(timedelta(minutes=minutes), reason="Mocking the AI helper in a ticket")
+            await member.timeout(
+                timedelta(minutes=minutes), reason="Kept mocking the AI helper after warnings"
+            )
         except discord.DiscordException:
             log.warning("Could not time out %s for mocking the AI", member.id)
+            await ai_log.post(
+                guild,
+                self.db,
+                "ai_timeout_failed",
+                title="Could not time out a player for mocking the AI",
+                lines=["Discord refused the timeout."],
+                ticket_id=ticket_id,
+                member=member,
+                channel=channel,
+            )
             return ""
+        self.db.reset_ai_strikes(guild.id, member.id)
         self.db.audit(
             row["guild_id"],
-            row["ticket_id"],
+            ticket_id,
             0,
             "ai_mock_timeout",
             json.dumps({"member": member.id, "minutes": minutes}),
         )
-        config = self.db.config(row["guild_id"])
-        logs = guild.get_channel(config["logs_channel"]) if config and config["logs_channel"] else None
-        if logs is not None:
-            try:
-                await logs.send(
-                    f"⏳ Timed out {member.mention} for {minutes} min for mocking the AI in {channel.mention}.",
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
-            except discord.DiscordException:
-                log.debug("Could not log the AI timeout for %s", member.id)
+        await ai_log.post(
+            guild,
+            self.db,
+            "ai_timeout",
+            title=f"Timed out for {minutes} min for mocking the AI",
+            lines=[f"**Why:** kept going after {warnings} warning(s)", "**Strikes:** reset to 0"],
+            ticket_id=ticket_id,
+            member=member,
+            channel=channel,
+        )
         return f"⏳ **{member.display_name}** has been timed out for {minutes} minutes for mocking the AI."
+
+    @staticmethod
+    def _next_step(strike: int, warnings: int, minutes: int) -> str:
+        if minutes <= 0:
+            return "warnings only (AI_MOCK_TIMEOUT_MINUTES is 0)"
+        if strike >= warnings:
+            return f"one more and they're timed out for {minutes} min"
+        return f"{warnings - strike} more warning(s), then a {minutes} min timeout"
 
     async def _handle_mocking(
         self, channel: Any, member: Any, row: Any, answer: AssistantReply
     ) -> AssistantReply:
         if not answer.mocking_bot:
             return answer
-        note = await self.time_out_mocker(channel, member, row)
+        note = await self.handle_mocker(channel, member, row)
         return replace(answer, reply=f"{answer.reply}\n\n{note}".strip()) if note else answer
 
     def can_answer_mention(self, row: Any) -> bool:
@@ -1490,6 +1669,9 @@ class TicketAssistant:
                 log.exception("Could not post the tagged AI reply in channel %s", channel.id)
                 return False
         self.db.audit(row["guild_id"], row["ticket_id"], message.author.id, "ai_mention_reply")
+        await self._log_answer(
+            channel, row, answer, question=strip_mentions(message.content), tagged_by=message.author
+        )
         if not from_staff and on_answer is not None:
             if answer.needs_staff:
                 self.db.mark_ticket_ai_handed_off(row["ticket_id"])

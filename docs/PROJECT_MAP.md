@@ -6,7 +6,7 @@
 
 1. `spinback/bot.py` imports `spinback/client.py`, which reads the settings (`.env` locally, Railway Variables when hosted), sets up logging and creates the one `bot` object.
 2. `spinback/bot.py` then imports every module in `spinback/commands/`. Importing a command module registers its commands on the bot.
-3. When the bot connects, `setup_hook` (in `client.py`) migrates the SQLite database (the schema version is 27), restores the persistent buttons (tickets, polls, giveaways, feedback, suggestions and rules), starts the background loops, locks every command that isn't a player command to staff, turns commands into panels and publishes the global command list. Stale per-server copies are cleared once the gateway is ready.
+3. When the bot connects, `setup_hook` (in `client.py`) migrates the SQLite database (the schema version is 28), restores the persistent buttons (tickets, polls, giveaways, feedback, suggestions and rules), starts the background loops, locks every command that isn't a player command to staff, turns commands into panels and publishes the global command list. Stale per-server copies are cleared once the gateway is ready.
 
 Imports only go one way: command modules import the bot from `client.py`, and `client.py` never imports a command module at the top.
 
@@ -44,12 +44,14 @@ Imports only go one way: command modules import the bot from `client.py`, and `c
 
 ### `spinback/ai/`: The ticket AI: the assistant itself, its providers, its request budget and what it learns and remembers.
 
+- `spinback/ai/ai_log.py`: The AI log: the private #spinback-ai-logs channel and the cards posted there.
 - `spinback/ai/actions.py`: Things the AI helper can do in a ticket, each one behind a button the player has to press.
 - `spinback/ai/assistant.py`: SpinBack ticket assistant: answers players inside their ticket until staff take over.
 - `spinback/ai/budget.py`: Keep each AI request small enough for free plans, without losing what matters.
 - `spinback/ai/channel_knowledge.py`: The AI reads the server's own info channels (rules, announcements, wipes, FAQ, store...).
 - `spinback/ai/learning.py`: What the ticket AI learns from the server's own staff.
 - `spinback/ai/player_memory.py`: Player memory: a player's earlier tickets, for the AI helper and for staff.
+- `spinback/ai/server_layout.py`: The Discord server's public channels and roles, as text for the AI.
 - `spinback/ai/providers.py`: Which AI service answers tickets: Anthropic, or a free OpenAI-compatible one (Groq, Google Gemini).
 
 ### `spinback/staff/`: Staff tools: on-duty shifts, the staff leaderboard, the staff hub, workload stats and the weekly report.
