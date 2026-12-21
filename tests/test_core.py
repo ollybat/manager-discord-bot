@@ -203,7 +203,7 @@ class CoreTests(unittest.TestCase):
                 last_activity_at="2024-01-01T00:00:00+00:00",
             )
             database.migrate()
-            self.assertEqual(SCHEMA_VERSION, 27)
+            self.assertEqual(SCHEMA_VERSION, 28)
             self.assertEqual(database.ticket("ABC123")["issue"], "links")
             self.assertEqual(database.config(42)["owner_role"], 101)
             self.assertEqual(database.config(42)["report_channel"], 9900)

@@ -6,7 +6,7 @@
 
 1. `spinback/bot.py` imports `spinback/client.py`, which reads the settings (`.env` locally, Railway Variables when hosted), sets up logging and creates the one `bot` object.
 2. `spinback/bot.py` then imports every module in `spinback/commands/`. Importing a command module registers its commands on the bot.
-3. When the bot connects, `setup_hook` (in `client.py`) migrates the SQLite database (the schema version is 27), restores the persistent buttons (tickets, polls, giveaways, feedback, suggestions and rules), starts the background loops, locks every command that isn't a player command to staff, turns commands into panels and publishes the global command list. Stale per-server copies are cleared once the gateway is ready.
+3. When the bot connects, `setup_hook` (in `client.py`) migrates the SQLite database (the schema version is 28), restores the persistent buttons (tickets, polls, giveaways, feedback, suggestions and rules), starts the background loops, locks every command that isn't a player command to staff, turns commands into panels and publishes the global command list. Stale per-server copies are cleared once the gateway is ready.
 
 Imports only go one way: command modules import the bot from `client.py`, and `client.py` never imports a command module at the top.
 

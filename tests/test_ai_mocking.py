@@ -74,33 +74,39 @@ class MockingTests(unittest.TestCase):
         self.assertFalse(parse_reply('{"reply": "hi", "mocking_bot": "yes"}').mocking_bot)
         self.assertFalse(parse_reply("plain text").mocking_bot)
 
-    def test_player_who_mocks_the_ai_is_timed_out(self):
+    def test_first_mock_is_a_warning(self):
         player = fake_member()
         text = self.run_respond(player)
+        player.timeout.assert_not_awaited()
+        self.assertIn("Warning 1/3", text)
+
+    def test_player_who_mocks_the_ai_is_timed_out(self):
+        player = fake_member()
+        text = self.run_respond(player, env={"AI_MOCK_WARNINGS": "0"})
         player.timeout.assert_awaited_once()
         self.assertEqual(player.timeout.await_args.args[0].total_seconds(), 600)
         self.assertIn("timed out for 10 minutes", text)
 
     def test_timeout_length_comes_from_railway_variable(self):
         player = fake_member()
-        self.run_respond(player, env={"AI_MOCK_TIMEOUT_MINUTES": "30"})
+        self.run_respond(player, env={"AI_MOCK_TIMEOUT_MINUTES": "30", "AI_MOCK_WARNINGS": "0"})
         self.assertEqual(player.timeout.await_args.args[0].total_seconds(), 1800)
 
     def test_zero_turns_timeouts_off(self):
         player = fake_member()
-        text = self.run_respond(player, env={"AI_MOCK_TIMEOUT_MINUTES": "0"})
+        text = self.run_respond(player, env={"AI_MOCK_TIMEOUT_MINUTES": "0", "AI_MOCK_WARNINGS": "0"})
         player.timeout.assert_not_awaited()
         self.assertNotIn("timed out", text)
 
     def test_admins_and_higher_roles_are_never_timed_out(self):
         for player in (fake_member(admin=True), fake_member(top=50)):
-            text = self.run_respond(player)
+            text = self.run_respond(player, env={"AI_MOCK_WARNINGS": "0"})
             player.timeout.assert_not_awaited()
             self.assertNotIn("timed out", text)
 
     def test_no_timeout_without_the_permission(self):
         player = fake_member()
-        self.run_respond(player, can_time_out=False)
+        self.run_respond(player, can_time_out=False, env={"AI_MOCK_WARNINGS": "0"})
         player.timeout.assert_not_awaited()
 
 
