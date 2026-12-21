@@ -32,6 +32,8 @@ from spinback.ui.embeds import embed
 log = logging.getLogger(__name__)
 
 RULES_COLOUR = SKY
+SECTION_APP_EMOJIS = {"discord": "spinback_discord"}
+"""Rule sections with one of the bot's own emojis (spinback/brand/emblem.py) as their icon."""
 MAX_RULE_CHARS = 4000
 MIN_RULE_CHARS = 20
 
@@ -55,7 +57,10 @@ def resolved_emojis(service: RulesService, guild: Any = None) -> dict[str, str]:
     resolved: dict[str, str] = {}
     for section, _label, fallback, _summary in RULES_SECTIONS:
         resolved[section] = (
-            overrides.get(section) or server_emoji(guild, RULES_EMOJI_NAMES.get(section, ())) or fallback
+            overrides.get(section)
+            or server_emoji(guild, RULES_EMOJI_NAMES.get(section, ()))
+            or emblem.current(SECTION_APP_EMOJIS.get(section, ""))
+            or fallback
         )
     resolved["emblem"] = (
         overrides.get("emblem") or server_emoji(guild, RULES_EMBLEM_NAMES) or emblem.current()

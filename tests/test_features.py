@@ -786,8 +786,18 @@ class SpinBackFeatureTests(unittest.TestCase):
             footer = view.children[0].children[-1]
             self.assertEqual(footer.content, "***<a:spinback_emblem:42> Powered by SpinBack***")
             self.assertEqual([i for i in view.walk_children() if isinstance(i, discord.ui.Thumbnail)], [])
+            emblem.set_current("<:spinback_discord:43>", "spinback_discord")
+            texts = [
+                i.content
+                for i in rules_panel_view(RulesService(FakeDatabase()), guild).walk_children()
+                if isinstance(i, discord.ui.TextDisplay)
+            ]
+            self.assertIn(
+                "**Discord <:spinback_discord:43>**", texts[2], "the Discord line uses the Discord logo"
+            )
         finally:
             emblem.set_current("")
+            emblem.set_current("", "spinback_discord")
 
         links = store_links_view("https://example.test")
         self.assertEqual(
@@ -818,11 +828,15 @@ class SpinBackFeatureTests(unittest.TestCase):
             existing = type("Emoji", (), {"name": "spinback_emblem", "__str__": lambda self: "<a:x:1>"})()
             found = Client([existing])
             self.assertEqual(asyncio.run(emblem.ensure(found)), "<a:x:1>")
-            self.assertEqual(found.created, [])
+            self.assertEqual(
+                [name for name, _size in found.created], ["spinback_discord"], "only the missing one"
+            )
 
             fresh = Client([])
             self.assertEqual(asyncio.run(emblem.ensure(fresh)), "<a:spinback_emblem:7>")
-            self.assertEqual(fresh.created[0][0], "spinback_emblem")
+            self.assertEqual([name for name, _size in fresh.created], ["spinback_emblem", "spinback_discord"])
+            for path in emblem.EMOJIS.values():
+                self.assertLess(path.stat().st_size, 256 * 1024, path.name)
 
             class Broken:
                 async def fetch_application_emojis(self):
