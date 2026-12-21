@@ -116,7 +116,12 @@ class AiLogTests(unittest.TestCase):
         member = SimpleNamespace(id=7, mention="<@7>")
         channel = SimpleNamespace(mention="<#55>")
         card = ai_log.log_card(
-            "ai_timeout", title="Timed out", lines=["**Why:** mocking"], ticket_id="AB12", member=member, channel=channel
+            "ai_timeout",
+            title="Timed out",
+            lines=["**Why:** mocking"],
+            ticket_id="AB12",
+            member=member,
+            channel=channel,
         )
         self.assertIn("<@7>", card.description)
         self.assertIn("`AB12`", card.description)

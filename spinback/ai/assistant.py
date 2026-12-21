@@ -30,10 +30,9 @@ from typing import Any
 
 import discord
 
-from spinback.ai import ai_log
+from spinback.ai import ai_log, player_memory
 from spinback.ai import budget as ai_budget
 from spinback.ai import learning as ai_learning
-from spinback.ai import player_memory
 from spinback.ai import providers as ai_providers
 from spinback.ai.channel_knowledge import ChannelKnowledge
 from spinback.brand.identity import BRAND_NAME, RULES_SECTIONS
@@ -1214,12 +1213,22 @@ class TicketAssistant:
             log.debug("Could not clear old AI buttons in %s", channel_id)
 
     async def _respond_locked(self, channel: discord.TextChannel, row: Any, on_answer, view_factory) -> bool:
+        history: TicketHistory | None = None
         try:
             async with channel.typing():
                 history = await self._history(channel, row)
                 answer = await self.reply_for(channel.guild, row, history)
         except AssistantUnavailable as error:
             # The player should never be left waiting on a helper that cannot answer: hand over to staff once.
+            await ai_log.post(
+                channel.guild,
+                self.db,
+                "ai_unavailable",
+                title="The AI could not answer",
+                lines=[f"**Problem:** {ai_log.clip(error, 500)}", "**Done:** handed the ticket to staff"],
+                ticket_id=row["ticket_id"],
+                channel=channel,
+            )
             answer = AssistantReply(
                 reply=UNAVAILABLE_REPLY,
                 needs_staff=True,
@@ -1262,6 +1271,7 @@ class TicketAssistant:
             answer.action == "close_ticket"
             and auto_close_enabled()
             and self.close_ticket is not None
+            and history is not None
             and history.last_author_id == int(row["owner_id"])
             and not says_keep_open(history.last_owner_text)
         )
@@ -1300,10 +1310,17 @@ class TicketAssistant:
                 {
                     "needs_staff": answer.needs_staff,
                     "suggested_priority": answer.suggested_priority,
-                    "images": len(history.images),
+                    "images": len(history.images) if history is not None else 0,
                     "action": answer.action,
                 }
             ),
+        )
+        await self._log_answer(
+            channel,
+            row,
+            answer,
+            question=history.last_owner_text if history is not None else "",
+            closing=auto_close,
         )
         if on_answer is not None:
             try:
@@ -1384,6 +1401,62 @@ class TicketAssistant:
             return DEFAULT_MOCK_TIMEOUT_MINUTES
         return max(0, min(minutes, 7 * 24 * 60))
 
+    async def _log_answer(
+        self,
+        channel: Any,
+        row: Any,
+        answer: AssistantReply,
+        *,
+        question: str = "",
+        closing: bool = False,
+        tagged_by: Any = None,
+    ) -> None:
+        """Post what the AI just said to the AI log: a reply, a hand-over or a close."""
+        guild = getattr(channel, "guild", None)
+        if closing:
+            kind, title = "ai_closed", "The AI is closing a ticket, as the player asked"
+        elif answer.needs_staff:
+            kind, title = "ai_handover", f"Handed to staff ({answer.suggested_priority} priority)"
+        else:
+            kind, title = "ai_reply", "The AI answered" + (" a tag" if tagged_by is not None else "")
+        lines = []
+        if question:
+            lines.append(f"**Asked:** {ai_log.clip(question)}")
+        lines.append(f"**Answered:** {ai_log.clip(answer.reply, 500)}")
+        if answer.needs_staff and answer.staff_summary:
+            lines.append(f"**For staff:** {ai_log.clip(answer.staff_summary, 400)}")
+        if answer.action != "none":
+            lines.append(f"**Offered:** {answer.action.replace('_', ' ')}")
+        if answer.mocking_bot:
+            lines.append("**Mocking:** yes (see the warning card)")
+        if tagged_by is not None:
+            lines.append(f"**Tagged by:** {getattr(tagged_by, 'mention', tagged_by)}")
+        owner = (
+            guild.get_member(int(row["owner_id"]))
+            if guild is not None and hasattr(guild, "get_member")
+            else None
+        )
+        await ai_log.post(
+            guild,
+            self.db,
+            kind,
+            title=title,
+            lines=lines,
+            ticket_id=row["ticket_id"],
+            member=owner if isinstance(owner, discord.Member) else None,
+            channel=channel,
+        )
+        if answer.unknown_question:
+            await ai_log.post(
+                guild,
+                self.db,
+                "ai_knowledge_gap",
+                title="The AI didn't know this: add it with /ai info",
+                lines=[f"**Question:** {ai_log.clip(answer.unknown_question)}"],
+                ticket_id=row["ticket_id"],
+                channel=channel,
+            )
+
     @property
     def mock_warnings(self) -> int:
         """How many warnings come before the timeout (AI_MOCK_WARNINGS; 0 = time out at once)."""
@@ -1415,7 +1488,11 @@ class TicketAssistant:
         strike = self.db.add_ai_strike(guild.id, member.id, hours=self.strike_hours)
         ticket_id = row["ticket_id"]
         self.db.audit(
-            row["guild_id"], ticket_id, 0, "ai_mock_strike", json.dumps({"member": member.id, "strike": strike})
+            row["guild_id"],
+            ticket_id,
+            0,
+            "ai_mock_strike",
+            json.dumps({"member": member.id, "strike": strike}),
         )
         if strike <= warnings or minutes <= 0:
             shown = min(strike, warnings) if warnings else strike
@@ -1438,7 +1515,9 @@ class TicketAssistant:
                 f"After {warnings} warnings you'll be timed out for {minutes} minutes."
             )
         if not me.guild_permissions.moderate_members or member.top_role >= me.top_role:
-            log.warning("Cannot time out %s for mocking the AI: missing permission or role too low", member.id)
+            log.warning(
+                "Cannot time out %s for mocking the AI: missing permission or role too low", member.id
+            )
             await ai_log.post(
                 guild,
                 self.db,
@@ -1454,7 +1533,9 @@ class TicketAssistant:
             )
             return ""
         try:
-            await member.timeout(timedelta(minutes=minutes), reason="Kept mocking the AI helper after warnings")
+            await member.timeout(
+                timedelta(minutes=minutes), reason="Kept mocking the AI helper after warnings"
+            )
         except discord.DiscordException:
             log.warning("Could not time out %s for mocking the AI", member.id)
             await ai_log.post(
@@ -1470,7 +1551,11 @@ class TicketAssistant:
             return ""
         self.db.reset_ai_strikes(guild.id, member.id)
         self.db.audit(
-            row["guild_id"], ticket_id, 0, "ai_mock_timeout", json.dumps({"member": member.id, "minutes": minutes})
+            row["guild_id"],
+            ticket_id,
+            0,
+            "ai_mock_timeout",
+            json.dumps({"member": member.id, "minutes": minutes}),
         )
         await ai_log.post(
             guild,
@@ -1563,6 +1648,9 @@ class TicketAssistant:
                 log.exception("Could not post the tagged AI reply in channel %s", channel.id)
                 return False
         self.db.audit(row["guild_id"], row["ticket_id"], message.author.id, "ai_mention_reply")
+        await self._log_answer(
+            channel, row, answer, question=strip_mentions(message.content), tagged_by=message.author
+        )
         if not from_staff and on_answer is not None:
             if answer.needs_staff:
                 self.db.mark_ticket_ai_handed_off(row["ticket_id"])

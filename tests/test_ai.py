@@ -119,7 +119,8 @@ class AiHelperTests(unittest.TestCase):
             database.set_ai_settings(1, knowledge="Wipes Thursday 7pm UK")
             database.set_ai_settings(1, enabled=False)
             self.assertEqual(
-                database.ai_settings(1), {"enabled": False, "knowledge": "Wipes Thursday 7pm UK", "log_channel": None}
+                database.ai_settings(1),
+                {"enabled": False, "knowledge": "Wipes Thursday 7pm UK", "log_channel": None},
             )
             database.count_ticket_ai_reply("T1")
             database.count_ticket_ai_reply("T1")

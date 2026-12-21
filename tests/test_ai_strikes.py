@@ -70,7 +70,9 @@ def player(member_id=7, top=1):
 
 
 def channel_for(can_timeout=True, bot_top=10):
-    me = SimpleNamespace(id=99, top_role=bot_top, guild_permissions=SimpleNamespace(moderate_members=can_timeout))
+    me = SimpleNamespace(
+        id=99, top_role=bot_top, guild_permissions=SimpleNamespace(moderate_members=can_timeout)
+    )
     guild = SimpleNamespace(id=1, name="SpinBack", owner_id=1234, me=me, get_channel=lambda _id: None)
     return SimpleNamespace(id=55, guild=guild, mention="<#55>")
 

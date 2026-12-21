@@ -19,7 +19,9 @@ from spinback.core.utils import utcnow
 log = logging.getLogger("spinback-ai")
 
 CHANNEL_NAME = "spinback-ai-logs"
-CHANNEL_TOPIC = "Everything the SpinBack AI does in tickets: replies, warnings, timeouts, hand-overs and closes."
+CHANNEL_TOPIC = (
+    "Everything the SpinBack AI does in tickets: replies, warnings, timeouts, hand-overs and closes."
+)
 
 # kind -> (emoji, colour)
 KINDS: dict[str, tuple[str, discord.Colour]] = {
@@ -60,11 +62,16 @@ def log_card(
     if member is not None:
         facts.append(f"**Player:** {getattr(member, 'mention', member)} (`{getattr(member, 'id', '?')}`)")
     if channel is not None:
-        facts.append(f"**Ticket:** {getattr(channel, 'mention', channel)}" + (f" · `{ticket_id}`" if ticket_id else ""))
+        facts.append(
+            f"**Ticket:** {getattr(channel, 'mention', channel)}" + (f" · `{ticket_id}`" if ticket_id else "")
+        )
     elif ticket_id:
         facts.append(f"**Ticket:** `{ticket_id}`")
     card = discord.Embed(
-        title=f"{emoji} {title}", description="\n".join(facts)[:4000] or None, colour=colour, timestamp=utcnow()
+        title=f"{emoji} {title}",
+        description="\n".join(facts)[:4000] or None,
+        colour=colour,
+        timestamp=utcnow(),
     )
     card.set_footer(text=f"SpinBack AI log · {log_id()} · {kind}")
     return card

@@ -9,7 +9,7 @@ import logging
 import discord
 from discord import app_commands
 
-from spinback.ai import channel_knowledge
+from spinback.ai import ai_log, channel_knowledge
 from spinback.client import bot
 from spinback.commands.access import admin
 from spinback.ui.embeds import embed
@@ -56,14 +56,35 @@ class AiInfoModal(discord.ui.Modal, title="AI helper: server information"):
 async def ai_setup(i: discord.Interaction, enabled: bool):
     bot.database.set_ai_settings(i.guild.id, enabled=enabled, actor_id=i.user.id)
     bot.database.audit(i.guild.id, None, i.user.id, "ai_settings", json.dumps({"enabled": enabled}))
-    message = (
-        "✅ The AI helper is **on** for tickets."
-        if enabled
-        else "✅ The AI helper is **off**; tickets work as before."
-    )
-    if enabled and not bot.assistant.available:
+    if not enabled:
+        await i.response.send_message(
+            "✅ The AI helper is **off**; tickets work as before. Its log channel is kept.", ephemeral=True
+        )
+        return
+    await i.response.defer(ephemeral=True, thinking=True)
+    message = "✅ The AI helper is **on** for tickets."
+    channel = await ai_log.ensure_channel(i.guild, bot.database, actor_id=i.user.id)
+    if channel is not None:
+        message += f"\n📋 Everything it does is logged in {channel.mention} (staff only)."
+        await ai_log.post(
+            i.guild,
+            bot.database,
+            "ai_setup",
+            title="AI helper turned on",
+            lines=[
+                f"**By:** {i.user.mention}",
+                f"**Mocking the AI:** {_mock_timeout_line(i.guild)}",
+                "**Logged here:** replies, hand-overs, closes, warnings, timeouts, questions it couldn't answer and errors",
+            ],
+        )
+    else:
+        message += (
+            "\n⚠️ I couldn't create the AI log channel. Give the bot **Manage Channels** and run this again; "
+            "until then AI logs go to the ticket logs channel."
+        )
+    if not bot.assistant.available:
         message += "\n⚠️ It will stay quiet until the host adds a free `GROQ_API_KEY` in Railway Variables."
-    await i.response.send_message(message + "\nUse `/ai info` to tell it about your servers.", ephemeral=True)
+    await i.followup.send(message + "\nUse `/ai info` to tell it about your servers.", ephemeral=True)
 
 
 @ai_group.command(name="info", description="Tell the AI helper about your server")
@@ -110,13 +131,27 @@ async def _channels_line(guild: discord.Guild) -> str:
 
 
 def _mock_timeout_line(guild: discord.Guild) -> str:
+    warnings = bot.assistant.mock_warnings
     minutes = bot.assistant.mock_timeout_minutes
+    hours = bot.assistant.strike_hours
     if minutes <= 0:
-        return "mocking the AI: no timeout (AI_MOCK_TIMEOUT_MINUTES is 0)"
-    line = f"mocking the AI in a ticket: {minutes} min timeout"
+        return f"{warnings} warnings, no timeout (AI_MOCK_TIMEOUT_MINUTES is 0)"
+    line = (
+        f"{warnings} warnings, then a {minutes} min timeout (warnings expire after {hours} h)"
+        if warnings
+        else f"{minutes} min timeout at once"
+    )
     if not guild.me.guild_permissions.moderate_members:
         line += " ⚠️ give the bot **Timeout Members** so this works"
     return line
+
+
+def _log_line(guild: discord.Guild) -> str:
+    chosen = bot.database.ai_settings(guild.id).get("log_channel")
+    channel = guild.get_channel(chosen) if chosen else None
+    if channel is not None:
+        return channel.mention
+    return "➖ not created yet: run `/ai setup enabled:True` (logs go to the ticket logs channel until then)"
 
 
 @ai_group.command(name="status", description="Check the AI helper's setup")
@@ -134,7 +169,9 @@ async def ai_status(i: discord.Interaction):
         + f" · `{bot.assistant.model}`",
         f"**Replies per ticket:** up to {bot.assistant.settings.max_replies} before staff take over",
         f"**Server info:** {len(str(current['knowledge']))} characters saved (edit with `/ai info`)",
-        f"**Topic:** Rust only · {_mock_timeout_line(i.guild)}",
+        "**Topic:** Rust only",
+        f"**Mocking the AI:** {_mock_timeout_line(i.guild)}",
+        f"**AI log:** {_log_line(i.guild)}",
         f"**Reads your channels:** {await _channels_line(i.guild)}",
         f"**Rules from the RCE bot:** {await _rce_rules_line(i.guild)}",
     ]

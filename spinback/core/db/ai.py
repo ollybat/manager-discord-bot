@@ -62,9 +62,7 @@ class AIMixin:
             ).fetchone()
         return int(row["count"]) if row else 0
 
-    def add_ai_strike(
-        self, guild_id: int, user_id: int, hours: int = 24, now: datetime | None = None
-    ) -> int:
+    def add_ai_strike(self, guild_id: int, user_id: int, hours: int = 24, now: datetime | None = None) -> int:
         """Count one more mock of the AI and return the new total. A strike older than `hours` starts
         the count again, so an old joke never adds up with a new one."""
         now = now or utcnow()
