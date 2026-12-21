@@ -891,15 +891,20 @@ class TicketService:
             log.warning("Staff notification failed for ticket %s: %s", ticket_id, error)
             return False
 
-    async def transcript(self, channel: discord.TextChannel) -> str:
-        """Render a complete, oldest-first plain-text transcript for a ticket."""
+    async def transcript(
+        self, channel: discord.TextChannel, *, closed_by=None, reason: str | None = None
+    ) -> str:
+        """Render a complete, oldest-first plain-text transcript for a ticket.
+
+        closed_by and reason are passed while the ticket is being closed, so Final Status says who closed it.
+        """
         from spinback.tickets.transcript import render
 
         messages = [message async for message in channel.history(limit=None, oldest_first=True)]
 
         data = parse_ticket_topic(channel)
         ticket = self.db.ticket(data.get("id", str(channel.id)))
-        return await render(messages, channel, data, ticket)
+        return await render(messages, channel, data, ticket, closed_by=closed_by, reason=reason)
 
     async def request_feedback(self, owner: discord.Member | None, ticket_id: str) -> bool:
         """Privately ask the ticket owner to rate the support they received."""
@@ -1125,7 +1130,7 @@ class TicketService:
 
         upload_limit = int(getattr(guild, "filesize_limit", 10_000_000) or 10_000_000)
         try:
-            transcript_text = await self.transcript(channel)
+            transcript_text = await self.transcript(channel, closed_by=interaction.user, reason=reason)
         except discord.DiscordException:
             log.exception("Could not read transcript for ticket %s", row["ticket_id"])
             await _followup(
