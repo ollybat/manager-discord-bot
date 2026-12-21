@@ -11,6 +11,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from spinback.brand import emblem
 from spinback.client import bot, settings
 from spinback.commands import ai, community, info, moderation, player_hub, prefix, setup, staff, tickets
 from spinback.commands.access import StaffAccessError, _access_notice
@@ -67,9 +68,18 @@ async def on_command_error(ctx, error):
     await ctx.send("❌ That command failed. The details are in my logs.")
 
 
+_ready_once: set[str] = set()
+
+
 @bot.event
 async def on_ready():
     await bot.clear_stale_guild_command_copies()
+    if "rules" not in _ready_once:
+        # Once per start: get the small SpinBack logo emoji, then redraw every posted rules panel with it.
+        _ready_once.add("rules")
+        await emblem.ensure(bot)
+        for guild in bot.guilds:
+            await bot.rules.refresh_panel(guild)
 
 
 _anti_link_warning_cooldown = {}

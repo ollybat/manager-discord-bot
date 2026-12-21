@@ -6,7 +6,6 @@ from __future__ import annotations
 import discord
 from discord import app_commands
 
-from spinback.brand import logo
 from spinback.brand.identity import RULES_SECTIONS
 from spinback.client import bot
 from spinback.commands.access import admin, staff
@@ -129,8 +128,4 @@ async def rules_edit(i: discord.Interaction, section: app_commands.Choice[str]):
 @admin()
 @app_commands.guild_only()
 async def rules_preview(i: discord.Interaction):
-    await i.response.send_message(
-        view=bot.rules.panel(i.guild),
-        file=logo.logo_file(getattr(i.guild, "id", 0), bot.database),
-        ephemeral=True,
-    )
+    await i.response.send_message(view=bot.rules.panel(i.guild), ephemeral=True)

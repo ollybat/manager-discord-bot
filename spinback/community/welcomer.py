@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import logging
-import os
 
 import discord
 
 from spinback.brand import logo
-from spinback.brand.identity import BRAND_SHORT
+from spinback.brand.identity import BRAND_SHORT, WEBSITE_URL
 from spinback.core.database import Database
 from spinback.ui.embeds import embed
 
@@ -18,10 +17,6 @@ log = logging.getLogger(__name__)
 def ordinal(number: int) -> str:
     suffix = "th" if 10 <= number % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
     return f"{number}{suffix}"
-
-
-WEBSITE_URL = (os.getenv("SPINBACK_WEBSITE_URL", "").strip() or "https://spinback.up.railway.app").rstrip("/")
-"""The SpinBack website the welcome card links to; set SPINBACK_WEBSITE_URL in Railway to change it."""
 
 
 def _channel(config, key: str) -> int | None:

@@ -11,7 +11,7 @@ from typing import Any
 
 import discord
 
-from spinback.brand import logo
+from spinback.brand import emblem
 from spinback.brand.identity import (
     BRAND_FOOTER,
     RULES_DEFAULTS,
@@ -21,6 +21,8 @@ from spinback.brand.identity import (
     RULES_INTRO,
     RULES_SECTIONS,
     RULES_TITLE,
+    STORE_LINKS,
+    WEBSITE_URL,
 )
 from spinback.brand.theme import SKY
 from spinback.core.utils import rules_custom_id, server_emoji, utcnow
@@ -55,7 +57,9 @@ def resolved_emojis(service: RulesService, guild: Any = None) -> dict[str, str]:
         resolved[section] = (
             overrides.get(section) or server_emoji(guild, RULES_EMOJI_NAMES.get(section, ())) or fallback
         )
-    resolved["emblem"] = overrides.get("emblem") or server_emoji(guild, RULES_EMBLEM_NAMES)
+    resolved["emblem"] = (
+        overrides.get("emblem") or server_emoji(guild, RULES_EMBLEM_NAMES) or emblem.current()
+    )
     return resolved
 
 
@@ -90,12 +94,11 @@ def rules_panel_view(service: RulesService, guild: Any = None) -> discord.ui.Lay
                 accessory=_rules_button(service, section, label),
             )
         )
-    emblem = emojis.get("emblem", "")
-    footer_line = discord.ui.TextDisplay(
-        f"***{emblem} {RULES_FOOTER}***" if emblem else f"***{RULES_FOOTER}***"
+    # The small SpinBack mark sits inside the footer line as an emoji, not as a big picture beside it.
+    mark = emojis.get("emblem", "")
+    children.append(
+        discord.ui.TextDisplay(f"***{mark} {RULES_FOOTER}***" if mark else f"***{RULES_FOOTER}***")
     )
-    media = logo.guild_logo_url(getattr(guild, "id", 0), getattr(service, "database", None))
-    children.append(discord.ui.Section(footer_line, accessory=discord.ui.Thumbnail(media)))
     view.add_item(discord.ui.Container(*children, accent_colour=RULES_COLOUR))
     return view
 
@@ -146,7 +149,20 @@ async def _show_rules(service: RulesService, interaction: discord.Interaction, s
         return await _respond(interaction, "❌ The rules only open inside the server.", ephemeral=True)
     body, updated_at = service.text_with_meta(interaction.guild.id, section)
     emoji = resolved_emojis(service, interaction.guild).get(section)
-    await _respond(interaction, embed=rules_section_embed(section, body, updated_at, emoji), ephemeral=True)
+    extra: dict[str, Any] = {}
+    if section == "store":
+        extra["view"] = store_links_view()
+    await _respond(
+        interaction, embed=rules_section_embed(section, body, updated_at, emoji), ephemeral=True, **extra
+    )
+
+
+def store_links_view(website: str = WEBSITE_URL) -> discord.ui.View:
+    """Link buttons under the Store rules: the store itself, the Terms of Service and the Privacy Policy."""
+    view = discord.ui.View(timeout=None)
+    for label, icon, path in STORE_LINKS:
+        view.add_item(discord.ui.Button(label=label, emoji=icon, url=website + path))
+    return view
 
 
 class RulesEditModal(discord.ui.Modal):
@@ -230,7 +246,7 @@ class RulesService:
         await interaction.response.defer(ephemeral=True)
         await _delete_previous_panel(self.database, guild)
         try:
-            message = await channel.send(view=self.panel(guild), file=logo.logo_file(guild.id, self.database))
+            message = await channel.send(view=self.panel(guild))
         except discord.Forbidden:
             return await interaction.followup.send(
                 f"❌ I cannot post in {channel.mention}. Check View Channel and Send Messages, then try again.",
@@ -259,7 +275,8 @@ class RulesService:
             return False
         try:
             message = await channel.fetch_message(int(config["rules_message"]))
-            await message.edit(view=self.panel(guild), attachments=[logo.logo_file(guild.id, self.database)])
+            # attachments=[] drops the big logo picture older panels carried.
+            await message.edit(view=self.panel(guild), attachments=[])
         except (discord.Forbidden, discord.HTTPException, discord.NotFound):
             log.info("Could not refresh the rules panel in guild %s", guild.id, exc_info=True)
             return False

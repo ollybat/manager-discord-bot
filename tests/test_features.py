@@ -326,25 +326,29 @@ class SpinBackFeatureTests(unittest.TestCase):
         self.assertIn("All discord related rules.", texts[2])
         self.assertIn("**Game 🎮**", texts[3])
         self.assertIn("General in-game rules.", texts[3])
+        self.assertIn("**Store 💎**", texts[4])
+        self.assertIn("Official store rules.", texts[4])
         self.assertIn("Powered by SpinBack", texts[-1])
 
         separators = [item for item in walk if isinstance(item, discord.ui.Separator)]
         self.assertEqual(len(separators), 1)
         sections = [item for item in walk if isinstance(item, discord.ui.Section)]
-        self.assertEqual(len(sections), 3)
-        self.assertEqual(sections[-1].accessory.media.url, "attachment://spinback-logo.jpg")
+        self.assertEqual(len(sections), 3, "Discord, Game and Store, each with its button")
+        self.assertEqual(
+            [item for item in walk if isinstance(item, discord.ui.Thumbnail)], [], "no big picture"
+        )
         buttons = [item for item in walk if isinstance(item, discord.ui.Button)]
-        self.assertEqual([button.label for button in buttons], ["Discord", "Game"])
+        self.assertEqual([button.label for button in buttons], ["Discord", "Game", "Store"])
         self.assertEqual(
             [button.custom_id for button in buttons],
-            ["spinback:rules:discord", "spinback:rules:game"],
+            ["spinback:rules:discord", "spinback:rules:game", "spinback:rules:store"],
         )
         for button in buttons:
             self.assertIsNotNone(button.callback)
         footer = view.children[0].children[-1]
-        self.assertIsInstance(footer, discord.ui.Section)
-        self.assertIsInstance(footer.children[0], discord.ui.TextDisplay)
-        self.assertEqual(footer.accessory.media.url, "attachment://spinback-logo.jpg")
+        self.assertIsInstance(
+            footer, discord.ui.TextDisplay, "the footer is one line of text with the small logo"
+        )
         self.assertIsInstance(view.children[0].children[0], discord.ui.TextDisplay)
 
     def test_rules_storage_defaults_and_service_reads(self):
@@ -410,7 +414,8 @@ class SpinBackFeatureTests(unittest.TestCase):
             view = rules_panel_view(service)
             buttons = [item for item in view.walk_children() if isinstance(item, discord.ui.Button)]
             self.assertEqual(
-                [item.custom_id for item in buttons], ["spinback:rules:discord", "spinback:rules:game"]
+                [item.custom_id for item in buttons],
+                ["spinback:rules:discord", "spinback:rules:game", "spinback:rules:store"],
             )
 
             class Recorder:
@@ -758,13 +763,11 @@ class SpinBackFeatureTests(unittest.TestCase):
             uploaded_ticket = ticket_embed("general", "EU", "Detail: x", guild_id=8, database=database)
             self.assertEqual(uploaded_ticket.thumbnail.url, "attachment://spinback-logo.png")
 
-    def test_rules_panel_uses_the_server_logo(self):
-        from spinback.community.rules import RulesService, rules_panel_view
+    def test_rules_panel_footer_uses_the_small_emblem_emoji(self):
+        from spinback.brand import emblem
+        from spinback.community.rules import RulesService, rules_panel_view, store_links_view
 
         class FakeDatabase:
-            def __init__(self, row=None):
-                self.row = row
-
             def rule_text(self, guild_id, section):
                 return None
 
@@ -774,21 +777,61 @@ class SpinBackFeatureTests(unittest.TestCase):
             def rules_emojis(self, guild_id):
                 return {}
 
-            def guild_logo(self, guild_id):
-                return self.row
-
         guild = SimpleNamespace(id=11, emojis=[])
-        default_view = rules_panel_view(RulesService(FakeDatabase()), guild)
-        thumbs = [item for item in default_view.walk_children() if isinstance(item, discord.ui.Thumbnail)]
-        self.assertEqual([item.media.url for item in thumbs], ["attachment://spinback-logo.jpg"])
-        row = {
-            "logo": b"\x89PNG\r\n\x1a\n" + b"mine-picture",
-            "filename": "spinback-logo.png",
-            "content_type": "image/png",
-        }
-        uploaded_view = rules_panel_view(RulesService(FakeDatabase(row)), guild)
-        thumbs = [item for item in uploaded_view.walk_children() if isinstance(item, discord.ui.Thumbnail)]
-        self.assertEqual([item.media.url for item in thumbs], ["attachment://spinback-logo.png"])
+        self.assertTrue(emblem.EMBLEM_PATH.read_bytes().startswith(b"GIF8"))
+        self.assertLess(emblem.EMBLEM_PATH.stat().st_size, 256 * 1024, "Discord emojis must be under 256 KB")
+        emblem.set_current("<a:spinback_emblem:42>")
+        try:
+            view = rules_panel_view(RulesService(FakeDatabase()), guild)
+            footer = view.children[0].children[-1]
+            self.assertEqual(footer.content, "***<a:spinback_emblem:42> Powered by SpinBack***")
+            self.assertEqual([i for i in view.walk_children() if isinstance(i, discord.ui.Thumbnail)], [])
+        finally:
+            emblem.set_current("")
+
+        links = store_links_view("https://example.test")
+        self.assertEqual(
+            [(b.label, b.url) for b in links.children],
+            [
+                ("Store", "https://example.test/store"),
+                ("Terms", "https://example.test/terms"),
+                ("Privacy", "https://example.test/privacy"),
+            ],
+        )
+
+    def test_emblem_is_found_or_uploaded_once_and_never_raises(self):
+        from spinback.brand import emblem
+
+        class Client:
+            def __init__(self, existing):
+                self.existing = existing
+                self.created = []
+
+            async def fetch_application_emojis(self):
+                return self.existing
+
+            async def create_application_emoji(self, *, name, image):
+                self.created.append((name, len(image)))
+                return "<a:spinback_emblem:7>"
+
+        try:
+            existing = type("Emoji", (), {"name": "spinback_emblem", "__str__": lambda self: "<a:x:1>"})()
+            found = Client([existing])
+            self.assertEqual(asyncio.run(emblem.ensure(found)), "<a:x:1>")
+            self.assertEqual(found.created, [])
+
+            fresh = Client([])
+            self.assertEqual(asyncio.run(emblem.ensure(fresh)), "<a:spinback_emblem:7>")
+            self.assertEqual(fresh.created[0][0], "spinback_emblem")
+
+            class Broken:
+                async def fetch_application_emojis(self):
+                    raise RuntimeError("Discord is down")
+
+            emblem.set_current("")
+            self.assertEqual(asyncio.run(emblem.ensure(Broken())), "")
+        finally:
+            emblem.set_current("")
 
     def test_setup_logo_is_guided_and_documented(self):
         import spinback.bot as bot_module
