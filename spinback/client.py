@@ -62,12 +62,14 @@ log = logging.getLogger("spinback-manager")
 
 
 def member_status(guilds) -> str:
-    """The bot's status: members across its servers, not counting bots where Discord says who they are."""
-    total = 0
+    """The bot's status, like "👥 3,253 ⭐ 12 🌐 1": members (not counting bots where Discord says who they are),
+    server boosts, and how many servers the bot is in."""
+    total = boosts = 0
     for guild in guilds:
         humans = [m for m in getattr(guild, "members", []) if not m.bot]
-        total += len(humans) if humans else (guild.member_count or 0)
-    return f"{total:,} SpinBack members"
+        total += len(humans) if humans else (getattr(guild, "member_count", 0) or 0)
+        boosts += getattr(guild, "premium_subscription_count", 0) or 0
+    return f"👥 {total:,} ⭐ {boosts:,} 🌐 {len(guilds):,}"
 
 
 intents = discord.Intents.default()
@@ -336,7 +338,7 @@ class SpinBackBot(commands.Bot):
 
     @tasks.loop(minutes=10)
     async def member_status_loop(self):
-        """Show the member count as the bot's status, like "3,511 SpinBack members"."""
+        """Show members, boosts and servers as the bot's status, like "👥 3,253 ⭐ 12 🌐 1"."""
         try:
             await self.change_presence(activity=discord.CustomActivity(name=member_status(self.guilds)))
         except Exception:
