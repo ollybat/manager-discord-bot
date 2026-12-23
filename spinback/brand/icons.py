@@ -287,6 +287,20 @@ def dress(components: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return components
 
 
+_ICON = re.compile(r"<a?:sb_(\w+):\d+>")
+_PIECES = {name: "▱" if name.endswith("0") else "▰" for name in BAR}
+
+
+def plain(words: str) -> str:
+    """The other way round: ordinary emoji for the icons of either SpinBack bot, for a text file or the AI."""
+
+    def emoji(found: re.Match[str]) -> str:
+        name = found.group(1)
+        return _PIECES.get(name) or ICONS.get(name.removesuffix("_w"), "").split(" ")[0]
+
+    return _ICON.sub(emoji, words)
+
+
 async def ensure(client: Any) -> None:
     """Puts the missing icons on Discord. That happens once: at every later start they are already there."""
     ids: dict[str, int] = {}

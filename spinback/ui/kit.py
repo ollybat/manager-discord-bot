@@ -237,6 +237,16 @@ def picture(url: str, description: str = "") -> discord.ui.MediaGallery:
     return discord.ui.MediaGallery(discord.MediaGalleryItem(url, description=clip(description, 1024) or None))
 
 
+def pictures(*urls: str) -> discord.ui.MediaGallery | None:
+    """Up to ten pictures or clips beside each other."""
+    return discord.ui.MediaGallery(*map(discord.MediaGalleryItem, urls[:10])) if urls else None
+
+
+def file(name: str) -> discord.ui.File:
+    """A file that is sent along with the card, by its name."""
+    return discord.ui.File(f"attachment://{name}")
+
+
 def banner(name: str, heading: str | None, *, plain: bool = False) -> discord.ui.Item | None:
     """The banner called `name`, or the heading in words when the website doesn't have it.
 
@@ -276,7 +286,7 @@ def _flat(parts: Iterable[Any]) -> Iterable[discord.ui.Item]:
 def _fit(parts: list[discord.ui.Item]) -> None:
     """Discord takes 4000 letters in one message: the longest blocks are shortened first."""
     texts = [t for part in parts for t in _texts(part)]
-    over = sum(len(t.content) for t in texts) + len(BRAND_LINE) - MAX_TEXT
+    over = sum(len(t.content) for t in texts) - MAX_TEXT
     for t in sorted(texts, key=lambda t: -len(t.content)):
         if over <= 0:
             return
@@ -300,7 +310,8 @@ class Card(discord.ui.LayoutView):
     """One message: Card("## Heading", "words", kit.row(kit.button("Save", save))).
 
     A part is words, a block from this file, a list of those, or None (skipped). `only` is the id of the one person who
-    may use its buttons. `timeout` is how long the buttons work, in seconds; None is for ever.
+    may use its buttons. `timeout` is how long the buttons work, in seconds; None is for ever. `signed` is off for one
+    of many answers in a chat, which would repeat the brand every time.
     """
 
     def __init__(
@@ -309,19 +320,14 @@ class Card(discord.ui.LayoutView):
         colour: discord.Colour = BLUE,
         timeout: float | None = STAY,
         only: int | None = None,
+        signed: bool = True,
     ) -> None:
         super().__init__(timeout=timeout)
         self.only = only
-        self.show(*parts, colour=colour)
-        _open.add(self)
-
-    def show(self, *parts: Any, colour: discord.Colour = BLUE) -> Card:
-        """Puts these parts on the card in place of what was there."""
-        inside = list(_flat(parts))
+        inside = list(_flat((*parts, BRAND_LINE if signed else None)))
         _fit(inside)
-        self.clear_items()
-        self.add_item(discord.ui.Container(*inside, text(BRAND_LINE), accent_colour=colour))
-        return self
+        self.add_item(discord.ui.Container(*inside, accent_colour=colour))
+        _open.add(self)
 
     def to_components(self) -> list[dict[str, Any]]:
         return icons.dress(super().to_components())
@@ -396,7 +402,10 @@ async def out_of_date(interaction: Any) -> None:
     """Answers a press on a button that nothing listens to any more, where Discord would say "interaction failed"."""
     if interaction.type is not discord.InteractionType.component:
         return
-    if is_open((interaction.data or {}).get("custom_id", "")) or interaction.response.is_done():
+    pressed = (interaction.data or {}).get("custom_id", "")
+    kept = getattr(getattr(interaction, "client", None), "persistent_views", ())
+    always = (getattr(item, "custom_id", None) for view in kept for item in view.walk_children())
+    if is_open(pressed) or pressed in always or interaction.response.is_done():
         return
     try:
         await answer(

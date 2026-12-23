@@ -5,9 +5,11 @@ from types import SimpleNamespace
 from unittest import mock
 
 import discord
+from discord.components import _component_factory as _component
 
 import cards
 from spinback.brand import banners, icons
+from spinback.core.reading import said
 from spinback.ui import kit
 
 
@@ -23,6 +25,15 @@ class CardTests(unittest.IsolatedAsyncioTestCase):
             "nothing for None or a row without buttons",
         )
         self.assertTrue(card.has_components_v2())
+
+    def test_a_chat_answer_goes_without_the_brand_line(self):
+        card = kit.Card("Hi", signed=False)
+        self.assertEqual(cards.words(card), "Hi")
+
+    def test_a_file_is_shown_on_the_card(self):
+        card = kit.Card("Here you go", kit.file("ticket.txt"))
+        part = card.to_components()[0]["components"][1]
+        self.assertEqual((part["type"], part["file"]["url"]), (13, "attachment://ticket.txt"))
 
     async def test_a_button_runs_what_it_was_given(self):
         pressed = []
@@ -243,6 +254,34 @@ class IconTests(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs("spinback.brand.icons", "WARNING"):
             await icons.ensure(client)
         self.assertIn("✅ Saved", cards.words(kit.Card("✅ Saved")))
+
+
+class ReadingTests(unittest.TestCase):
+    """What a message says, for the AI and for the transcript (spinback/core/reading.py)."""
+
+    def setUp(self):
+        self.addCleanup(icons.use, {})
+
+    @staticmethod
+    def message(card=None, content="", embeds=()):
+        parts = [_component(part) for part in card.to_components()] if card is not None else []
+        return SimpleNamespace(content=content, embeds=list(embeds), components=parts)
+
+    def test_a_card_is_read_without_the_brand_line_and_with_ordinary_emoji(self):
+        icons.use({"sb_ok": 11, "sb_bar_l": 1, "sb_bar_m0": 2, "sb_bar_r0": 3})
+        card = kit.Card(
+            "## Billing", kit.setting("Handled by", "✅ <@5>", kit.button("Claim")), kit.bar(1, 3, 3)
+        )
+        self.assertIn("<:sb_ok:11>", cards.words(card))
+        self.assertEqual(said(self.message(card)), "## Billing\n**Handled by**\n✅ <@5>\n▰▱▱")
+
+    def test_plain_words_and_embeds_are_read_too(self):
+        box = discord.Embed(title="Wipe", description="Friday")
+        box.add_field(name="Time", value="20:00")
+        self.assertEqual(
+            said(self.message(content="Hello", embeds=[box])), "Hello\nWipe\nFriday\nTime: 20:00"
+        )
+        self.assertEqual(said(SimpleNamespace(content=None)), "")
 
 
 class BannerTests(unittest.IsolatedAsyncioTestCase):

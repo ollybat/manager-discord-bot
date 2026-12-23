@@ -11,7 +11,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from spinback.brand import emblem
+from spinback.brand import emblem, icons
 from spinback.client import bot, settings
 from spinback.commands import ai, community, info, moderation, player_hub, prefix, setup, staff, tickets
 from spinback.commands.access import StaffAccessError, _access_notice
@@ -29,6 +29,7 @@ from spinback.core.utils import (
     safe_json_list,
 )
 from spinback.tickets.service import bot_was_tagged
+from spinback.ui import kit
 from spinback.ui.embeds import embed
 
 log = logging.getLogger("spinback-manager")
@@ -76,12 +77,20 @@ _ready_once: set[str] = set()
 async def on_ready():
     await bot.clear_stale_guild_command_copies()
     if "rules" not in _ready_once:
-        # Once per start: newly written rules, the small SpinBack logo emoji, then every posted rules panel again.
+        # Once per start: the bot's own icons (only the first start ever puts them on Discord), newly written rules,
+        # then every posted rules panel again.
         _ready_once.add("rules")
         await emblem.ensure(bot)
+        await icons.ensure(bot)
         for guild in bot.guilds:
             bot.rules.apply_updates(guild.id)
             await bot.rules.refresh_panel(guild)
+
+
+@bot.event
+async def on_interaction(interaction: discord.Interaction):
+    """Cards and buttons answer by themselves; this one is for a button that nothing listens to any more."""
+    await kit.out_of_date(interaction)
 
 
 _anti_link_warning_cooldown = {}

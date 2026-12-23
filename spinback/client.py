@@ -15,6 +15,7 @@ from discord.ext import commands, tasks
 from spinback.ai import providers as ai_providers
 from spinback.ai.actions import AiActionView
 from spinback.ai.assistant import AssistantReplyView, TicketAssistant
+from spinback.brand import banners
 from spinback.commands.general import (
     register_commands,
 )
@@ -200,6 +201,7 @@ class SpinBackBot(commands.Bot):
                 lambda row=row: SuggestionVoteView(self.suggestions, row["suggestion_id"])
             )
         self.add_persistent_view(lambda: self.rules.panel())
+        self.banner_loop.start()
         self.refresh_panels.start()
         self.inactivity_loop.start()
         self.poll_expiration_loop.start()
@@ -334,6 +336,14 @@ class SpinBackBot(commands.Bot):
             log.warning(
                 "Panel refresh encountered a Discord error for guild %s; will retry next cycle", guild.id
             )
+
+    @tasks.loop(hours=1)
+    async def banner_loop(self):
+        """Ask the website which banners it has, and which holiday they are dressed for."""
+        try:
+            await banners.refresh()
+        except Exception:
+            log.exception("Could not read the banners")
 
     @tasks.loop(minutes=10)
     async def member_status_loop(self):
