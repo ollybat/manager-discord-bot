@@ -193,6 +193,23 @@ class CardTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(got, [("i", {"why": "other", "more": "Sent \n again", "files": [picture]})])
 
+    async def test_whoever_asks_for_something_impossible_hears_why(self):
+        async def refuse(*_anything):
+            raise kit.Refused(
+                "Not a ticket", "Use this in a ticket.", kit.row(kit.link("Support", "https://x.example"))
+            )
+
+        card, press = kit.Card(kit.row(kit.button("Go", refuse))), cards.Press()
+        await card.on_error(press, kit.Refused("Not a ticket", "Use this in a ticket."), None)
+        self.assertEqual(
+            press.words(), "### ❌ Not a ticket\nUse this in a ticket.\n-# ***Powered by SpinBack***"
+        )
+        form, press = kit.Form("x", refuse, a=kit.field("a")), cards.Press()
+        with self.assertRaises(kit.Refused) as raised:
+            await form.on_submit(press)
+        await form.on_error(press, raised.exception)
+        self.assertEqual(cards.labels(press.answers[0]["view"]), ["Support"])
+
     async def test_a_form_that_breaks_says_so(self):
         async def broken(_interaction, _answers):
             raise RuntimeError("no")

@@ -348,20 +348,30 @@ class Card(discord.ui.LayoutView):
         return False
 
     async def on_error(self, interaction: discord.Interaction, error: Exception, item: Any) -> None:
-        log.error(
-            "The button %r failed",
-            getattr(item, "label", None) or getattr(item, "custom_id", item),
-            exc_info=error,
-        )
-        await _broke(interaction)
+        name = getattr(item, "label", None) or getattr(item, "custom_id", item)
+        await _failed(interaction, error, f"The button {name!r}")
 
 
-async def _broke(interaction: discord.Interaction) -> None:
+class Refused(Exception):
+    """Something can't be done: what, and what to do about it. Whoever asked gets to read it, wherever it is raised in
+    a command, a button or a form."""
+
+    def __init__(self, title: str, more: str = "", *extra: Any, kind: str = "error") -> None:
+        super().__init__(title)
+        self.title, self.more, self.extra, self.kind = title, more, extra, kind
+
+    def card(self) -> Card:
+        return notice(self.kind, self.title, self.more, *self.extra)
+
+
+async def _failed(interaction: discord.Interaction, error: Exception, what: str) -> None:
+    if isinstance(error, Refused):
+        card = error.card()
+    else:
+        log.error("%s failed", what, exc_info=error)
+        card = notice("error", "That didn't work", "Something went wrong on our side. Try again in a minute.")
     try:
-        await answer(
-            interaction,
-            notice("error", "That didn't work", "Something went wrong on our side. Try again in a minute."),
-        )
+        await answer(interaction, card)
     except discord.DiscordException:
         log.debug("Could not say that something failed", exc_info=True)
 
@@ -447,8 +457,7 @@ class Form(discord.ui.Modal):
             await self.sent(interaction, self.answers())
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
-        log.error("The form %r failed", self.title, exc_info=error)
-        await _broke(interaction)
+        await _failed(interaction, error, f"The form {self.title!r}")
 
 
 def is_open(custom_id: str) -> bool:

@@ -1,0 +1,155 @@
+"""The private panels with pages (spinback/ui/panel.py) and work in the background (spinback/core/background.py)."""
+
+import asyncio
+import unittest
+
+import cards
+from spinback.core import background
+from spinback.ui import kit
+from spinback.ui.panel import Panel
+
+
+class Counter(Panel):
+    """A panel with a number on it."""
+
+    def __init__(self):
+        super().__init__()
+        self.number = 0
+
+    def home(self):
+        return self.card(
+            "## Counter",
+            f"It is {self.number}.",
+            [
+                kit.row(
+                    kit.button("One more", self.do(self.add)),
+                    kit.button("Fewer", self.do(self.refuse)),
+                    kit.button("Settings", self.go(self.settings)),
+                    kit.button("Slow", self.do(self.add, busy="Counting")),
+                    kit.button("Type it", self.ask(self.form)),
+                ),
+                kit.row(
+                    kit.button(
+                        "Reset", self.sure("Back to zero?", "The number is gone then.", "Reset", self.reset)
+                    )
+                ),
+            ],
+        )
+
+    async def settings(self):
+        return self.card("## Settings", self.back())
+
+    def form(self):
+        return kit.Form("Type it", self.do(self.typed), number=kit.field("Number"))
+
+    async def add(self, _interaction):
+        self.number += 1
+        return kit.done("One more")
+
+    async def typed(self, _interaction, answers):
+        self.number = int(answers["number"])
+
+    async def reset(self, _interaction):
+        self.number = 0
+        return kit.done("Back to zero")
+
+    async def refuse(self, _interaction):
+        raise kit.Refused("Not below zero", "Add some first.")
+
+
+class PanelTests(unittest.IsolatedAsyncioTestCase):
+    async def opened(self):
+        panel, press = Counter(), cards.Press()
+        await panel.show(press)
+        self.card = press.response.sent[0]["view"]
+        self.assertTrue(press.response.sent[0]["ephemeral"])
+        return panel
+
+    async def press(self, label):
+        """Presses a button on the panel and gives back everything it changed into."""
+        press = cards.Press()
+        await cards.press(self.card, label, press)
+        self.assertEqual((press.response.sent, press.followups), ([], []), "the same message changes")
+        if press.response.edits:
+            self.card = press.response.edits[-1]["view"]
+        return press
+
+    async def test_it_opens_as_a_private_answer_and_then_changes_itself(self):
+        await self.opened()
+        self.assertIn("It is 0.", cards.words(self.card))
+        await self.press("One more")
+        self.assertIn("## Counter\n✅ **One more**\nIt is 1.", cards.words(self.card))
+        await self.press("Settings")
+        self.assertNotIn("One more", cards.words(self.card), "what happened is said once")
+        await self.press("Back")
+        self.assertIn("It is 1.", cards.words(self.card))
+
+    async def test_what_cannot_be_done_is_said_on_the_panel(self):
+        await self.opened()
+        await self.press("Fewer")
+        self.assertIn("## Counter\n⚠️ **Not below zero** Add some first.\nIt is 0.", cards.words(self.card))
+
+    async def test_slow_work_says_so_first(self):
+        await self.opened()
+        press = await self.press("Slow")
+        first, then = press.response.edits
+        self.assertIn("⏳ Counting", cards.words(first["view"]))
+        self.assertIn("It is 1.", cards.words(then["view"]))
+
+    async def test_a_form_comes_back_to_the_page(self):
+        await self.opened()
+        press = await self.press("Type it")
+        sent = cards.Press()
+        await cards.submit(press.response.modal, {"Number": "7"}, sent)
+        self.assertIn("It is 7.", sent.words())
+
+    async def test_what_cannot_be_undone_asks_first(self):
+        panel = await self.opened()
+        panel.number = 3
+        await self.press("Reset")
+        self.assertIn("Back to zero?", cards.words(self.card))
+        self.assertEqual(cards.labels(self.card), ["Reset", "Back"])
+        self.assertEqual(panel.number, 3)
+        await self.press("Reset")
+        self.assertIn("✅ **Back to zero**\nIt is 0.", cards.words(self.card))
+
+    async def test_a_page_that_cannot_be_shown_says_why(self):
+        class Closed(Panel):
+            def home(self):
+                raise kit.Refused("This ticket is closed")
+
+        press = cards.Press()
+        await Closed().show(press)
+        self.assertIn("### ❌ This ticket is closed", press.words())
+
+
+class BackgroundTests(unittest.IsolatedAsyncioTestCase):
+    async def test_work_goes_on_after_the_answer(self):
+        done = []
+
+        async def work():
+            await asyncio.sleep(0.01)
+            done.append(1)
+
+        background.later(work())
+        self.assertEqual(done, [])
+        await background.settled()
+        self.assertEqual(done, [1])
+
+    async def test_what_goes_wrong_is_written_down(self):
+        async def broken():
+            raise RuntimeError("no")
+
+        with self.assertLogs("spinback.core.background", "ERROR"):
+            background.later(broken(), "the reminder")
+            await background.settled()
+
+    def test_without_a_running_bot_nothing_happens(self):
+        async def work():
+            self.fail("nobody can run this")
+
+        background.later(work())
+
+
+if __name__ == "__main__":
+    unittest.main()

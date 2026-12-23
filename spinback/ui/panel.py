@@ -1,0 +1,116 @@
+"""A private panel with pages: every press changes the same message.
+
+A page is a method that gives back a card (built with `self.card`). Its buttons say what they do:
+
+    self.go(self.settings)                  opens another page
+    self.do(self.save)                      runs `save(interaction, …)`, then shows the page again with what it said
+    self.ask(self.form)                     opens a form
+    self.sure("Sure?", "…", "Delete", work) asks first, then runs `work`
+"""
+
+from __future__ import annotations
+
+import inspect
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import discord
+
+from spinback.brand.theme import BLUE
+from spinback.ui import kit
+from spinback.ui.kit import Card, Refused
+
+Page = Callable[[], Card | Awaitable[Card]]
+Work = Callable[..., Awaitable[str | None]]
+Press = Callable[..., Awaitable[None]]
+
+
+class Panel:
+    """Starts on `home`. Show it with `await panel.show(interaction)`, as the answer to a command or a press."""
+
+    def __init__(self) -> None:
+        self.page: Page = self.home
+        self.flash = ""
+        self.shown = False
+
+    def home(self) -> Card | Awaitable[Card]:
+        raise NotImplementedError
+
+    def card(self, heading: str, *parts: Any, colour: discord.Colour = BLUE) -> Card:
+        """A page: its heading, what the last press did, and the rest."""
+        said, self.flash = self.flash, ""
+        return Card(f"{heading}\n{said}" if said else heading, *parts, colour=colour)
+
+    async def show(self, interaction: Any, page: Page | None = None) -> None:
+        """Shows this page, or the present one again. The first time it is a private message of its own."""
+        self.page = page or self.page
+        try:
+            card = self.page()
+            card = await card if inspect.isawaitable(card) else card
+        except Refused as no:
+            card = no.card()
+        await self._put(interaction, card)
+
+    async def _put(self, interaction: Any, card: Card) -> None:
+        if self.shown:
+            await kit.redraw(interaction, card)
+        else:
+            self.shown = True
+            await kit.answer(interaction, card)
+
+    # ---------------------------------------------------------------- what a button does
+
+    def go(self, page: Page) -> Press:
+        async def pressed(interaction: Any, *_values: Any) -> None:
+            await self.show(interaction, page)
+
+        return pressed
+
+    def do(self, work: Work, then: Page | None = None, *, busy: str = "") -> Press:
+        """`work` gets the interaction and, from a menu or a form, what was picked or typed. It gives back the line to
+        put on the page (kit.done) or raises kit.Refused. `busy` is shown at once when it takes longer than a moment."""
+
+        async def pressed(interaction: Any, *values: Any) -> None:
+            if busy:
+                await self._put(interaction, Card(f"⏳ {busy}", signed=False))
+            page = then
+            try:
+                self.flash = await work(interaction, *values) or ""
+            except Refused as no:
+                self.flash = kit.problem(no.title, no.more)
+                page = None
+            await self.show(interaction, page)
+
+        return pressed
+
+    def ask(self, build: Callable[[], discord.ui.Modal]) -> Press:
+        async def pressed(interaction: Any, *_values: Any) -> None:
+            await interaction.response.send_modal(build())
+
+        return pressed
+
+    def sure(self, question: str, words: str, label: str, work: Work, then: Page | None = None) -> Press:
+        """For what can't be undone."""
+
+        async def pressed(interaction: Any, *_values: Any) -> None:
+            before = self.page
+
+            def page() -> Card:
+                return self.card(
+                    f"### {question}",
+                    words,
+                    kit.row(
+                        kit.button(label, self.do(work, then or before), style="red"),
+                        kit.button("Back", self.go(before), emoji="↩️"),
+                    ),
+                )
+
+            await self.show(interaction, page)
+
+        return pressed
+
+    def back(self, page: Page | None = None) -> discord.ui.ActionRow:
+        return kit.row(self.back_button(page))
+
+    def back_button(self, page: Page | None = None) -> kit.Button:
+        return kit.button("Back", self.go(page or self.home), emoji="↩️")
