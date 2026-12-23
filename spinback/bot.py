@@ -20,6 +20,7 @@ from spinback.commands.general import (
     OwnerOnlyError,
 )
 from spinback.community.welcomer import send_welcome
+from spinback.core import snapshots
 from spinback.core.utils import (
     ANTI_LINK_STRIKE_WINDOW_SECONDS,
     ANTI_LINK_STRIKES,
@@ -407,6 +408,10 @@ async def on_app_command_error(i, error):
 def run():
     if not settings.token:
         raise RuntimeError("DISCORD_TOKEN is missing. Copy .env.example to .env and set it outside Discord.")
+    snapshots.restore_if_needed(bot.database, bot.offsite)
+    # Answers the host's health check and public domain. It starts before Discord, so a deploy is judged on whether
+    # this version starts, not on whether Discord is having a bad moment. The bot never depends on it.
+    bot.health_server.start()
     bot.run(settings.token, log_handler=None)
 
 

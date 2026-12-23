@@ -115,6 +115,7 @@ async def backup_command(i: discord.Interaction):
         if kept
         else "Nightly copies on the volume: none yet (the first is made within an hour of starting)."
     )
+    note += "\n-# " + bot.offsite.note()
     if upload is None:
         await i.followup.send(
             "⚠️ The database is too big to send through Discord (over 9 MB compressed). " + note,

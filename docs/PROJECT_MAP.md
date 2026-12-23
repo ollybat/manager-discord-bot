@@ -101,7 +101,8 @@ Imports only go one way: command modules import the bot from `client.py`, and `c
 - `spinback/core/health.py`: Optional read-only status endpoint for hosted deployments.
 - `spinback/core/postgres.py`: Optional PostgreSQL adapter helpers.
 - `spinback/core/rce.py`: Link to the SpinBack RCE bot: who is this Discord member in game?
-- `spinback/core/snapshots.py`: Nightly copies of the bot's database, kept next to it on the Railway volume.
+- `spinback/core/bucket.py`: Small client for Railway's file storage (S3 API), standard library only.
+- `spinback/core/snapshots.py`: Nightly copies of the bot's database, on the Railway volume and in a Railway bucket, and putting one back.
 - `spinback/core/utils.py`: Shared ticket metadata, time, naming, and access-control helpers.
 
 ### Around the package
