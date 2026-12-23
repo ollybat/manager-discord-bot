@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import weakref
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from typing import Any
@@ -363,6 +364,11 @@ class Refused(Exception):
     def card(self) -> Card:
         return notice(self.kind, self.title, self.more, *self.extra)
 
+    def line(self) -> str:
+        """The same as one line, for on top of a panel."""
+        emoji = "ℹ️" if self.kind == "info" else "⚠️"
+        return f"{emoji} **{self.title}**" + (f" {self.more}" if self.more else "")
+
 
 async def _failed(interaction: discord.Interaction, error: Exception, what: str) -> None:
     if isinstance(error, Refused):
@@ -530,17 +536,31 @@ async def replace(message: Any, card: Card, **more: Any) -> Any:
     return await message.edit(**{**_over(message), "view": card, **more})
 
 
-async def take_buttons_off(message: Any) -> None:
-    """The same message without the buttons under it, once they have done their job."""
+class _Posted(discord.ui.LayoutView):
+    """A card that is on Discord already, read back to change something small on it."""
+
+    def to_components(self) -> list[dict[str, Any]]:
+        return icons.dress(super().to_components())
+
+
+async def take_buttons_off(message: Any, words: str = "") -> None:
+    """The same message without the buttons under it, once they have done their job. `words` come in their place."""
     if message is None:
         return
     view = None
     if getattr(getattr(message, "flags", None), "components_v2", False):
-        view = discord.ui.LayoutView.from_message(message, timeout=None)
-        for item in list(view.walk_children()):
-            if isinstance(item, discord.ui.ActionRow):
-                item.parent.remove_item(item)
-            elif isinstance(item, discord.ui.Button):  # one beside words: those need something beside them
+        view = _Posted.from_message(message, timeout=None)
+        for box in [part for part in view.children if isinstance(part, discord.ui.Container)]:
+            parts = box.children
+            box.clear_items()
+            for part in parts:
+                if not isinstance(part, discord.ui.ActionRow):
+                    box.add_item(part)
+                elif words:
+                    box.add_item(text(words))
+                    words = ""
+        for item in view.walk_children():
+            if isinstance(item, discord.ui.Button):  # one beside words: those need something beside them
                 item.disabled = True
     try:
         await message.edit(view=view)
@@ -583,9 +603,19 @@ def code(words: Any) -> str:
     return "`" + str(words).replace("`", "ˋ") + "`"
 
 
+def quote(words: Any) -> str:
+    """Somebody's words with a line in front of them."""
+    return "\n".join(f"> {line}" for line in str(words).splitlines())
+
+
 def escape(words: Any) -> str:
     """Somebody's own words, so that a star or a line in a name doesn't change how it looks."""
     return discord.utils.escape_markdown(str(words))
+
+
+def unescape(words: Any) -> str:
+    """Words from a card as somebody wrote them: the other way round."""
+    return re.sub(r"\\([^\w\s])", r"\1", str(words))
 
 
 def bar(part: float, whole: float, size: int = 12) -> str:

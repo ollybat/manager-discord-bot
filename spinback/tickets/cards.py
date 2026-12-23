@@ -6,6 +6,7 @@ Only looks. The code that sends these is in panel.py, service.py, tools.py and p
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable, Sequence
 from datetime import datetime
@@ -13,11 +14,20 @@ from typing import Any
 
 import discord
 
-from spinback.brand.theme import BLUE, MUTED, SKY
+from spinback.ai.player_memory import RECENT_DAYS, PlayerHistory
+from spinback.brand.theme import BLUE, CYAN, MUTED, NAVY, SKY
 from spinback.core.utils import DEFAULT_PRIORITY, PRIORITY_LABELS, issue_name, region_display, utcnow
 from spinback.staff.stats import MONTH_WINDOW_DAYS, RECENT_WINDOW_DAYS, TicketStats, parse_time, row_value
 from spinback.ui import kit
 from spinback.ui.kit import Card
+
+HANDOVER = "The AI helper asks for a person"
+"""Over the message in which the AI helper calls staff. The saved chat looks for it."""
+
+AI_NAME = "🤖 **AI helper**"
+WELCOME = "Only you and staff can see this channel."
+FROM_THE_FORM = "Added to the form"
+"""What the AI helper and the saved chat recognise its answers, a ticket's first card and the player's files by."""
 
 TOPICS = (
     ("ingame", "🎮", "In-game", "Raids, reports, bugs, teleports"),
@@ -135,7 +145,7 @@ def ticket_card(
     address of the server's own picture, `buttons` the rows under it.
     """
     welcome = (
-        f"## {heading(row['issue'])}\n<@{row['owner_id']}>, welcome! Only you and staff can see this channel. "
+        f"## {heading(row['issue'])}\n<@{row['owner_id']}>, welcome! {WELCOME} "
         "Add screenshots or clips here, they help us sort it faster."
     )
     form = "\n".join(
@@ -175,9 +185,51 @@ def note(words: str, *parts: Any, colour: discord.Colour = BLUE, timeout: float 
     return Card(words, *parts, colour=colour, timeout=timeout, signed=False)
 
 
-def queue_card(position: int, waiting: int, typical_minutes: float | None, *, dms: bool) -> Card:
+def staff_answer(member: Any, words: str, small: str = "") -> Card:
+    """An answer staff sent with a button, under their own name."""
+    return note(
+        kit.section(f"**{kit.escape(member.display_name)}**\n{words}", member.display_avatar.url),
+        f"-# {small}" if small else None,
+    )
+
+
+def ai_answer(
+    words: str, buttons: Any = None, *, first: bool = False, staff: bool = False, closing: bool = False
+) -> Card:
+    """An answer of the AI helper. `staff` when it called them, `closing` when the ticket closes now."""
+    small = ""
+    if closing:
+        small = "Closing this ticket, as you asked."
+    elif staff:
+        small = "Staff were called and will answer here."
+    elif first:
+        small = "An AI wrote this. Keep typing if you need more, staff read along."
+    return note(
+        f"{AI_NAME}\n{words}",
+        buttons,
+        f"-# {small}" if small else None,
+        colour=MUTED if closing else SKY if staff else CYAN,
+        timeout=None,
+    )
+
+
+def ai_check_in(owner_id: int, buttons: Any = None) -> Card:
+    """Some time after an answer: did it help?"""
+    return note(
+        f"### 👋 Did that fix it?\n<@{owner_id}>, you can close your ticket if it did. If not, write what's still "
+        "wrong and the AI helper goes on.",
+        buttons,
+        colour=CYAN,
+        timeout=None,
+    )
+
+
+def place_in_line(position: int) -> str:
+    return "You're next in line" if position <= 1 else f"You're number {position} in line"
+
+
+def queue_card(position: int, typical_minutes: float | None, *, dms: bool) -> Card:
     """The player's place in line, once a person has to look at the ticket."""
-    title = "You're next in line" if position <= 1 else f"You're number {position} in line"
     lines = []
     if typical_minutes is not None and typical_minutes >= 1:
         lines.append(f"Staff usually take a ticket after about {kit.lasting(typical_minutes)}.")
@@ -186,7 +238,18 @@ def queue_card(position: int, waiting: int, typical_minutes: float | None, *, dm
         lines.append(
             "You get a private message when someone takes your ticket, so you can leave this channel."
         )
-    return note(f"### 🕒 {title}\n" + "\n".join(lines), colour=SKY)
+    return note(f"### 🕒 {place_in_line(position)}\n" + "\n".join(lines), colour=SKY)
+
+
+def files_card(owner_id: int, shown: Sequence[str], others: Sequence[str], left_out: Sequence[str]) -> Card:
+    """What the player added to the form. `shown` are names of pictures and clips, `others` of other files, and
+    `left_out` says which ones are missing and why."""
+    return note(
+        f"### 📥 {FROM_THE_FORM}\nFrom <@{owner_id}>",
+        kit.pictures(*(f"attachment://{name}" for name in shown)),
+        *(kit.file(name) for name in others),
+        "\n".join([*left_out, "Post what's missing here yourself, please."]) if left_out else None,
+    )
 
 
 def staff_call(asked: str, title: str, more: str = "", *, summary: str = "", priority: str = "") -> Card:
@@ -221,6 +284,40 @@ def open_ticket(url: str, label: str = "Open your ticket") -> discord.ui.Button:
     return kit.link(label, url)
 
 
+def taken_card(name: str, url: str) -> Card:
+    """Somebody from staff took the player's ticket."""
+    return Card(
+        f"### ✋ {kit.escape(name)} has your ticket\nThey answer you there. You get a message here when they do.",
+        kit.row(open_ticket(url)),
+        timeout=None,
+    )
+
+
+def answered_card(name: str, words: str, url: str) -> Card:
+    """Staff answered while the player was away. `words` is the start of the answer, nothing for only a file."""
+    said = kit.quote(words) if words else "They sent a picture or a file."
+    return Card(
+        f"### 💬 {kit.escape(name)} answered in your ticket\n{said}",
+        kit.row(open_ticket(url, "Answer in your ticket")),
+        timeout=None,
+    )
+
+
+def still_there_card(
+    row: Any, silent: str, closes: datetime, buttons: Iterable[discord.ui.Item], *, mention: str = ""
+) -> Card:
+    """Asks the player of a quiet ticket whether it can go. `mention` when it is asked in the ticket itself."""
+    return Card(
+        f"### 🕒 Do you still need help?\n{f'{mention}, nobody' if mention else 'Nobody'} has written in "
+        f"{'this ticket' if mention else 'your ticket'} for {silent}. It closes {kit.when(closes)}, unless you "
+        "want to keep it.",
+        f"**Ticket:** {heading(row['issue'])} `{row['ticket_id']}`",
+        kit.row(*buttons),
+        colour=SKY,
+        timeout=None,
+    )
+
+
 def rating_block(stars: Iterable[discord.ui.Item]) -> list[Any]:
     return [
         "### ⭐ How did we do?\nPress a star: 1 is poor, 5 is great. Staff can see your rating.",
@@ -231,6 +328,15 @@ def rating_block(stars: Iterable[discord.ui.Item]) -> list[Any]:
 def rating_card(stars: Iterable[discord.ui.Item] = ()) -> Card:
     """Asks for a rating without anything else around it."""
     return Card(*rating_block(stars), timeout=None)
+
+
+def thanks_card(score: int, more: discord.ui.Item) -> Card:
+    """After pressing a star."""
+    return Card(
+        f"### {'⭐' * score} Thank you!\nPress another star to change it. Want to say more? Staff read every word.",
+        kit.row(more),
+        timeout=900,
+    )
 
 
 def closed_card(
@@ -247,6 +353,16 @@ def closed_card(
         [kit.divider(), *rating_block(stars)] if stars else None,
         "-# Need more help? Open a new ticket any time.",
         colour=MUTED,
+        timeout=None,
+    )
+
+
+def copy_card(row: Any, filename: str, *, here: bool = False) -> Card:
+    """The chat so far, for the player. `here` when it couldn't go to their private messages."""
+    return Card(
+        f"### 📄 Your copy of the chat\n**Ticket:** {heading(row['issue'])} `{row['ticket_id']}`",
+        "I can't write to you in private, so here it is. Only you can see this." if here else None,
+        kit.file(filename),
         timeout=None,
     )
 
@@ -277,6 +393,68 @@ def archive_card(row: Any, closer: Any, reason: str, filename: str = "") -> Card
         colour=MUTED,
         timeout=None,
     )
+
+
+def rated_card(row: Any, score: int | None, comment: str = "", *, low: bool = False) -> Card:
+    """What a player thought of it, for staff: a low rating, or something they wrote."""
+    holder = row_value(row, "claimed_by") or row_value(row, "closed_by")
+    reason = row_value(row, "close_reason")
+    title = "⚠️ A low rating" if low else "💬 A player said something"
+    return Card(
+        f"### {title}" + (f"\n{'⭐' * score} {score} out of 5" if score else ""),
+        kit.quote(comment) or None,
+        f"**Ticket:** {heading(row['issue'])} `{row['ticket_id']}`\n**Player:** <@{row['owner_id']}>\n"
+        f"**Handled by:** {f'<@{holder}>' if holder else 'nobody'}"
+        + (f"\n**Closed with:** {kit.escape(reason)}" if reason else ""),
+        "-# The whole chat is in this channel. Search for the ticket's number." if low else None,
+        colour=NAVY if low else BLUE,
+        timeout=None,
+    )
+
+
+def note_lines(rows: Sequence[Any], room: int = 3500) -> str:
+    """The notes staff wrote about a ticket, newest first: as many as there's room for."""
+    found: list[str] = []
+    for number, row in enumerate(rows):
+        try:
+            words = json.loads(row_value(row, "metadata", "") or "{}").get("note")
+        except (AttributeError, TypeError, ValueError):
+            words = ""
+        written = parse_time(row_value(row, "created_at"))
+        if not words:
+            continue
+        note = f"<@{row['actor_id']}>{f' {kit.when(written)}' if written else ''}\n{kit.quote(words)}"
+        room -= len(note)
+        if room < 0:
+            found.append(f"-# {kit.plural(len(rows) - number, 'older note')} not shown.")
+            break
+        found.append(note)
+    return "\n".join(found)
+
+
+def history_lines(past: PlayerHistory) -> str:
+    """The player's earlier tickets: what each was about, how it ended, who handled it, and what staff noted."""
+    found = [f"{kit.plural(past.total, 'earlier ticket')}, {past.recent} in the last {RECENT_DAYS} days."]
+    for one in past.tickets:
+        opened = parse_time(one.opened_at)
+        still = one.status in {"open", "close_requested"}
+        lines = [
+            f"**{heading(one.issue)}**{f' {kit.when(opened)}' if opened else ''}, `{one.ticket_id}`",
+            "Still open"
+            if still
+            else f"**Closed with:** {kit.escape(kit.clip(one.close_reason or 'no reason', 160))}",
+        ]
+        if one.claimed_by:
+            lines.append(
+                f"**Handled by:** <@{one.claimed_by}>"
+                + (f", rated {'⭐' * int(one.score)}" if one.score else "")
+            )
+        if one.ai_summary:
+            lines.append(f"🧠 {kit.clip(one.ai_summary, 200)}")
+        if one.staff_note:
+            lines.append(f"📝 {kit.clip(one.staff_note, 200)}")
+        found.append("\n".join(lines))
+    return "\n\n".join(found)
 
 
 def _took(minutes: float | None) -> str:

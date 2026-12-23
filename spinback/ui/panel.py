@@ -77,7 +77,7 @@ class Panel:
             try:
                 self.flash = await work(interaction, *values) or ""
             except Refused as no:
-                self.flash = kit.problem(no.title, no.more)
+                self.flash = no.line()
                 page = None
             await self.show(interaction, page)
 

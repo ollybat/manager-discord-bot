@@ -8,9 +8,11 @@ from typing import Any
 
 import discord
 
+from spinback.core import background
 from spinback.core.utils import TICKET_REGIONS, issue_name
 from spinback.tickets import cards
 from spinback.ui import kit
+from spinback.ui.kit import Refused
 
 log = logging.getLogger(__name__)
 
@@ -105,39 +107,30 @@ async def start(interaction: discord.Interaction, service: Any, issue: str) -> N
     """Someone wants help: show them their open ticket, or the form."""
     guild, user = interaction.guild, interaction.user
     if guild is None:
-        await kit.answer(
-            interaction, kit.notice("error", "Only on the server", "Open a ticket from the server itself.")
-        )
-        return
+        raise Refused("Only on the server", "Open a ticket from the server itself.")
     row = service.db.open_ticket_for_owner(guild.id, user.id)
     channel = guild.get_channel(row["channel_id"]) if row else None
     if channel is not None:
-        await kit.answer(interaction, already_open(channel))
-        return
+        raise already_open(channel)
     config = service.db.config(guild.id)
     if not config or not config["ticket_category"] or not config["logs_channel"]:
-        await kit.answer(interaction, not_set_up())
-        return
+        raise not_set_up()
     last = next(iter(service.db.owner_tickets(guild.id, user.id, 1)), None)
     tag = await _tag(service, guild, user) or _filled(last, f"{NAME}:")
     await interaction.response.send_modal(form(service, issue, tag, last["region"] if last else ""))
 
 
-def already_open(channel: Any) -> kit.Card:
-    return kit.notice(
-        "info",
+def already_open(channel: Any) -> Refused:
+    return Refused(
         "You already have a ticket open",
         "Write there and staff will see it.",
-        kit.row(kit.link("Go to your ticket", channel.jump_url, "🎫")),
+        kit.row(cards.open_ticket(channel.jump_url, "Go to your ticket")),
+        kind="info",
     )
 
 
-def not_set_up() -> kit.Card:
-    return kit.notice(
-        "error",
-        "Tickets aren't set up yet",
-        "Tell an admin. They can fix it with `/setup tickets`.",
-    )
+def not_set_up() -> Refused:
+    return Refused("Tickets aren't set up yet", "Tell an admin. They can fix it with `/setup tickets`.")
 
 
 # ---------------------------------------------------------------- the panel
@@ -159,28 +152,18 @@ def support_panel(service: Any, guild: Any = None, database: Any = None) -> kit.
     """The panel for one server. Without a server it is the one that listens for presses after a restart."""
 
     async def picked(interaction: discord.Interaction, values: list[str]) -> None:
-        await start(interaction, service, values[0])
-        if interaction.message is not None:
-            # A menu keeps showing what was picked, and the same line can't be picked twice, until it is edited.
-            fresh = support_panel(service, interaction.guild, service.db)
-            _later(interaction.message.edit(view=fresh, allowed_mentions=discord.AllowedMentions.none()))
+        try:
+            await start(interaction, service, values[0])
+        finally:
+            if interaction.message is not None:
+                # A menu keeps showing what was picked, and the same line can't be picked again, until it is edited.
+                fresh = support_panel(service, interaction.guild, service.db)
+                nobody = discord.AllowedMentions.none()
+                background.later(
+                    interaction.message.edit(view=fresh, allowed_mentions=nobody), "resetting a menu"
+                )
 
     return cards.support_panel(_invite(database, guild), picked)
-
-
-def _later(work: Any) -> None:
-    async def run() -> None:
-        try:
-            await work
-        except discord.DiscordException:
-            log.debug("Could not redraw the support panel after a pick")
-
-    task = asyncio.get_running_loop().create_task(run())
-    _running.add(task)
-    task.add_done_callback(_running.discard)
-
-
-_running: set[asyncio.Task] = set()
 
 
 async def publish(channel: Any, card: kit.Card, message_id: int | None = None) -> Any:

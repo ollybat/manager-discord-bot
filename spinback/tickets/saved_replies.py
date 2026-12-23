@@ -11,7 +11,7 @@ from typing import Any
 from spinback.core.utils import utcnow
 
 MAX_REPLIES = 25
-NAME_CHARS = 60
+NAME_CHARS = 100
 BODY_CHARS = 1800
 
 STARTERS: tuple[tuple[str, str], ...] = (

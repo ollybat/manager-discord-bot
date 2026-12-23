@@ -14,7 +14,7 @@ from typing import Any
 import discord
 
 import cards
-from spinback.core.utils import ticket_topic, utcnow
+from spinback.core.utils import parse_ticket_topic, ticket_topic, utcnow
 
 ALL = discord.Permissions.all()
 
@@ -65,6 +65,10 @@ class Member(discord.Member):
         self.own_roles = list(roles)
         self.dms: list[Any] = []
         self.dms_closed = False
+
+    __hash__ = object.__hash__
+    __eq__ = object.__eq__
+    __repr__ = object.__repr__
 
     roles = property(lambda self: self.own_roles)
     top_role = property(
@@ -173,6 +177,11 @@ class Channel(discord.TextChannel):
         message = _message(content, more, self.guild.me, self)
         self.messages.append(message)
         return message
+
+    def row(self) -> Any:
+        """The ticket this channel belongs to, open or closed."""
+        ticket_id = parse_ticket_topic(self).get("id")
+        return self.guild.database.ticket(ticket_id) if ticket_id else None
 
     def said(self, author: Any, content: str, **more: Any) -> Any:
         """Somebody writes something here."""
@@ -309,7 +318,13 @@ class Server(SimpleNamespace):
         raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "Unknown Member")
 
     async def create_text_channel(
-        self, name: str, *, category: Any = None, overwrites: Any = None, topic: Any = None
+        self,
+        name: str,
+        *,
+        category: Any = None,
+        overwrites: Any = None,
+        topic: Any = None,
+        reason: str | None = None,
     ):
         if self.refuse is not None:
             raise self.refuse
@@ -335,7 +350,10 @@ class Server(SimpleNamespace):
         details: str = "",
         **changes: Any,
     ) -> Any:
-        """An open ticket of the player, with its channel; the row is `.row()`."""
+        """A ticket of the player, open unless told otherwise, with its channel; the row is `.row()`."""
+        other = self.database.open_ticket_for_owner(self.id, self.player.id)
+        if other and changes.get("status") == "closed":  # one open ticket each: that one steps aside
+            self.database.update_ticket(other["ticket_id"], status="closed")
         channel = Channel(
             self, next(_ids), f"eu-{issue}-kestrel", ticket_topic(ticket_id, self.player.id, issue, "EU")
         )
@@ -354,7 +372,8 @@ class Server(SimpleNamespace):
         )
         if changes:
             self.database.update_ticket(ticket_id, **changes)
-        channel.row = lambda: self.database.ticket(ticket_id)
+        if other and changes.get("status") == "closed":
+            self.database.update_ticket(other["ticket_id"], status=other["status"])
         return channel
 
     def press(self, user: Any = None, channel: Any = None, **more: Any) -> cards.Press:

@@ -9,6 +9,8 @@ import discord
 from discord.components import _component_factory
 from discord.ui.select import BaseSelect
 
+from spinback.ui import kit
+
 
 def _payload(sent: Any) -> list[dict]:
     """The components of a card, or of the keyword arguments a message was sent with."""
@@ -67,21 +69,30 @@ def menu(card: discord.ui.LayoutView, number: int = 0) -> Any:
     return items(card, BaseSelect)[number]
 
 
+async def run(owner: Any, item: Any, interaction: Any, work: Any) -> Any:
+    """What a press or a sent form does. What it refuses goes to the card's or form's `on_error`, as in discord.py;
+    anything else that goes wrong fails the test."""
+    try:
+        if await owner.interaction_check(interaction):
+            await work(interaction)
+    except kit.Refused as no:
+        await (owner.on_error(interaction, no, item) if item else owner.on_error(interaction, no))
+    return interaction
+
+
 async def press(card: discord.ui.LayoutView, label: str, interaction: Any) -> Any:
     """Press a button the way Discord does: first the card's own check, then the button."""
     item = button(card, label)
-    if not item.disabled and await card.interaction_check(interaction):
-        await item.callback(interaction)
-    return interaction
+    if item.disabled:
+        return interaction
+    return await run(card, item, interaction, item.callback)
 
 
 async def pick(card: discord.ui.LayoutView, values: list[Any], interaction: Any, number: int = 0) -> Any:
     """Pick something in a select menu."""
     item = menu(card, number)
     item._values = values
-    if await card.interaction_check(interaction):
-        await item.callback(interaction)
-    return interaction
+    return await run(card, item, interaction, item.callback)
 
 
 def fields(form: discord.ui.Modal) -> dict[str, Any]:
@@ -103,8 +114,7 @@ async def submit(form: discord.ui.Modal, answers: dict[str, Any], interaction: A
     for box in boxes.values():  # what Discord sends for a box nobody touched
         if isinstance(box, discord.ui.TextInput) and box._value is None:
             box._value = box.default or ""
-    await form.on_submit(interaction)
-    return interaction
+    return await run(form, None, interaction, form.on_submit)
 
 
 def posted(card: discord.ui.LayoutView | None = None, **more: Any) -> SimpleNamespace:

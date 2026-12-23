@@ -1,7 +1,6 @@
-"""Things the AI helper can do in a ticket, each one behind a button the player has to press.
+"""The buttons under what the AI helper says. It only offers something: nothing happens until somebody presses.
 
-The AI only proposes an action (close the ticket, unlink the gamer tag); nothing changes until the ticket
-owner confirms it with a button. Staff may close a ticket from here too, but only the owner can unlink.
+`buttons(service, kind)` is the row for one message. `listeners(service)` keeps them all working after a restart.
 """
 
 from __future__ import annotations
@@ -9,183 +8,221 @@ from __future__ import annotations
 import io
 import json
 import logging
+from functools import partial
 from typing import Any
 
 import discord
 
-from spinback.core.utils import staff_member
+from spinback.ai.assistant import player_can_close
+from spinback.core import background
+from spinback.core.utils import active_ticket_owner
+from spinback.tickets import actions, cards
+from spinback.tickets.closing import transcript_file, upload_limit
+from spinback.ui import kit
+from spinback.ui.kit import Refused
+from spinback.ui.panel import Panel
 
 log = logging.getLogger(__name__)
 
-CLOSE_ID = "spinback:ai:close"
-UNLINK_ID = "spinback:ai:unlink"
-KEEP_ID = "spinback:ai:keep"
-ADD_ID = "spinback:ai:add"
-COPY_ID = "spinback:ai:copy"
+SOLVED_REASON = "Solved with the AI helper"
 
-KIND_BUTTONS = {
-    "close_ticket": {CLOSE_ID, KEEP_ID},
-    "unlink_account": {UNLINK_ID, KEEP_ID},
-    "add_teammate": {ADD_ID},
-    "send_transcript": {COPY_ID},
+OFFERS = {
+    "answer": (("That fixed it", "solved", "green", "✅"), ("Get staff", "staff", "grey", "📣")),
+    "check_in": (("Yes, close it", "close", "green", "✅"), ("Not yet", "keep", "grey", None)),
+    "close_ticket": (("Close ticket", "close", "green", "✅"), ("Keep it open", "keep", "grey", "🔓")),
+    "unlink_account": (
+        ("Unlink my gamer tag", "unlink", "red", "🔓"),
+        ("Leave it linked", "leave", "grey", None),
+    ),
+    "add_teammate": (("Add a teammate", "add", "blue", "➕"),),
+    "send_transcript": (("Send me a copy", "copy", "blue", "📄"),),
 }
+"""The buttons for each kind of message: the words, what it does, its colour and an emoji. The last four kinds are
+what the AI can pick itself (`ACTIONS` in assistant.py)."""
 
-CLOSE_REASON = "Solved with the AI helper — closed by the player"
 
-
-class AiActionView(discord.ui.View):
-    """Confirm buttons under an AI reply. With kind=None it holds every button (for persistent routing)."""
-
-    def __init__(self, tickets: Any, kind: str | None = None) -> None:
-        super().__init__(timeout=None)
-        self.tickets = tickets
-        keep = KIND_BUTTONS.get(kind or "")
-        if keep is not None:
-            for item in list(self.children):
-                if getattr(item, "custom_id", None) not in keep:
-                    self.remove_item(item)
-
-    async def _row(self, interaction: discord.Interaction, *, staff_ok: bool):
-        row = self.tickets.db.ticket_by_channel(getattr(interaction.channel, "id", 0))
-        if not row or row["status"] not in {"open", "close_requested"}:
-            await interaction.response.send_message(
-                "⚠️ This ticket is already closed or unavailable.", ephemeral=True
+def buttons(service: Any, kind: str = "answer") -> discord.ui.ActionRow:
+    return kit.row(
+        *(
+            kit.button(
+                label, partial(PRESSED[name], service), style=style, emoji=emoji, id=f"spinback:ai:{name}"
             )
-            return None
-        is_owner = int(row["owner_id"]) == interaction.user.id
-        if not is_owner and not (staff_ok and staff_member(interaction.user, self.tickets.db)):
-            await interaction.response.send_message(
-                "🔒 Only the player who opened this ticket can use this button.", ephemeral=True
-            )
-            return None
-        return row
-
-    async def _drop_buttons(self, interaction: discord.Interaction) -> None:
-        message = getattr(interaction, "message", None)
-        if message is None:
-            return
-        try:
-            await message.edit(view=None)
-        except discord.DiscordException:
-            log.debug("Could not remove the AI action buttons in %s", getattr(interaction.channel, "id", 0))
-
-    @discord.ui.button(
-        label="Close ticket", emoji="✅", style=discord.ButtonStyle.success, custom_id=CLOSE_ID
+            for label, name, style, emoji in OFFERS[kind]
+        )
     )
-    async def close(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        row = await self._row(interaction, staff_ok=True)
-        if row is None:
-            return
-        self.tickets.db.audit(row["guild_id"], row["ticket_id"], interaction.user.id, "ai_closed")
-        await self._drop_buttons(interaction)
-        await self.tickets.close(interaction, CLOSE_REASON, allow_owner=True)
 
-    @discord.ui.button(
-        label="Unlink my gamer tag", emoji="🔓", style=discord.ButtonStyle.danger, custom_id=UNLINK_ID
+
+def listeners(service: Any) -> kit.Card:
+    """Listens for presses on every answer, also after a restart."""
+    return kit.Card(
+        *kit.rows(
+            *(kit.button(name, partial(press, service), id=f"spinback:ai:{name}") for name, press in PRESSED.items())
+        ),
+        timeout=None,
     )
-    async def unlink(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        row = await self._row(interaction, staff_ok=False)
-        if row is None:
-            return
-        await interaction.response.defer(ephemeral=True)
-        rce = getattr(getattr(self.tickets, "assistant", None), "rce", None)
-        result = await rce.unlink(row["guild_id"], interaction.user.id) if rce is not None else None
-        if result is None:
-            await self.tickets.notify_staff(
-                interaction.guild,
-                interaction.channel,
-                row["ticket_id"],
-                notice="The player asked to unlink their gamer tag, but the RCE bot could not be reached",
-            )
-            await interaction.followup.send(
-                "⚠️ I couldn't reach the game bot to unlink you, so I've asked staff to do it.",
-                ephemeral=True,
-            )
-            return
-        if result.get("unlinked") or result.get("reason") == "not_linked":
-            await self._drop_buttons(interaction)
-        if result.get("unlinked"):
-            tag = str(result.get("gamerTag") or "your gamer tag")
-            self.tickets.db.audit(
-                row["guild_id"],
-                row["ticket_id"],
-                interaction.user.id,
-                "ai_unlinked",
-                json.dumps({"gamer_tag": tag}),
-            )
-            try:
-                await interaction.channel.send(
-                    f"🔓 {interaction.user.mention} is no longer linked to **{discord.utils.escape_markdown(tag)}**. "
-                    "You can link a new gamer tag the same way you linked before.",
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
-            except discord.DiscordException:
-                log.warning("Could not post the unlink result in %s", interaction.channel.id)
-            await interaction.followup.send("✅ Done — your gamer tag is unlinked.", ephemeral=True)
-        elif result.get("reason") == "not_linked":
-            await interaction.followup.send(
-                "ℹ️ Your Discord account isn't linked to a gamer tag, so there's nothing to unlink.",
-                ephemeral=True,
-            )
-        else:
-            await interaction.followup.send(
-                "⚠️ Your link changed while I was working. Press the button again if you still want to unlink.",
-                ephemeral=True,
-            )
 
-    @discord.ui.button(
-        label="Add a teammate", emoji="👥", style=discord.ButtonStyle.primary, custom_id=ADD_ID
+
+# ---------------------------------------------------------------- did it help?
+
+
+async def solved(service: Any, interaction: discord.Interaction) -> None:
+    channel, member = interaction.channel, interaction.user
+    row = actions.ticket(service, channel)
+    actions.owner_only(row, member)
+    await interaction.response.defer()
+    service.db.audit(row["guild_id"], row["ticket_id"], member.id, "ai_solved")
+    await kit.take_buttons_off(interaction.message)
+    if player_can_close():
+        background.later(
+            service.close_on_request(channel, row, reason=SOLVED_REASON), "closing a ticket that is solved"
+        )
+    else:
+        await kit.answer(interaction, await actions.ask_to_close(service, channel, member))
+
+
+async def staff(service: Any, interaction: discord.Interaction) -> None:
+    channel, member = interaction.channel, interaction.user
+    row = actions.ticket(service, channel)
+    actions.owner_only(row, member)
+    await interaction.response.defer()
+    said = await actions.call_staff(service, channel, member)
+    service.db.audit(row["guild_id"], row["ticket_id"], member.id, "ai_staff_requested")
+    await kit.take_buttons_off(interaction.message)
+    await kit.answer(interaction, said)
+
+
+def _player_or_staff(service: Any, interaction: discord.Interaction) -> tuple[Any, bool]:
+    """The ticket, and whether it's the player's own press."""
+    row = actions.ticket(service, interaction.channel)
+    own = active_ticket_owner(row, interaction.user.id)
+    if not own and not actions.is_staff(service, interaction.user):
+        raise Refused("Only for the player and staff", "Ask one of them.")
+    return row, own
+
+
+async def close(service: Any, interaction: discord.Interaction) -> None:
+    row, own = _player_or_staff(service, interaction)
+    await interaction.response.defer()
+    await kit.take_buttons_off(interaction.message)
+    if own:
+        service.db.audit(row["guild_id"], row["ticket_id"], interaction.user.id, "ai_closed")
+        work = service.close_on_request(interaction.channel, row, reason=SOLVED_REASON)
+    else:
+        work = service.close_on_request(interaction.channel, row, by_staff=interaction.user.id)
+    background.later(work, "closing a ticket after an answer of the AI")
+
+
+async def keep(service: Any, interaction: discord.Interaction) -> None:
+    _player_or_staff(service, interaction)
+    await kit.answer(
+        interaction,
+        kit.notice("ok", "This ticket stays open", "Write what's still wrong, and you get an answer here."),
     )
-    async def add(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        row = await self._row(interaction, staff_ok=True)
-        if row is None:
-            return
-        from spinback.tickets.tools import PickMemberView
+    await kit.take_buttons_off(interaction.message)
 
-        await interaction.response.send_message(
-            "👥 Pick who to add to this ticket:", view=PickMemberView(self.tickets, "add"), ephemeral=True
+
+# ---------------------------------------------------------------- the gamer tag
+
+
+async def unlink(service: Any, interaction: discord.Interaction) -> None:
+    channel, member = interaction.channel, interaction.user
+    row = actions.ticket(service, channel)
+    actions.owner_only(row, member)
+    await interaction.response.defer()
+    rce = getattr(service.assistant, "rce", None)
+    result = await rce.unlink(row["guild_id"], member.id) if rce is not None else None
+    if result is None:
+        await service.notify_staff(
+            channel.guild,
+            channel,
+            row["ticket_id"],
+            "The player wants their gamer tag unlinked",
+            "The game bot can't be reached, so please do it by hand.",
+        )
+        said = kit.notice("info", "The game bot doesn't answer", "I asked staff to do it for you.")
+    elif result.get("unlinked"):
+        tag = str(result.get("gamerTag") or "your gamer tag")
+        told = json.dumps({"gamer_tag": tag})
+        service.db.audit(row["guild_id"], row["ticket_id"], member.id, "ai_unlinked", told)
+        await actions.tell(channel, f"🔓 {member.mention} isn't linked to **{kit.escape(tag)}** any more.")
+        said = kit.notice("ok", "Unlinked", "You can link another gamer tag with `/link` whenever you like.")
+    elif result.get("reason") == "not_linked":
+        said = kit.notice("info", "There's nothing to unlink", "Your Discord has no gamer tag linked to it.")
+    else:
+        raise Refused("Your link changed just now", "Press the button again if you still want to unlink it.")
+    await kit.take_buttons_off(interaction.message)
+    await kit.answer(interaction, said)
+
+
+async def leave(service: Any, interaction: discord.Interaction) -> None:
+    actions.owner_only(actions.ticket(service, interaction.channel), interaction.user)
+    await kit.answer(interaction, kit.notice("ok", "Your gamer tag stays linked", "Nothing was changed."))
+    await kit.take_buttons_off(interaction.message)
+
+
+# ---------------------------------------------------------------- a teammate, and a copy
+
+
+class AddTeammate(Panel):
+    def __init__(self, service: Any, channel: Any, member: Any) -> None:
+        self.service, self.channel, self.member = service, channel, member
+        super().__init__()
+
+    def home(self) -> kit.Card:
+        async def picked(_interaction: Any, values: list[Any]) -> str:
+            friend = values[0] if values else None
+            if not isinstance(friend, discord.Member):
+                raise Refused("They aren't on this server", "Pick somebody else.")
+            return await actions.let_in(self.service, self.channel, friend, self.member)
+
+        return self.card(
+            "### ➕ Who should see this ticket?",
+            "They can read everything in it and write here too.",
+            kit.pick_member("Pick a teammate", self.do(picked)),
         )
 
-    @discord.ui.button(
-        label="DM me a copy", emoji="📄", style=discord.ButtonStyle.secondary, custom_id=COPY_ID
-    )
-    async def copy(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        row = await self._row(interaction, staff_ok=False)
-        if row is None:
-            return
-        await interaction.response.defer(ephemeral=True)
-        from spinback.tickets.service import transcript_file
 
-        try:
-            text = await self.tickets.transcript(interaction.channel)
-        except discord.DiscordException:
-            log.warning("Could not read the transcript of ticket %s", row["ticket_id"])
-            await interaction.followup.send(
-                "⚠️ I couldn't read this ticket right now. Try again soon.", ephemeral=True
-            )
-            return
-        filename, payload = transcript_file(f"ticket-{row['ticket_id']}", text, 8_000_000)
-        self.tickets.db.audit(row["guild_id"], row["ticket_id"], interaction.user.id, "ai_transcript_sent")
-        try:
-            await interaction.user.send(
-                f"📄 Here's a copy of your ticket `{row['ticket_id']}` so far.",
-                file=discord.File(io.BytesIO(payload), filename=filename),
-            )
-        except (discord.Forbidden, discord.HTTPException, AttributeError):
-            await interaction.followup.send(
-                "📄 Your DMs are closed, so here it is instead (only you can see this):",
-                file=discord.File(io.BytesIO(payload), filename=filename),
-                ephemeral=True,
-            )
-            return
-        await interaction.followup.send("📬 Sent! Check your DMs.", ephemeral=True)
+async def add(service: Any, interaction: discord.Interaction) -> None:
+    _player_or_staff(service, interaction)
+    await AddTeammate(service, interaction.channel, interaction.user).show(interaction)
 
-    @discord.ui.button(label="Keep it open", style=discord.ButtonStyle.secondary, custom_id=KEEP_ID)
-    async def keep(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        row = await self._row(interaction, staff_ok=True)
-        if row is None:
-            return
-        await interaction.response.send_message(
-            "👍 No problem — the ticket stays open. Keep typing here.", ephemeral=True
-        )
-        await self._drop_buttons(interaction)
+
+async def copy(service: Any, interaction: discord.Interaction) -> None:
+    """The chat so far, in their private messages, or right here when those are closed."""
+    channel, member = interaction.channel, interaction.user
+    row = actions.ticket(service, channel)
+    actions.owner_only(row, member)
+    await interaction.response.defer()
+    try:
+        words = await service.transcript(channel)
+    except discord.DiscordException:
+        log.warning("Could not read the chat of ticket %s", row["ticket_id"], exc_info=True)
+        raise Refused("The chat couldn't be read", "Try again in a moment.") from None
+    limit = upload_limit(channel.guild)
+    name, data = transcript_file(channel.name, words, limit)
+    if len(data) > limit:
+        raise Refused("The chat is too long to send", "Staff can save it for you when the ticket closes.")
+
+    def attached() -> discord.File:
+        return discord.File(io.BytesIO(data), filename=name)
+
+    service.db.audit(row["guild_id"], row["ticket_id"], member.id, "ai_transcript_sent")
+    try:
+        await member.send(view=cards.copy_card(row, name), file=attached())
+    except discord.DiscordException:
+        await kit.answer(interaction, cards.copy_card(row, name, here=True), file=attached())
+        return
+    await kit.answer(interaction, kit.notice("ok", "Sent", "It's in your private messages."))
+
+
+PRESSED = {
+    "solved": solved,
+    "staff": staff,
+    "close": close,
+    "keep": keep,
+    "unlink": unlink,
+    "leave": leave,
+    "add": add,
+    "copy": copy,
+}
+"""What each button does. The names are part of the buttons that are posted already, so they don't change."""

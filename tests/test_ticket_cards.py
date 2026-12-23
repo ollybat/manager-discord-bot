@@ -116,10 +116,10 @@ class TicketCardTests(unittest.TestCase):
 
 class OtherCardTests(unittest.TestCase):
     def test_the_place_in_the_queue(self):
-        said = cards.words(look.queue_card(1, 1, None, dms=False))
+        said = cards.words(look.queue_card(1, None, dms=False))
         self.assertIn("You're next in line", said)
         self.assertNotIn("message you", said)
-        said = cards.words(look.queue_card(3, 4, 25, dms=True))
+        said = cards.words(look.queue_card(3, 25, dms=True))
         self.assertIn("You're number 3 in line", said)
         self.assertIn("25 min", said)
         self.assertIn("private message", said)
