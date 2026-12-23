@@ -1,0 +1,146 @@
+"""Helpers for tests that read the bot's cards: every word on one, its buttons, and pressing them."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import discord
+from discord.ui.select import BaseSelect
+
+
+def _payload(sent: Any) -> list[dict]:
+    """The components of a card, or of the keyword arguments a message was sent with."""
+    view = sent.get("view") if isinstance(sent, dict) else sent
+    return view.to_components() if view is not None else []
+
+
+def walk(sent: Any) -> list[dict]:
+    """Every component on a card, the ones inside others too."""
+    found: list[dict] = []
+
+    def visit(part: dict) -> None:
+        found.append(part)
+        for child in part.get("components") or []:
+            visit(child)
+        for key in ("accessory", "component"):
+            if part.get(key):
+                visit(part[key])
+
+    for part in _payload(sent):
+        visit(part)
+    return found
+
+
+def words(sent: Any) -> str:
+    """All the text on a card, one block under the other (banners give their description)."""
+    out = []
+    if isinstance(sent, dict) and sent.get("content"):
+        out.append(str(sent["content"]))
+    for part in walk(sent):
+        if part["type"] == 10:
+            out.append(part["content"])
+        if part["type"] == 12:
+            out += [f"[{item.get('description') or 'picture'}]" for item in part["items"]]
+    return "\n".join(out)
+
+
+def items(card: discord.ui.LayoutView, kind: type = discord.ui.Button) -> list[Any]:
+    return [item for item in card.walk_children() if isinstance(item, kind)]
+
+
+def labels(card: discord.ui.LayoutView) -> list[str]:
+    """The words on every button, from top to bottom."""
+    return [str(item.label) for item in items(card)]
+
+
+def button(card: discord.ui.LayoutView, label: str) -> discord.ui.Button:
+    """The one button with these words on it."""
+    found = [item for item in items(card) if item.label == label]
+    assert len(found) == 1, f"{len(found)} buttons say {label!r}; there are {labels(card)}"
+    return found[0]
+
+
+def menu(card: discord.ui.LayoutView, number: int = 0) -> Any:
+    """A select menu on the card, counted from the top."""
+    return items(card, BaseSelect)[number]
+
+
+async def press(card: discord.ui.LayoutView, label: str, interaction: Any) -> Any:
+    """Press a button the way Discord does: first the card's own check, then the button."""
+    item = button(card, label)
+    if not item.disabled and await card.interaction_check(interaction):
+        await item.callback(interaction)
+    return interaction
+
+
+async def pick(card: discord.ui.LayoutView, values: list[Any], interaction: Any, number: int = 0) -> Any:
+    """Pick something in a select menu."""
+    item = menu(card, number)
+    item._values = values
+    if await card.interaction_check(interaction):
+        await item.callback(interaction)
+    return interaction
+
+
+class Response:
+    """What a command or button answered with: `sent`, `edits`, `modal`, and whether it deferred."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+        self.edits: list[dict] = []
+        self.modal: Any = None
+        self.deferred: dict | None = None
+
+    def is_done(self) -> bool:
+        return bool(self.sent or self.edits or self.modal or self.deferred is not None)
+
+    async def send_message(self, content: Any = None, **more: Any) -> None:
+        assert not self.is_done(), "answered twice"
+        self.sent.append({**({"content": content} if content is not None else {}), **more})
+
+    async def edit_message(self, **more: Any) -> None:
+        assert not self.is_done(), "answered twice"
+        self.edits.append(more)
+
+    async def send_modal(self, modal: Any) -> None:
+        assert not self.is_done(), "a form can't follow another answer"
+        self.modal = modal
+
+    async def defer(self, **more: Any) -> None:
+        assert not self.is_done(), "answered twice"
+        self.deferred = more
+
+
+class Press:
+    """Someone using a command or pressing a button: keeps everything the bot answers."""
+
+    def __init__(self, user: Any = None, guild: Any = None, channel: Any = None, client: Any = None, **more):
+        self.user = user or SimpleNamespace(id=1, mention="<@1>", display_name="Kestrel", roles=[])
+        self.guild, self.channel, self.client = guild, channel, client
+        self.guild_id = getattr(guild, "id", None)
+        self.message = more.pop("message", None)
+        self.response = Response()
+        self.followups: list[dict] = []
+        self.followup = SimpleNamespace(send=self._follow)
+        for key, value in more.items():
+            setattr(self, key, value)
+
+    async def _follow(self, content: Any = None, **more: Any) -> Any:
+        self.followups.append({**({"content": content} if content is not None else {}), **more})
+        return SimpleNamespace(id=len(self.followups))
+
+    async def edit_original_response(self, **more: Any) -> Any:
+        self.response.edits.append(more)
+        return SimpleNamespace(id=1)
+
+    async def original_response(self) -> Any:
+        return SimpleNamespace(id=1)
+
+    @property
+    def answers(self) -> list[dict]:
+        """Everything they got to see, in order."""
+        return [*self.response.sent, *self.response.edits, *self.followups]
+
+    def words(self) -> str:
+        return "\n".join(words(answer) for answer in self.answers)

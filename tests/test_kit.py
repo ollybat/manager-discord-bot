@@ -1,0 +1,289 @@
+"""The blocks every message of the bot is made of (spinback/ui/kit.py), its icons and its banners."""
+
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+import discord
+
+import cards
+from spinback.brand import banners, icons
+from spinback.ui import kit
+
+
+class CardTests(unittest.IsolatedAsyncioTestCase):
+    def test_a_card_is_one_box_with_the_brand_line_last(self):
+        card = kit.Card("## Heading", None, ["One", ["Two", None]], kit.divider(), kit.row(None))
+        (box,) = card.to_components()
+        self.assertEqual(box["type"], 17)
+        self.assertEqual(box["accent_color"], 0x2F7CF6)
+        self.assertEqual(
+            [part.get("content") for part in box["components"]],
+            ["## Heading", "One", "Two", None, "-# ***Powered by SpinBack***"],
+            "nothing for None or a row without buttons",
+        )
+        self.assertTrue(card.has_components_v2())
+
+    async def test_a_button_runs_what_it_was_given(self):
+        pressed = []
+
+        async def go(interaction):
+            pressed.append(interaction)
+
+        card = kit.Card(kit.row(kit.button("Go", go, style="green", emoji="✅"), kit.button("Off", off=True)))
+        await cards.press(card, "Go", "press")
+        self.assertEqual(pressed, ["press"])
+        go_button, off = (part for part in cards.walk(card) if part["type"] == 2)
+        self.assertEqual((go_button["style"], go_button["emoji"]["name"]), (3, "✅"))
+        self.assertTrue(off["disabled"])
+
+    async def test_a_menu_hands_over_what_was_picked(self):
+        got = []
+
+        async def picked(interaction, values):
+            got.append(values)
+
+        card = kit.Card(kit.menu("Pick one", [("Low", "low"), ("High", "high", "Right away", "🔴")], picked))
+        await cards.pick(card, ["high"], None)
+        self.assertEqual(got, [["high"]])
+        select = next(part for part in cards.walk(card) if part["type"] == 3)
+        self.assertEqual([o["label"] for o in select["options"]], ["Low", "High"])
+        self.assertEqual(select["options"][1]["description"], "Right away")
+
+    def test_a_setting_stands_beside_the_button_that_changes_it(self):
+        card = kit.Card(kit.setting("Logs", "<#5>", kit.button("Change")), kit.setting("Name", "SpinBack"))
+        section, plain, _brand = card.to_components()[0]["components"]
+        self.assertEqual(section["type"], 9)
+        self.assertEqual(section["components"][0]["content"], "**Logs**\n<#5>")
+        self.assertEqual(section["accessory"]["label"], "Change")
+        self.assertEqual(plain["content"], "**Name**\nSpinBack")
+
+    def test_on_and_off(self):
+        on, off = kit.toggle(True), kit.toggle(False)
+        self.assertEqual((on.label, on.style), ("On", discord.ButtonStyle.success))
+        self.assertEqual((off.label, off.style), ("Off", discord.ButtonStyle.secondary))
+
+    def test_too_much_text_is_shortened_instead_of_refused(self):
+        card = kit.Card("Short", "x" * 3900, "y" * 900)
+        texts = [part["content"] for part in cards.walk(card) if part["type"] == 10]
+        self.assertLessEqual(sum(map(len, texts)), 4000)
+        self.assertEqual(texts[0], "Short")
+        self.assertTrue(texts[1].endswith("…"), "the longest block is cut")
+        self.assertEqual(texts[2], "y" * 900)
+
+    def test_long_labels_and_menus_stay_within_what_discord_takes(self):
+        card = kit.Card(
+            kit.row(kit.button("b" * 200)),
+            kit.menu("p" * 300, [("l" * 200, str(n), "d" * 200) for n in range(40)]),
+        )
+        button = next(part for part in cards.walk(card) if part["type"] == 2)
+        select = next(part for part in cards.walk(card) if part["type"] == 3)
+        self.assertEqual(len(button["label"]), 80)
+        self.assertEqual((len(select["placeholder"]), len(select["options"])), (150, 25))
+        self.assertEqual({len(o["label"]) for o in select["options"]}, {100})
+        self.assertEqual({len(o["description"]) for o in select["options"]}, {100})
+
+    async def test_only_the_person_who_opened_a_card_can_use_it(self):
+        pressed = []
+
+        async def go(interaction):
+            pressed.append(interaction.user.id)
+
+        card = kit.Card(kit.row(kit.button("Go", go)), only=1)
+        other = cards.Press(SimpleNamespace(id=2))
+        await cards.press(card, "Go", other)
+        self.assertEqual(pressed, [])
+        self.assertIn("Not your panel", other.words())
+        self.assertTrue(other.response.sent[0]["ephemeral"])
+        await cards.press(card, "Go", cards.Press(SimpleNamespace(id=1)))
+        self.assertEqual(pressed, [1])
+
+    async def test_a_button_that_breaks_says_so_and_writes_it_down(self):
+        card = kit.Card(kit.row(kit.button("Go")))
+        i = cards.Press()
+        with self.assertLogs("spinback.ui.kit", "ERROR"):
+            await card.on_error(i, RuntimeError("no"), cards.button(card, "Go"))
+        self.assertIn("That didn't work", i.words())
+
+    def test_done_problem_and_notices(self):
+        self.assertEqual(kit.done("Saved."), "✅ **Saved.**")
+        self.assertEqual(kit.problem("Not saved.", "Try again."), "⚠️ **Not saved.** Try again.")
+        self.assertIn(
+            "### ❌ No access\nOnly staff.", cards.words(kit.notice("error", "No access", "Only staff."))
+        )
+        self.assertIn("### ✅ Saved", cards.words(kit.notice("ok", "Saved")))
+
+    async def test_an_answer_goes_wherever_discord_still_takes_it(self):
+        first, late = cards.Press(), cards.Press()
+        await kit.answer(first, kit.notice("ok", "Saved"))
+        self.assertTrue(first.response.sent[0]["ephemeral"])
+        await late.response.defer()
+        await kit.answer(late, "✅ **Saved.**", private=False)
+        self.assertEqual(len(late.followups), 1)
+        self.assertFalse(late.followups[0]["ephemeral"])
+        self.assertIn("Saved.", cards.words(late.followups[0]), "plain words become a card")
+
+    async def test_a_press_changes_the_card_it_was_on(self):
+        i = cards.Press(message=SimpleNamespace(flags=discord.MessageFlags(components_v2=True)))
+        await kit.redraw(i, kit.Card("New"))
+        self.assertEqual(list(i.response.edits[0]), ["view"])
+        old = cards.Press(message=SimpleNamespace(flags=discord.MessageFlags()))
+        await kit.redraw(old, kit.Card("New"))
+        self.assertEqual(old.response.edits[0]["embeds"], [], "an old message loses its embed")
+        self.assertIsNone(old.response.edits[0]["content"])
+
+    async def test_a_button_nothing_listens_to_any_more_says_so(self):
+        async def go(interaction): ...
+
+        def tap(custom_id, kind=discord.InteractionType.component):
+            return cards.Press(type=kind, data={"custom_id": custom_id})
+
+        card = kit.Card(kit.row(kit.button("Go", go, id="still-works")))
+        works, gone = tap("still-works"), tap("from-last-week")
+        await kit.out_of_date(works)
+        await kit.out_of_date(gone)
+        self.assertEqual(works.answers, [])
+        self.assertIn("Out of date\nThis button no longer works. Run the command again.", gone.words())
+        card.stop()
+        late, command = tap("still-works"), tap("x", discord.InteractionType.application_command)
+        await kit.out_of_date(late)
+        await kit.out_of_date(command)
+        self.assertIn("Out of date", late.words(), "its time is over")
+        self.assertEqual(command.answers, [], "only for buttons and menus")
+
+    def test_words(self):
+        self.assertEqual(kit.plural(1, "ticket"), "1 ticket")
+        self.assertEqual(kit.plural(2, "reply", "replies"), "2 replies")
+        self.assertEqual(kit.plural(1200, "member"), "1,200 members")
+        self.assertEqual(kit.in_words([]), "")
+        self.assertEqual(kit.in_words(["a"]), "a")
+        self.assertEqual(kit.in_words(["a", "b", "c"]), "a, b and c")
+        self.assertEqual(kit.lasting(0), "less than a minute")
+        self.assertEqual(kit.lasting(1), "1 minute")
+        self.assertEqual(kit.lasting(60), "1 hour")
+        self.assertEqual(kit.lasting(150), "2 h 30 min")
+        self.assertEqual(kit.lasting(2880), "2 days")
+        self.assertEqual(kit.lasting(1500), "1 day 1 h")
+        self.assertEqual(kit.code("a`b"), "`aˋb`")
+        self.assertEqual(kit.bar(3, 12), "▰▰▰▱▱▱▱▱▱▱▱▱")
+        self.assertEqual(kit.bar(0, 0), "▱" * 12)
+
+
+class IconTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.addCleanup(icons.use, {})
+        self.addCleanup(banners.use, None)
+
+    def test_ordinary_emoji_until_the_bot_has_its_own(self):
+        self.assertIn("✅ Saved", cards.words(kit.Card("✅ Saved")))
+
+    def test_its_own_icons_take_their_place(self):
+        icons.use({"sb_ok": 11, "sb_ok_w": 12, "sb_ticket": 13, "sb_lock": 14})
+        card = kit.Card(
+            "## 🎫 Tickets\n✅ Saved, `✅` stays, [✅ link](https://example.com)",
+            kit.row(kit.button("Go", emoji="✅", style="green"), kit.button("Go", emoji="✅")),
+            kit.menu("Pick", [("Close", "close", "", "🔒")]),
+        )
+        self.assertIn(
+            "## <:sb_ticket:13> Tickets\n<:sb_ok:11> Saved, `✅` stays, [✅ link]", cards.words(card)
+        )
+        green, grey = (part for part in cards.walk(card) if part["type"] == 2)
+        self.assertEqual(green["emoji"], {"id": "12", "name": "sb_ok_w"}, "white on a coloured button")
+        self.assertEqual(grey["emoji"], {"id": "11", "name": "sb_ok"})
+        select = next(part for part in cards.walk(card) if part["type"] == 3)
+        self.assertEqual(select["options"][0]["emoji"], {"id": "14", "name": "sb_lock"})
+
+    def test_a_joined_emoji_or_one_without_an_icon_stays(self):
+        icons.use({"sb_heart": 9, "sb_ok": 1})
+        text = cards.words(kit.Card("❤️‍🔥 and 🦀 and ❤️"))
+        self.assertIn("❤️‍🔥 and 🦀 and <:sb_heart:9>", text)
+
+    def test_icons_never_make_a_card_too_long(self):
+        icons.use({"sb_ok": 1234567890123456789})
+        card = kit.Card("\n".join(["✅ done"] * 480))
+        texts = [part["content"] for part in cards.walk(card) if part["type"] == 10]
+        self.assertLessEqual(sum(map(len, texts)), 4000)
+        self.assertIn("✅ done", texts[0], "then the ordinary emoji stay")
+
+    def test_a_bar_is_drawn_with_its_own_pieces(self):
+        icons.use({f"sb_{name}": n for n, name in enumerate(icons.BAR, 1)})
+        self.assertIn(
+            "<:sb_bar_l:1><:sb_bar_m:2><:sb_bar_m0:5><:sb_bar_r0:6>", cards.words(kit.Card(kit.bar(2, 4, 4)))
+        )
+
+    def test_every_icon_has_its_picture(self):
+        for name in icons.names():
+            data = icons.path(name).read_bytes()
+            self.assertTrue(data.startswith(b"\x89PNG"), name)
+            self.assertLess(len(data), 256 * 1024, name)
+        seen = [emoji for words in icons.ICONS.values() for emoji in words.split()]
+        self.assertEqual(len(seen), len(set(seen)), "two icons for one emoji")
+
+    async def test_the_bot_uploads_what_is_missing_once(self):
+        made = []
+
+        async def create(*, name, image):
+            made.append(name)
+            return SimpleNamespace(id=100 + len(made), name=name)
+
+        client = SimpleNamespace(
+            fetch_application_emojis=mock.AsyncMock(
+                return_value=[SimpleNamespace(name="sb_ok", id=5), SimpleNamespace(name="other", id=6)]
+            ),
+            create_application_emoji=create,
+        )
+        with self.assertLogs("spinback.brand.icons", "INFO"):
+            await icons.ensure(client)
+        self.assertNotIn("sb_ok", made)
+        self.assertEqual(len(made), len(icons.names()) - 1)
+        self.assertIn("<:sb_ok:5>", cards.words(kit.Card("✅ Saved")))
+
+    async def test_a_refusal_by_discord_leaves_ordinary_emoji(self):
+        client = SimpleNamespace(fetch_application_emojis=mock.AsyncMock(side_effect=RuntimeError("down")))
+        with self.assertLogs("spinback.brand.icons", "WARNING"):
+            await icons.ensure(client)
+        self.assertIn("✅ Saved", cards.words(kit.Card("✅ Saved")))
+
+
+class BannerTests(unittest.IsolatedAsyncioTestCase):
+    FOUND = {"set": 3, "look": "christmas", "names": {"tickets": "Support: Staff will help you"}}
+
+    def setUp(self):
+        self.addCleanup(banners.use, None)
+
+    def test_a_heading_in_words_until_the_website_answers(self):
+        self.assertIn("## Support", cards.words(kit.Card(kit.banner("tickets", "## Support"))))
+        self.assertIsNone(kit.banner("tickets", None))
+
+    def test_the_banner_takes_the_place_of_the_heading(self):
+        banners.use(self.FOUND)
+        card = kit.Card(kit.banner("tickets", "## Support"), "Hello")
+        self.assertNotIn("## Support", cards.words(card))
+        self.assertIn("[Support: Staff will help you]", cards.words(card))
+        (gallery,) = (part for part in cards.walk(card) if part["type"] == 12)
+        self.assertEqual(
+            gallery["items"][0]["media"]["url"],
+            "https://spinback.up.railway.app/banners/3/christmas/tickets.jpg",
+        )
+
+    def test_a_panel_that_stays_for_months_wears_no_holiday_lights(self):
+        banners.use(self.FOUND)
+        self.assertEqual(
+            banners.url("tickets", plain=True), "https://spinback.up.railway.app/banners/3/tickets.jpg"
+        )
+
+    def test_a_banner_the_website_does_not_have_is_a_heading(self):
+        banners.use(self.FOUND)
+        self.assertIn("## Polls", cards.words(kit.Card(kit.banner("polls", "## Polls"))))
+
+    def test_nonsense_from_the_website_is_ignored(self):
+        for bad in ([], {}, {"set": "x", "names": {"tickets": "a"}}, {"set": 1, "names": []}, "no"):
+            banners.use(bad)
+            self.assertIsNone(banners.url("tickets"), bad)
+        banners.use({"set": 1, "look": "../evil", "names": {"tickets": "a", "../x": "b"}})
+        self.assertEqual(banners.url("tickets"), "https://spinback.up.railway.app/banners/1/tickets.jpg")
+        self.assertIsNone(banners.url("../x"))
+
+
+if __name__ == "__main__":
+    unittest.main()
