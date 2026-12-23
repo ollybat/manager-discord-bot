@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import discord
+from discord.components import _component_factory
 from discord.ui.select import BaseSelect
 
 
@@ -81,6 +82,52 @@ async def pick(card: discord.ui.LayoutView, values: list[Any], interaction: Any,
     if await card.interaction_check(interaction):
         await item.callback(interaction)
     return interaction
+
+
+def fields(form: discord.ui.Modal) -> dict[str, Any]:
+    """What a form asks: the words above each box, and the box."""
+    return {
+        label.text: label.component for label in form.walk_children() if isinstance(label, discord.ui.Label)
+    }
+
+
+async def submit(form: discord.ui.Modal, answers: dict[str, Any], interaction: Any) -> Any:
+    """Fill in a form by the words above its boxes and send it."""
+    boxes = fields(form)
+    for name, answer in answers.items():
+        box = boxes[name]
+        if isinstance(box, discord.ui.TextInput):
+            box._value = answer
+        else:
+            box._values = answer if isinstance(answer, list) else [answer]
+    for box in boxes.values():  # what Discord sends for a box nobody touched
+        if isinstance(box, discord.ui.TextInput) and box._value is None:
+            box._value = box.default or ""
+    await form.on_submit(interaction)
+    return interaction
+
+
+def posted(card: discord.ui.LayoutView | None = None, **more: Any) -> SimpleNamespace:
+    """The card as the message Discord hands back, with every edit made to it in `.edits`."""
+    message = SimpleNamespace(
+        **{
+            "id": 900,
+            "content": "",
+            "embeds": [],
+            "attachments": [],
+            "components": [_component_factory(part) for part in card.to_components()] if card else [],
+            "flags": SimpleNamespace(components_v2=card is not None),
+            "edits": [],
+            **more,
+        }
+    )
+
+    async def edit(**changes: Any) -> SimpleNamespace:
+        message.edits.append(changes)
+        return message
+
+    message.edit = more.get("edit", edit)
+    return message
 
 
 class Response:

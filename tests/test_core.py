@@ -403,7 +403,7 @@ class CoreTests(unittest.TestCase):
         guild = SimpleNamespace(
             name="SpinBack", me=me, get_member=lambda member_id: {7004: owner}.get(member_id)
         )
-        channel = SimpleNamespace(guild=guild, created_at=start, id=456, name="eu-general-olly-c7e59b36")
+        channel = SimpleNamespace(guild=guild, created_at=start, id=456, name="eu-general-kestrel-c7e59b36")
         record = {
             "ticket_id": "C7E59B36",
             "opened_at": start.isoformat(),
@@ -427,7 +427,7 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(text.startswith("╔"))
         for line in (
             "• Server:          SpinBack",
-            "• Channel:         #eu-general-olly-c7e59b36",
+            "• Channel:         #eu-general-kestrel-c7e59b36",
             "• Ticket ID:       C7E59B36",
             "• Ticket Owner:    OLLY vex (ID: 7004)",
             "• Claimed By:      ❌ Unclaimed (No staff responded)",

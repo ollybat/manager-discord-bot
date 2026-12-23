@@ -172,7 +172,7 @@ Staff can run `/ticket stats` for a live workload panel: queue size split into c
 
 ### Ticket priority and readable ticket names
 
-Staff run `/ticket priority` inside a ticket to set it to 🟢 Low, 🔵 Normal, 🟠 High or 🔴 Urgent; new tickets default to Normal. The choice is confirmed in the ticket channel, recorded in the audit log, summarised in `/ticket stats`, and shown on the archive embed in the transcript channel. Changing the priority renames the channel so the urgency marker at the front of its name follows the ticket: 🔴-reimburse-olly-a1b2c3d4. The opening embed now shows who asked, the category, the region, the ticket reference, and each answer of the ticket form on its own line, so staff read a filled-in form instead of one wall of text.
+Staff run `/ticket priority` inside a ticket to set it to 🟢 Low, 🔵 Normal, 🟠 High or 🔴 Urgent; new tickets default to Normal. The choice is confirmed in the ticket channel, recorded in the audit log, summarised in `/ticket stats`, and shown on the archive embed in the transcript channel. Changing the priority renames the channel so the urgency marker at the front of its name follows the ticket: 🔴-reimburse-kestrel-a1b2c3d4. The opening embed now shows who asked, the category, the region, the ticket reference, and each answer of the ticket form on its own line, so staff read a filled-in form instead of one wall of text.
 
 ### Reimbursement tickets
 

@@ -162,6 +162,88 @@ class CardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Out of date", late.words(), "its time is over")
         self.assertEqual(command.answers, [], "only for buttons and menus")
 
+    async def test_a_form_hands_over_the_answers_by_name(self):
+        got = []
+
+        async def sent(interaction, answers):
+            got.append((interaction, answers))
+
+        form = kit.Form(
+            "Close this ticket",
+            sent,
+            why=kit.choice(
+                "How did it end?", [("Solved", "solved", "", "", True), ("Something else", "other")]
+            ),
+            more=kit.field("Say more", "The player reads this", long=True, needed=False),
+            files=kit.upload("Screenshots", about="Up to 3", most=3),
+        )
+        payload = form.to_dict()
+        self.assertEqual(payload["title"], "Close this ticket")
+        self.assertEqual([part["type"] for part in payload["components"]], [18, 18, 18])
+        (why, more, files) = (part["component"] for part in payload["components"])
+        self.assertEqual([o.get("default") for o in why["options"]], [True, False])
+        self.assertEqual(
+            (more["style"], more["required"], more["placeholder"]), (2, False, "The player reads this")
+        )
+        self.assertNotIn("label", {k: v for k, v in more.items() if v is not None})
+        self.assertEqual((files["type"], files["min_values"], files["max_values"]), (19, 0, 3))
+        picture = object()
+        await cards.submit(
+            form, {"How did it end?": "other", "Say more": " Sent \n again ", "Screenshots": [picture]}, "i"
+        )
+        self.assertEqual(got, [("i", {"why": "other", "more": "Sent \n again", "files": [picture]})])
+
+    async def test_a_form_that_breaks_says_so(self):
+        async def broken(_interaction, _answers):
+            raise RuntimeError("no")
+
+        form, press = kit.Form("Note", broken, text=kit.field("Note")), cards.Press()
+        with self.assertLogs("spinback.ui.kit", "ERROR"):
+            await form.on_error(press, RuntimeError("no"))
+        self.assertIn("That didn't work", press.words())
+
+    def test_a_form_stays_within_what_discord_takes(self):
+        form = kit.Form(
+            "t" * 90, None, a=kit.field("l" * 90, "h" * 200, value="v" * 50, most=20, about="d" * 200)
+        )
+        (label,) = form.to_dict()["components"]
+        self.assertEqual((len(form.title), len(label["label"]), len(label["description"])), (45, 45, 100))
+        self.assertEqual(
+            (len(label["component"]["placeholder"]), len(label["component"]["value"])), (100, 20)
+        )
+
+    def test_a_card_that_says_the_same_has_the_same_fingerprint(self):
+        one, same, other = (kit.Card(words, kit.row(kit.button("Go", id="go"))) for words in ("A", "A", "B"))
+        self.assertEqual(one.fingerprint(), same.fingerprint())
+        self.assertNotEqual(one.fingerprint(), other.fingerprint())
+
+    async def test_the_buttons_come_off_a_posted_card_and_the_words_stay(self):
+        card = kit.Card(
+            "### Closing",
+            kit.section("Priority", kit.button("Change")),
+            kit.row(kit.button("Keep it open")),
+            signed=False,
+        )
+        message = cards.posted(card)
+        await kit.take_buttons_off(message)
+        after = message.edits[0]["view"]
+        self.assertEqual(cards.words(after), "### Closing\nPriority")
+        self.assertEqual(
+            [item.disabled for item in cards.items(after)], [True], "only the one beside the words"
+        )
+        self.assertIsNone(after.timeout)
+
+    async def test_the_buttons_come_off_an_old_message_too(self):
+        old = cards.posted(embeds=[object()])
+        await kit.take_buttons_off(old)
+        self.assertEqual(old.edits, [{"view": None}])
+
+        async def gone(**_changes):
+            raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "gone")
+
+        await kit.take_buttons_off(cards.posted(card=kit.Card("x"), edit=gone))
+        await kit.take_buttons_off(None)
+
     def test_words(self):
         self.assertEqual(kit.plural(1, "ticket"), "1 ticket")
         self.assertEqual(kit.plural(2, "reply", "replies"), "2 replies")

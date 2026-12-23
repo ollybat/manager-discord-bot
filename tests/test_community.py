@@ -138,14 +138,14 @@ class PanelTests(unittest.TestCase):
 class AccountTests(unittest.TestCase):
     def member(self):
         return SimpleNamespace(
-            display_name="Olly", display_avatar=SimpleNamespace(url="https://cdn.example/a.png")
+            display_name="Kestrel", display_avatar=SimpleNamespace(url="https://cdn.example/a.png")
         )
 
     def test_account_with_store(self):
         profile = PlayerProfile.from_json(
             {
                 "linked": True,
-                "gamerTag": "Olly Raider",
+                "gamerTag": "Kestrel Raider",
                 "platform": "xbox",
                 "store": {
                     "orders": [
@@ -166,7 +166,7 @@ class AccountTests(unittest.TestCase):
         )
         result = community.account_embed(self.member(), profile)
         values = {field.name: field.value for field in result.fields}
-        self.assertIn("Olly Raider", values["🎮 Gamer tag"])
+        self.assertIn("Kestrel Raider", values["🎮 Gamer tag"])
         self.assertEqual(values["💎 Gems"], "**1,200**")
         self.assertIn("£9.99", values["🧾 Recent orders"])
 

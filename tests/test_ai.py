@@ -255,7 +255,7 @@ class AiUpgradeTests(unittest.TestCase):
         self.assertEqual(len(format_history([many], 7, 99).images), 4)
 
     def test_bot_form_embeds_are_readable(self):
-        form = discord.Embed(title="Ticket", description="Opened by Olly")
+        form = discord.Embed(title="Ticket", description="Opened by Kestrel")
         form.add_field(name="Grid Location", value="G12")
         bot_message = SimpleNamespace(
             author=SimpleNamespace(id=99), content="", embeds=[form], attachments=[]

@@ -7,6 +7,8 @@ sent the bot's own icons take their place (spinback/brand/icons.py).
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import weakref
 from collections.abc import Awaitable, Callable, Iterable, Sequence
@@ -332,6 +334,10 @@ class Card(discord.ui.LayoutView):
     def to_components(self) -> list[dict[str, Any]]:
         return icons.dress(super().to_components())
 
+    def fingerprint(self) -> str:
+        """Changes whenever anything on the card changes. For cards whose buttons have fixed ids."""
+        return hashlib.sha256(json.dumps(self.to_components(), sort_keys=True).encode()).hexdigest()[:16]
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if self.only is None or interaction.user.id == self.only:
             return True
@@ -347,15 +353,102 @@ class Card(discord.ui.LayoutView):
             getattr(item, "label", None) or getattr(item, "custom_id", item),
             exc_info=error,
         )
-        try:
-            await answer(
-                interaction,
-                notice(
-                    "error", "That didn't work", "Something went wrong on our side. Try again in a minute."
-                ),
-            )
-        except discord.DiscordException:
-            log.debug("Could not say that a button failed", exc_info=True)
+        await _broke(interaction)
+
+
+async def _broke(interaction: discord.Interaction) -> None:
+    try:
+        await answer(
+            interaction,
+            notice("error", "That didn't work", "Something went wrong on our side. Try again in a minute."),
+        )
+    except discord.DiscordException:
+        log.debug("Could not say that something failed", exc_info=True)
+
+
+# ---------------------------------------------------------------- forms
+
+
+def _labelled(words: str, box: discord.ui.Item, about: str = "") -> discord.ui.Label:
+    return discord.ui.Label(text=clip(words, 45), component=box, description=clip(about, 100) or None)
+
+
+def field(
+    label: str,
+    hint: str = "",
+    *,
+    value: str | None = "",
+    long: bool = False,
+    least: int = 0,
+    most: int = 0,
+    needed: bool = True,
+    about: str = "",
+) -> discord.ui.Label:
+    """A box to type in: the words above it, a grey example in it, and what is filled in already."""
+    most = most or (1000 if long else 100)
+    box = discord.ui.TextInput(
+        style=discord.TextStyle.paragraph if long else discord.TextStyle.short,
+        placeholder=clip(hint, 100) or None,
+        default=str(value or "")[:most] or None,
+        min_length=least or None,
+        max_length=most,
+        required=needed,
+    )
+    return _labelled(label, box, about)
+
+
+def choice(
+    label: str, options: Iterable[Option], *, hint: str = "", needed: bool = True, about: str = ""
+) -> discord.ui.Label:
+    """A menu in a form to pick one thing from."""
+    lines = [o if isinstance(o, discord.SelectOption) else option(*o) for o in options][:25]
+    return _labelled(
+        label, discord.ui.Select(options=lines, placeholder=clip(hint, 150) or None, required=needed), about
+    )
+
+
+def upload(label: str, *, most: int = 1, needed: bool = False, about: str = "") -> discord.ui.Label:
+    """A place in a form for pictures, clips and other files."""
+    box = discord.ui.FileUpload(required=needed, min_values=1 if needed else 0, max_values=most)
+    return _labelled(label, box, about)
+
+
+Sent = Callable[[discord.Interaction, dict[str, Any]], Awaitable[Any]]
+
+
+class Form(discord.ui.Modal):
+    """Up to five questions: Form("Staff note", save, words=field("Only staff can read this", long=True)).
+
+    `sent(interaction, answers)` gets each answer by its name: the words typed, the value picked (None without one) or
+    the list of files.
+    """
+
+    def __init__(self, title: str, sent: Sent | None, *, timeout: float = STAY, **boxes: discord.ui.Label):
+        super().__init__(title=clip(title, 45), timeout=timeout)
+        self.sent = sent
+        self.boxes = boxes
+        for box in boxes.values():
+            self.add_item(box)
+
+    def answers(self) -> dict[str, Any]:
+        found: dict[str, Any] = {}
+        for name, label in self.boxes.items():
+            box = label.component
+            if isinstance(box, discord.ui.TextInput):
+                found[name] = str(box.value or "").strip()
+            elif isinstance(box, discord.ui.Select):
+                found[name] = box.values[0] if box.values else None
+            else:
+                found[name] = list(box.values)
+        return found
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if self.sent is not None:
+            await self.sent(interaction, self.answers())
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
+        log.error("The form %r failed", self.title, exc_info=error)
+        await _broke(interaction)
 
 
 def is_open(custom_id: str) -> bool:
@@ -426,6 +519,24 @@ async def redraw(interaction: Any, card: Card, **more: Any) -> Any:
 async def replace(message: Any, card: Card, **more: Any) -> Any:
     """Turns a posted message into this card, also one from before the cards."""
     return await message.edit(**{**_over(message), "view": card, **more})
+
+
+async def take_buttons_off(message: Any) -> None:
+    """The same message without the buttons under it, once they have done their job."""
+    if message is None:
+        return
+    view = None
+    if getattr(getattr(message, "flags", None), "components_v2", False):
+        view = discord.ui.LayoutView.from_message(message, timeout=None)
+        for item in list(view.walk_children()):
+            if isinstance(item, discord.ui.ActionRow):
+                item.parent.remove_item(item)
+            elif isinstance(item, discord.ui.Button):  # one beside words: those need something beside them
+                item.disabled = True
+    try:
+        await message.edit(view=view)
+    except discord.DiscordException:
+        log.debug("Could not take the buttons off message %s", getattr(message, "id", 0))
 
 
 # ---------------------------------------------------------------- words

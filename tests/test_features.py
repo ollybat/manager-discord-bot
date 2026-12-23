@@ -37,9 +37,9 @@ class SpinBackFeatureTests(unittest.TestCase):
         self.assertEqual(sanitize_channel_name(""), "ticket")
         self.assertEqual(sanitize_channel_name("EU", "General", limit=6), "eu-gen")
 
-        urgent = ticket_channel_name("reimburse", "Olly Bat", "A1B2C3", "urgent")
+        urgent = ticket_channel_name("reimburse", "Kestrel Bat", "A1B2C3", "urgent")
         self.assertTrue(urgent.startswith("🔴-"))
-        self.assertIn("reimburse-olly-bat-a1b2c3", urgent)
+        self.assertIn("reimburse-kestrel-bat-a1b2c3", urgent)
         self.assertLessEqual(len(urgent), 95)
         self.assertTrue(
             ticket_channel_name("general", "player", "ID1").startswith(f"{PRIORITY_MARKERS['normal']}-")
@@ -88,19 +88,19 @@ class SpinBackFeatureTests(unittest.TestCase):
         self.assertLessEqual(modal.children[-1].max_length, 1024)
 
         details = reimbursement_details(
-            {"Gamertag": "  Olly  ", "Grid Location": "SpinBack", "What Happened": "Lost my base"}
+            {"Gamertag": "  Kestrel  ", "Grid Location": "SpinBack", "What Happened": "Lost my base"}
         )
-        self.assertIn("Gamertag: Olly", details)
+        self.assertIn("Gamertag: Kestrel", details)
         self.assertIn("Clan Name: Not provided", details)
         self.assertTrue(details.endswith("What Happened: Lost my base"))
 
         class FakeInteraction:
             def __init__(self):
-                self.user = SimpleNamespace(id=77, name="olly")
+                self.user = SimpleNamespace(id=77, name="kestrel")
 
         async def submit():
             for item, value in zip(
-                modal.children, ["NA", "Olly", "", "SpinBack", "Lost my base"], strict=True
+                modal.children, ["NA", "Kestrel", "", "SpinBack", "Lost my base"], strict=True
             ):
                 item._value = value
             await modal.on_submit(FakeInteraction())
@@ -109,7 +109,7 @@ class SpinBackFeatureTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         issue, label, region, submitted = calls[0]
         self.assertEqual((issue, label, region), ("reimburse", "Reimbursement", "NA"))
-        self.assertIn("Gamertag: Olly", submitted)
+        self.assertIn("Gamertag: Kestrel", submitted)
         self.assertIn("Clan Name: Not provided", submitted)
 
     def test_reimburse_command_is_public_and_opens_the_form(self):
@@ -1107,7 +1107,7 @@ class SpinBackFeatureTests(unittest.TestCase):
         class FakeInteraction:
             def __init__(self):
                 self.guild = SimpleNamespace(id=77)
-                self.user = SimpleNamespace(id=900, name="olly", display_name="Olly", mention="<@900>")
+                self.user = SimpleNamespace(id=900, name="kestrel", display_name="Kestrel", mention="<@900>")
                 self.channel = SimpleNamespace(id=1)
                 self.response = FakeResponse()
                 self.followup = FakeFollowup()

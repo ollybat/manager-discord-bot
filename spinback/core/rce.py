@@ -17,9 +17,11 @@ import logging
 import os
 import time
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 import aiohttp
+from discord.utils import escape_markdown
 
 log = logging.getLogger("spinback-rce")
 
@@ -31,6 +33,15 @@ RULE_SET_CHARS = 2500
 RULES_TOTAL_CHARS = 7000
 TERMS_CHARS = 3500
 PLATFORM_NAMES = {"xbox": "Xbox", "playstation": "PlayStation"}
+
+
+def day(stamp: str) -> str:
+    """'2026-12-14' as '14 Dec 2026'."""
+    try:
+        found = date.fromisoformat(stamp)
+    except ValueError:
+        return stamp
+    return f"{found.day} {found:%b %Y}"
 
 
 @dataclass(frozen=True)
@@ -104,27 +115,24 @@ class StoreSummary:
         return f"yes, until {self.vip_until}" if self.vip_until else "yes"
 
     def line(self) -> str:
-        """Staff summary: last order, anything undelivered, unpaid checkouts, VIP and gems."""
-        parts = []
+        """For staff: the last order, anything not delivered or not paid, VIP and Gems."""
+        parts = ["no orders"]
         if self.orders:
             last = self.orders[0]
-            parts.append(
-                f"🛒 Last order {last.paid_at or ''} {last.items} ({last.money()}, {last.state()})".replace(
-                    "  ", " "
-                )
-            )
+            paid = f" on {day(last.paid_at)}" if last.paid_at else ""
+            parts = [f"last order {last.items} for {last.money()}{paid}, {last.state()}"]
             waiting = sum(1 for o in self.orders if o.status == "paid" and not o.delivered)
             if waiting:
-                parts.append(f"📦 {waiting} paid order{'s' if waiting != 1 else ''} not delivered")
-        else:
-            parts.append("🛒 No store orders")
+                parts.append(f"⚠️ {waiting} paid order{'s' if waiting != 1 else ''} not delivered")
         if self.waiting_for_payment:
-            parts.append(f"⏳ {self.waiting_for_payment} checkout(s) not paid yet")
+            checkouts = "checkout" if self.waiting_for_payment == 1 else "checkouts"
+            parts.append(f"{self.waiting_for_payment} {checkouts} not paid yet")
         if self.vip_active:
-            parts.append(f"⭐ VIP {self.vip_text().removeprefix('yes').strip(', ') or 'active'}")
+            until = f" until {day(self.vip_until)}" if self.vip_until else ""
+            parts.append("VIP for life" if self.vip_until == "lifetime" else f"VIP{until}")
         if self.gems:
-            parts.append(f"💎 {self.gems:,} gems")
-        return " · ".join(parts)
+            parts.append(f"{self.gems:,} Gems")
+        return ". ".join(parts) + "."
 
     def for_ai(self) -> str:
         lines = ["Store record (verified, from the store database):"]
@@ -181,21 +189,21 @@ class PlayerProfile:
         return PLATFORM_NAMES.get(self.platform or "", self.platform)
 
     def line(self) -> str:
-        """One line for staff: '🎮 Olly Raider (Xbox) · ⚔️ Alpha [ALP] Leader · 🟢 online now'."""
+        """One line for staff: "**Kestrel** (Xbox), Leader of Alpha [ALP], 🟢 on the server now"."""
         if not self.linked:
-            return "🎮 Not linked with the RCE bot yet"
-        parts = [f"🎮 **{self.gamer_tag}**" + (f" ({self.platform_name()})" if self.platform else "")]
+            return "no gamer tag linked yet"
+        parts = [
+            f"**{escape_markdown(self.gamer_tag)}**" + (f" ({self.platform_name()})" if self.platform else "")
+        ]
         if self.clan_name:
             parts.append(
-                f"⚔️ {self.clan_name}"
-                + (f" [{self.clan_tag}]" if self.clan_tag else "")
-                + (f" {self.clan_rank}" if self.clan_rank else "")
+                (f"{self.clan_rank} of " if self.clan_rank else "in ")
+                + escape_markdown(self.clan_name)
+                + (f" [{escape_markdown(self.clan_tag)}]" if self.clan_tag else "")
             )
-        if self.online is True:
-            parts.append("🟢 online now")
-        elif self.online is False:
-            parts.append("⚫ offline")
-        return " · ".join(parts)
+        if self.online is not None:
+            parts.append("🟢 on the server now" if self.online else "not on the server")
+        return ", ".join(parts)
 
     def for_ai(self) -> str:
         """What the ticket AI is told, as plain facts it can rely on."""

@@ -22,7 +22,7 @@ The name members see above every message (for example `SpinBack | Manager`) is t
 
 ## The support panel
 
-`/setup tickets` posts the public ticket panel: the heading 📩 SpinBack - Support, the guidance lines, one bold line per issue type with its description, and a footer reading `Support - <your server name> • <year>`. The **Select your issue type ...** menu below it starts the ticket flow: pick the region (🇪🇺 EU or 🇺🇸 NA), then answer the short form. Ticket channels carry the region in their name, for example `🔵-eu-general-olly-a1b2c3d4`. The panel's main picture is your server logo (see below), and the footer mark comes from your server: name an emoji `spinback`, `s`, `support`, or `ticket` and it is used; otherwise the panel shows 🏓.
+`/setup tickets` posts the public ticket panel: the heading 📩 SpinBack - Support, the guidance lines, one bold line per issue type with its description, and a footer reading `Support - <your server name> • <year>`. The **Select your issue type ...** menu below it starts the ticket flow: pick the region (🇪🇺 EU or 🇺🇸 NA), then answer the short form. Ticket channels carry the region in their name, for example `🔵-eu-general-kestrel-a1b2c3d4`. The panel's main picture is your server logo (see below), and the footer mark comes from your server: name an emoji `spinback`, `s`, `support`, or `ticket` and it is used; otherwise the panel shows 🏓.
 
 ## Your own logo
 
