@@ -29,6 +29,7 @@ from spinback.community.suggestions import (
 )
 from spinback.community.wipes import WipeService, announce_for_guilds
 from spinback.core import snapshots
+from spinback.core.bucket import Bucket
 from spinback.core.config import Settings, configure_logging, validate_runtime
 from spinback.core.database import SCHEMA_VERSION, Database
 from spinback.core.health import HealthServer
@@ -103,6 +104,7 @@ class SpinBackBot(commands.Bot):
         self._global_sync_in_progress = False
         self._stale_guild_commands_cleared = False
         self.health_server = HealthServer(self.health_report)
+        self.offsite = snapshots.Offsite(Bucket.from_env())
         register_commands(self)
 
     def health_report(self) -> dict[str, object]:
@@ -165,9 +167,6 @@ class SpinBackBot(commands.Bot):
         if not store["ok"]:
             raise RuntimeError(f"SQLite startup check failed: {store}")
         log.info("SQLite ready: schema=%s WAL=enabled indexes=verified", store["schema_version"])
-        # Optional: answer the host's public domain so platform health checks and uptime
-        # monitors see a 200. Discord traffic never depends on this listener.
-        self.health_server.start()
         self.add_persistent_view(lambda: TicketPanel(self.tickets))
         self.add_persistent_view(lambda: LegacyTicketControls(self.tickets))
         self.add_persistent_view(lambda: TicketControls(self.tickets))
@@ -350,11 +349,15 @@ class SpinBackBot(commands.Bot):
 
     @tasks.loop(hours=1)
     async def snapshot_loop(self):
-        """Keep a daily copy of the database on the volume (Railway's own backups need the Pro plan)."""
+        """Keep a daily copy of the database on the volume and one in the Railway bucket."""
         try:
             await asyncio.to_thread(snapshots.take, self.database)
         except Exception:
             log.exception("Database snapshot failed")
+        try:
+            await asyncio.to_thread(self.offsite.sync, self.database)
+        except Exception:
+            log.exception("Backup to the Railway bucket failed")
 
     @tasks.loop(minutes=30)
     async def weekly_report_loop(self):

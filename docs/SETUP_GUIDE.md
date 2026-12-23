@@ -52,6 +52,8 @@ Day to day, `/info user` shows a member card (account age, join date, roles, sta
 
 The bot stores its SQLite database at `DATABASE_PATH`. For Railway, attach a persistent Volume to the bot service and set the volume mount path to `/data`; set the service variable `DATABASE_PATH=/data/manager.sqlite3`. The application cannot create or attach the Railway Volume from source code. On startup it now warns if Railway reports no volume mount or if the database path is outside the mounted directory. Keep the Volume attached when redeploying; deleting it removes the database.
 
+The nightly copies can also go to a Railway bucket, away from the volume: README → **Copies in a Railway bucket, and going back to one**.
+
 ## Public domain, health checks, and the status endpoint
 
 The bot talks out to Discord and normally never listens on a port, so if Railway attaches a public domain, the edge has nothing to answer with and shows `502 Application failed to respond`. That does not affect the bot: commands keep working through the outbound gateway connection.
@@ -65,12 +67,14 @@ Two clean options:
    ```
    It exposes no tokens, IDs, guild names, ticket contents, or member data. Unknown paths answer 404, anything other than GET/HEAD answers 405, and a failing status report answers 503 so the bot's own uptime monitor can detect it. `HEALTH_DISABLED=1` turns the endpoint off; `HEALTH_PORT` and `HEALTH_HOST` override the port and bind address. Use this when you want Railway health checks or an external uptime monitor to see a 200.
 
+   For Railway's own health check, set `PORT=8080` and `HEALTH_PORT=8080` on the service, point the domain at port 8080, and set the health check path to `/healthz` (Settings → Deploy).
+
 Keep the bot token, database, transcripts, and logs private. Test role hierarchy and permissions in a test server before production.
 
 ## Turn on the AI ticket helper
 
-1. Get an API key at console.anthropic.com.
-2. In Railway, open the bot service → **Variables** and add `ANTHROPIC_API_KEY` with that key. Redeploy.
+1. Get a free API key at console.groq.com (no card needed). Other services work too: see the AI settings in `.env.example`.
+2. In Railway, open the bot service → **Variables** and add `GROQ_API_KEY` with that key. Redeploy.
 3. In Discord, run `/ai setup enabled: True`. It creates the private **#spinback-ai-logs** channel, where everything the AI does is logged (the bot needs **Manage Channels**). Then run `/ai status` to check it is ready, then `/ai info` to tell it about your servers (regions, wipe days, group limits, store link, how players link their account with the RCE bot, common fixes).
 
 New tickets now get an instant reply from the SpinBack Assistant, which keeps helping the player until staff claim the ticket. Players get ✅ *That fixed it* and 🙋 *Talk to staff* buttons under every reply. Staff can run `/ticket summary` or `/ticket draft` in any ticket and `/ticket assistant enabled: False` to quiet it in one ticket; `/ai setup enabled: False` turns it off for the whole server. Optional variables: `AI_MODEL`, `AI_MAX_REPLIES` (default 8), `AI_REPLY_DELAY` (default 4 seconds), `AI_SERVER_INFO`, `AI_DISABLED=1`, and for players who mock the AI `AI_MOCK_WARNINGS` (3 warnings), `AI_MOCK_TIMEOUT_MINUTES` (then a 10-minute timeout) and `AI_STRIKE_HOURS` (warnings expire after 24 h).
