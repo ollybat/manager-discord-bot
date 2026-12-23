@@ -166,6 +166,52 @@ def support_panel(service: Any, guild: Any = None, database: Any = None) -> kit.
     return cards.support_panel(_invite(database, guild), picked)
 
 
+async def place(service: Any, guild: Any, channel: Any) -> Any:
+    """Posts the support panel in this channel, or changes the one that is there, and remembers it. A panel in another
+    channel goes away."""
+    config = service.db.config(guild.id)
+    before = config["panel_message"] if config else None
+    here = bool(before) and config["panel_channel"] == channel.id
+    card = support_panel(service, guild, service.db)
+    try:
+        message = await publish(channel, card, before if here else None)
+    except discord.Forbidden:
+        raise Refused(
+            f"I can't post in #{channel.name}",
+            "Give me **View Channel**, **Send Messages** and **Embed Links** there, then try again.",
+        ) from None
+    except discord.HTTPException as error:
+        log.warning("Could not post the support panel in channel %s: %s", channel.id, error)
+        raise Refused("Discord didn't take the support panel", "Try again in a moment.") from None
+    if before and not here:
+        await _remove(guild.get_channel(config["panel_channel"]), before)
+    service.db.upsert_config(
+        guild.id, panel_channel=channel.id, panel_message=message.id, panel_fingerprint=card.fingerprint()
+    )
+    return message
+
+
+async def _remove(channel: Any, message_id: int) -> None:
+    if channel is None:
+        return
+    try:
+        await channel.get_partial_message(message_id).delete()
+    except discord.HTTPException:
+        log.info("The old support panel %s could not be deleted", message_id)
+
+
+async def keep_fresh(service: Any, guild: Any) -> None:
+    """Draws the panel again when it should look different now, for example because the Discord invite changed."""
+    config = service.db.config(guild.id)
+    if not config or not config["panel_channel"] or not config["panel_message"]:
+        return
+    channel = guild.get_channel(config["panel_channel"])
+    if not isinstance(channel, discord.TextChannel):
+        return
+    if config["panel_fingerprint"] != support_panel(service, guild, service.db).fingerprint():
+        await place(service, guild, channel)
+
+
 async def publish(channel: Any, card: kit.Card, message_id: int | None = None) -> Any:
     """Change the panel that is there already, or post it. Gives back the message it is in."""
     if message_id:

@@ -56,7 +56,10 @@ def listeners(service: Any) -> kit.Card:
     """Listens for presses on every answer, also after a restart."""
     return kit.Card(
         *kit.rows(
-            *(kit.button(name, partial(press, service), id=f"spinback:ai:{name}") for name, press in PRESSED.items())
+            *(
+                kit.button(name, partial(press, service), id=f"spinback:ai:{name}")
+                for name, press in PRESSED.items()
+            )
         ),
         timeout=None,
     )
@@ -74,7 +77,7 @@ async def solved(service: Any, interaction: discord.Interaction) -> None:
     await kit.take_buttons_off(interaction.message)
     if player_can_close():
         background.later(
-            service.close_on_request(channel, row, reason=SOLVED_REASON), "closing a ticket that is solved"
+            service.close_on_request(channel, reason=SOLVED_REASON), "closing a ticket that is solved"
         )
     else:
         await kit.answer(interaction, await actions.ask_to_close(service, channel, member))
@@ -106,9 +109,9 @@ async def close(service: Any, interaction: discord.Interaction) -> None:
     await kit.take_buttons_off(interaction.message)
     if own:
         service.db.audit(row["guild_id"], row["ticket_id"], interaction.user.id, "ai_closed")
-        work = service.close_on_request(interaction.channel, row, reason=SOLVED_REASON)
+        work = service.close_on_request(interaction.channel, reason=SOLVED_REASON)
     else:
-        work = service.close_on_request(interaction.channel, row, by_staff=interaction.user.id)
+        work = service.close_on_request(interaction.channel, by_staff=interaction.user.id)
     background.later(work, "closing a ticket after an answer of the AI")
 
 

@@ -170,13 +170,14 @@ class Response:
 
 
 class Press:
-    """Someone using a command or pressing a button: keeps everything the bot answers."""
+    """Someone pressing a button, or using a command (`type`): keeps everything the bot answers."""
 
     def __init__(self, user: Any = None, guild: Any = None, channel: Any = None, client: Any = None, **more):
         self.user = user or SimpleNamespace(id=1, mention="<@1>", display_name="Kestrel", roles=[])
         self.guild, self.channel, self.client = guild, channel, client
         self.guild_id = getattr(guild, "id", None)
         self.message = more.pop("message", None)
+        self.type = more.pop("type", discord.InteractionType.component)
         self.response = Response()
         self.followups: list[dict] = []
         self.followup = SimpleNamespace(send=self._follow)

@@ -7,6 +7,7 @@ import discord
 from discord import app_commands
 
 from spinback.client import bot, settings
+from spinback.ui.kit import Refused
 
 
 def guild(i):
@@ -48,30 +49,27 @@ def _prefix_privileged(ctx, require_staff: bool = False) -> bool:
     return _role_access(ctx.guild, ctx.author, require_staff)
 
 
-def _access_notice(guild) -> str:
-    """Explain a refused staff command, naming the setup step when it is missing."""
+class NotAllowed(Refused, app_commands.CheckFailure):
+    """Refused before a command starts. People get to read it like every other Refused."""
+
+
+def no_access(guild) -> NotAllowed:
+    """Why somebody can't use a staff command, and what the server owner has to do when the roles aren't set up."""
     if guild is None:
-        return "❌ This only works inside a server."
-    missing = bot.database.missing_permission_roles(guild.id)
-    if missing:
-        return (
-            "⚠️ This server has not finished staff setup yet. The server owner must run "
-            "/setup roles to choose the staff roles, and only those roles can use staff commands."
+        return NotAllowed("Only on the server", "Use this command on the server itself.")
+    if bot.database.missing_permission_roles(guild.id):
+        return NotAllowed(
+            "The staff roles aren't set up yet",
+            "The server owner picks them with `/setup roles`. Staff commands work after that.",
         )
-    return (
-        "🔒 Only members with a configured staff role can use that. Check /help for what each command needs."
-    )
-
-
-class StaffAccessError(app_commands.CheckFailure):
-    """Refusal that carries its own reason, so the error handler can explain the setup step."""
+    return NotAllowed("Only for staff", "`/help` shows what you can use.")
 
 
 def _permission_check(require_staff: bool = False):
     async def predicate(interaction: discord.Interaction) -> bool:
         if _privileged(interaction, require_staff):
             return True
-        raise StaffAccessError(_access_notice(interaction.guild))
+        raise no_access(interaction.guild)
 
     return app_commands.check(predicate)
 
@@ -102,7 +100,7 @@ OWN_ACCESS = frozenset({"ping", "sync", "backup"})
 async def _staff_gate(interaction: discord.Interaction) -> bool:
     if _privileged(interaction, True):
         return True
-    raise StaffAccessError(_access_notice(interaction.guild))
+    raise no_access(interaction.guild)
 
 
 def _player_paths(command) -> list[str]:
@@ -199,7 +197,11 @@ def _dashboard_access(interaction: discord.Interaction) -> bool:
 
 def dashboard_access():
     async def predicate(interaction: discord.Interaction) -> bool:
-        return _dashboard_access(interaction)
+        if _dashboard_access(interaction):
+            return True
+        raise NotAllowed(
+            "Only for owners and co-owners", "The server owner picks those roles with `/setup roles`."
+        )
 
     return app_commands.check(predicate)
 

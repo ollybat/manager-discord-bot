@@ -8,6 +8,7 @@ server.player, server.moderator, server.owner
 
 from __future__ import annotations
 
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -224,6 +225,12 @@ class Channel(discord.TextChannel):
 
         return SimpleNamespace(id=message_id, channel=self, edit=edit, delete=delete)
 
+    @property
+    def overwrites(self) -> dict[Any, discord.PermissionOverwrite]:
+        """Who was let in, or taken out."""
+        people = {self.guild.get_member(user_id): sees for user_id, sees in self.can.items()}
+        return {who: discord.PermissionOverwrite(view_channel=sees) for who, sees in people.items() if who}
+
     def permissions_for(self, who: Any) -> Any:
         if who is self.guild.me or self.can.get(who.id):
             return self.permissions if who is self.guild.me else ALL
@@ -298,6 +305,12 @@ class Server(SimpleNamespace):
     __hash__ = object.__hash__
     __eq__ = object.__eq__
 
+    def join(self, user_id: int, name: str, *roles: Role) -> Member:
+        """Somebody joins the server. `roles` can also be keys such as "moderator"."""
+        member = Member(self, user_id, name, *(self.roles_by_key.get(role, role) for role in roles))
+        self.members.append(member)
+        return member
+
     def get_role(self, role_id: int) -> Any:
         return next((role for role in self.roles if role.id == role_id), None)
 
@@ -316,6 +329,14 @@ class Server(SimpleNamespace):
 
     async def fetch_member(self, user_id: int) -> Any:
         raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "Unknown Member")
+
+    def ticket_of(self, user_id: int, name: str, ticket_id: str, **more: Any) -> Any:
+        """A ticket of somebody else, who joins the server for it."""
+        kestrel, self.player = self.player, self.get_member(user_id) or self.join(user_id, name)
+        try:
+            return self.ticket(ticket_id, **more)
+        finally:
+            self.player = kestrel
 
     async def create_text_channel(
         self,
@@ -348,9 +369,11 @@ class Server(SimpleNamespace):
         issue: str = "billing",
         region: str = "EU",
         details: str = "",
+        opened: float = 0,
         **changes: Any,
     ) -> Any:
-        """A ticket of the player, open unless told otherwise, with its channel; the row is `.row()`."""
+        """A ticket of the player, open unless told otherwise, with its channel; the row is `.row()`. `opened` is how
+        many minutes ago that was."""
         other = self.database.open_ticket_for_owner(self.id, self.player.id)
         if other and changes.get("status") == "closed":  # one open ticket each: that one steps aside
             self.database.update_ticket(other["ticket_id"], status="closed")
@@ -358,7 +381,7 @@ class Server(SimpleNamespace):
             self, next(_ids), f"eu-{issue}-kestrel", ticket_topic(ticket_id, self.player.id, issue, "EU")
         )
         self.channels.append(channel)
-        now = utcnow().isoformat()
+        now = (utcnow() - timedelta(minutes=opened)).isoformat()
         self.database.create_ticket(
             ticket_id=ticket_id,
             guild_id=self.id,

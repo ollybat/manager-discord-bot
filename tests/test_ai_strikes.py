@@ -99,10 +99,10 @@ class StrikeLadderTests(unittest.TestCase):
 
     def test_three_warnings_then_timeout(self):
         notes, member, logged, left = self.ladder(4)
-        self.assertIn("Warning 1/3", notes[0])
-        self.assertIn("Warning 2/3", notes[1])
-        self.assertIn("Warning 3/3", notes[2])
-        self.assertIn("timed out for 10 minutes", notes[3])
+        self.assertIn("⚠️ **Warning 1 of 3:** Please don't make fun of the helper.", notes[0])
+        self.assertIn("Warning 2 of 3", notes[1])
+        self.assertIn("After 3 warnings you get a timeout of 10 minutes.", notes[2])
+        self.assertIn("⏳ **Raider** got a timeout of 10 minutes", notes[3])
         self.assertEqual(member.timeouts, [timedelta(minutes=10)])
         self.assertEqual(left, 0)
         self.assertEqual(logged, ["ai_warning", "ai_warning", "ai_warning", "ai_timeout"])
@@ -120,7 +120,7 @@ class StrikeLadderTests(unittest.TestCase):
         self.assertEqual(member.timeouts, [])
         self.assertEqual(left, 4)
         self.assertEqual(logged[-1], "ai_timeout_failed")
-        self.assertIn("Warning 3/3", notes[2])
+        self.assertIn("Warning 3 of 3", notes[2])
 
     def test_no_warnings_times_out_at_once(self):
         notes, member, logged, left = self.ladder(1, env={"AI_MOCK_WARNINGS": "0"})
@@ -140,7 +140,7 @@ class StrikeLadderTests(unittest.TestCase):
             with mock.patch("spinback.ai.ai_log.post", post):
                 out = asyncio.run(assistant._handle_mocking(channel_for(), player(), row, answer))
             self.assertTrue(out.reply.startswith("Let's keep it friendly."))
-            self.assertIn("Warning 1/3", out.reply)
+            self.assertIn("Warning 1 of 3", out.reply)
 
 
 if __name__ == "__main__":

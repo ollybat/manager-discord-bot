@@ -13,13 +13,10 @@ from spinback.brand.theme import BLUE, DANGER
 from spinback.client import bot, settings
 from spinback.commands.access import _dashboard_access, admin, guild, server_owner_only
 from spinback.community.welcomer import missing, welcome_embed
+from spinback.tickets import panel
+from spinback.ui import kit
 from spinback.ui.embeds import embed
-from spinback.ui.views import (
-    DashboardView,
-    VerifyPanel,
-    publish_support_panel,
-    support_panel,
-)
+from spinback.ui.views import DashboardView, VerifyPanel
 
 log = logging.getLogger("spinback-manager")
 
@@ -305,43 +302,20 @@ async def setup_tickets(
     inactivity_hours: app_commands.Range[int, 1, 720],
 ):
     await i.response.defer(ephemeral=True)
-    g = guild(i)
-    previous = bot.database.config(g.id)
     bot.database.upsert_config(
-        g.id,
-        panel_channel=panel_channel.id,
+        i.guild.id,
         logs_channel=logs_channel.id,
         ticket_category=category.id,
         inactivity_hours=inactivity_hours,
     )
-    message = None
-    panel = support_panel(bot.tickets, g, bot.database)
-    if previous and previous["panel_channel"] == panel_channel.id and previous["panel_message"]:
-        try:
-            message = await publish_support_panel(panel_channel, panel, previous["panel_message"])
-        except discord.DiscordException:
-            return await i.followup.send(
-                "❌ I could not update the existing panel. Check Manage Messages and Embed Links permissions.",
-                ephemeral=True,
-            )
-    if message is None:
-        try:
-            message = await panel_channel.send(view=panel)
-        except discord.Forbidden:
-            return await i.followup.send(
-                "⚠️ Settings were saved, but I could not post the support panel. Grant the bot View Channel, Send Messages, and Embed Links in the panel channel, then retry `/setup tickets`.",
-                ephemeral=True,
-            )
-        except discord.HTTPException as error:
-            log.exception("Could not publish the support panel in guild %s: %s", g.id, error)
-            return await i.followup.send(
-                "⚠️ Settings were saved, but Discord could not post the panel. Please retry in a moment or ask an admin to check bot permissions.",
-                ephemeral=True,
-            )
-    bot.database.upsert_config(g.id, panel_message=message.id, panel_fingerprint=panel.fingerprint())
-    await i.followup.send(
-        f"✅ {BRAND_SHORT} support panel updated in {panel_channel.mention}; logs go to {logs_channel.mention}.",
-        ephemeral=True,
+    await panel.place(bot.tickets, i.guild, panel_channel)
+    await kit.answer(
+        i,
+        kit.notice(
+            "ok",
+            "Tickets are set up",
+            f"The support panel is in {panel_channel.mention}. Closed tickets are saved in {logs_channel.mention}.",
+        ),
     )
 
 

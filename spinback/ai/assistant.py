@@ -110,7 +110,7 @@ name the order you can see instead of asking for it, and do not ask for an order
 - If the player attached screenshots, look at them and use what they show (grid letters, names, times, error \
 messages). Say what you can see. Do not guess at what is unclear.
 - If the player has already given something, do not ask for it again. Read the whole ticket first, \
-including the form answers in the opening message.
+including what the player filled in on the form when they opened it.
 - When a <player_profile> from the RCE bot is given, it is verified: use the gamer tag, platform and clan \
 from it and never ask the player for them. If it says they are online now, you can mention it when relevant \
 (for example a raid in progress). If it says they are not linked, ask for the gamer tag when needed.
@@ -147,7 +147,8 @@ and steady with an upset one.
 greetings after the first message, no "Great question!", no "As an AI", no "I hope this helps".
 - Keep it short: usually 40 to 120 words. A fix with several steps is a numbered list (at most 5 steps); \
 questions you need answered are a bullet list (at most 3). Otherwise plain sentences, no headings.
-- Bold only the single most important thing: the next action or the key fact. No other formatting.
+- Bold only the single most important thing: the next action or the key fact. No other formatting, no emoji.
+- Write plain, short sentences. Use commas and full stops, never dashes between words.
 - Be specific to Rust Console: name the actual menu, item, monument or setting when you know it. If you \
 are not sure a detail is right on console, say so in a few words instead of guessing.
 - Speak to the player as "you"; never call them "the player" or "the user".
@@ -226,13 +227,13 @@ get rid of the ticket. Say a short goodbye; the ticket is closed for them (or th
 Do not pick it when they only say thanks but may still have a question, or when someone other than the \
 player asks.
 - unlink_account when the player asks to unlink, remove or change the gamer tag linked to their Discord \
-account. Tell them to press the Unlink button under your message to confirm, and that they can link a new \
-gamer tag afterwards the same way they linked before. Only when <available_actions> lists it; otherwise hand \
+account. Tell them to press **Unlink my gamer tag** under your message, and that they can link a new one \
+afterwards with /link. Only when <available_actions> lists it; otherwise hand \
 over to staff.
 - add_teammate when the player wants a friend, teammate or clan mate added to this ticket (for example a \
-witness to a raid). Tell them to press Add a teammate and pick the person.
-- send_transcript when the player asks for a copy, log or record of this ticket. Tell them to press the button \
-to get it by DM.
+witness to a raid). Tell them to press **Add a teammate** and pick the person.
+- send_transcript when the player asks for a copy, log or record of this ticket. Tell them to press \
+**Send me a copy**: it comes as a private message.
 - none otherwise. Never pick an action the player did not ask for, and never say it is already done: the \
 player still has to press the button.
 </actions>
@@ -1137,7 +1138,10 @@ class TicketAssistant:
                 self.db,
                 "ai_unavailable",
                 title="The AI helper couldn't answer",
-                lines=[f"**Problem:** {ai_log.clip(error, 500)}", "**Done:** Staff were called to the ticket."],
+                lines=[
+                    f"**Problem:** {ai_log.clip(error, 500)}",
+                    "**Done:** Staff were called to the ticket.",
+                ],
                 ticket_id=row["ticket_id"],
                 channel=channel,
             )
@@ -1395,8 +1399,10 @@ class TicketAssistant:
                 guild,
                 self.db,
                 "ai_warning",
-                title=f"Warning {shown}/{warnings} for mocking the AI" if warnings else "Mocked the AI",
-                lines=[f"**Next:** {self._next_step(strike, warnings, minutes)}"],
+                title=f"Warning {shown} of {warnings} for making fun of the AI helper"
+                if warnings
+                else "Somebody makes fun of the AI helper",
+                lines=[f"**Next time:** {self._next_step(strike, warnings, minutes)}"],
                 ticket_id=ticket_id,
                 member=member,
                 channel=channel,
@@ -1404,10 +1410,10 @@ class TicketAssistant:
             if not warnings:
                 return ""
             if minutes <= 0:
-                return f"⚠️ **Warning {shown}/{warnings}**: please don't make fun of the helper."
+                return f"⚠️ **Warning {shown} of {warnings}:** Please don't make fun of the helper."
             return (
-                f"⚠️ **Warning {strike}/{warnings}**: please don't make fun of the helper. "
-                f"After {warnings} warnings you'll be timed out for {minutes} minutes."
+                f"⚠️ **Warning {strike} of {warnings}:** Please don't make fun of the helper. After "
+                f"{kit.plural(warnings, 'warning')} you get a timeout of {kit.plural(minutes, 'minute')}."
             )
         if not me.guild_permissions.moderate_members or member.top_role >= me.top_role:
             log.warning(
@@ -1417,10 +1423,11 @@ class TicketAssistant:
                 guild,
                 self.db,
                 "ai_timeout_failed",
-                title="Could not time out a player for mocking the AI",
+                title="A player couldn't get a timeout",
                 lines=[
-                    f"**Strikes:** {strike} (past {warnings} warnings)",
-                    "**Fix:** give the bot **Timeout Members** and put its role above players' roles.",
+                    f"**Why they should:** They made fun of the AI helper {kit.plural(strike, 'time')}.",
+                    "**To fix it:** Give the bot's role the permission **Timeout Members**, and move it above the "
+                    "players' roles.",
                 ],
                 ticket_id=ticket_id,
                 member=member,
@@ -1437,8 +1444,11 @@ class TicketAssistant:
                 guild,
                 self.db,
                 "ai_timeout_failed",
-                title="Could not time out a player for mocking the AI",
-                lines=["Discord refused the timeout."],
+                title="A player couldn't get a timeout",
+                lines=[
+                    f"**Why they should:** They made fun of the AI helper {kit.plural(strike, 'time')}.",
+                    "Discord refused it.",
+                ],
                 ticket_id=ticket_id,
                 member=member,
                 channel=channel,
@@ -1456,21 +1466,28 @@ class TicketAssistant:
             guild,
             self.db,
             "ai_timeout",
-            title=f"Timed out for {minutes} min for mocking the AI",
-            lines=[f"**Why:** kept going after {warnings} warning(s)", "**Strikes:** reset to 0"],
+            title=f"A player got a timeout of {kit.plural(minutes, 'minute')}",
+            lines=[
+                f"**Why:** They went on making fun of the AI helper after {kit.plural(warnings, 'warning')}."
+                if warnings
+                else "**Why:** They made fun of the AI helper.",
+                "Their warnings start at 0 again.",
+            ],
             ticket_id=ticket_id,
             member=member,
             channel=channel,
         )
-        return f"⏳ **{member.display_name}** has been timed out for {minutes} minutes for mocking the AI."
+        who = kit.escape(member.display_name)
+        return f"⏳ **{who}** got a timeout of {kit.plural(minutes, 'minute')} for making fun of the helper."
 
     @staticmethod
     def _next_step(strike: int, warnings: int, minutes: int) -> str:
         if minutes <= 0:
-            return "warnings only (AI_MOCK_TIMEOUT_MINUTES is 0)"
+            return "Another warning. Timeouts are turned off (AI_MOCK_TIMEOUT_MINUTES is 0)."
+        length = f"a timeout of {kit.plural(minutes, 'minute')}"
         if strike >= warnings:
-            return f"one more and they're timed out for {minutes} min"
-        return f"{warnings - strike} more warning(s), then a {minutes} min timeout"
+            return f"They get {length}."
+        return f"Another warning. After {kit.plural(warnings, 'warning')} they get {length}."
 
     async def _handle_mocking(
         self, channel: Any, member: Any, row: Any, answer: AssistantReply

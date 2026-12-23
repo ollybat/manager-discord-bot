@@ -24,7 +24,9 @@ from spinback.ui.kit import Refused
 log = logging.getLogger("spinback-ai")
 
 CHANNEL_NAME = "spinback-ai-logs"
-CHANNEL_TOPIC = "What the AI helper does in tickets: its answers, calls for staff, closed tickets and warnings."
+CHANNEL_TOPIC = (
+    "What the AI helper does in tickets: its answers, calls for staff, closed tickets and warnings."
+)
 TEACH_ID = "spinback:ai:teach"
 
 # kind -> (emoji, colour)
@@ -67,7 +69,9 @@ def log_card(
         facts.append(f"**Player:** {getattr(member, 'mention', member)}")
     if channel is not None or ticket_id:
         where = getattr(channel, "mention", "") if channel is not None else ""
-        facts.append(f"**Ticket:** {' '.join(part for part in (where, f'`{ticket_id}`' if ticket_id else '') if part)}")
+        facts.append(
+            f"**Ticket:** {' '.join(part for part in (where, f'`{ticket_id}`' if ticket_id else '') if part)}"
+        )
     teach = kit.button("Teach it", id=TEACH_ID, style="blue", emoji="🧠")
     return kit.Card(
         f"### {emoji} {title}",
@@ -145,7 +149,9 @@ def teach_form(database: Any, question: str, message: Any = None) -> kit.Form:
             kit.notice("ok", "It knows that now", "The answer is in your saved replies too, ready to send."),
         )
         words = kit.clip(given["answer"], 1000)
-        await kit.take_buttons_off(message, f"✅ **{interaction.user.mention} taught it the answer:** {words}")
+        await kit.take_buttons_off(
+            message, f"✅ **{interaction.user.mention} taught it the answer:** {words}"
+        )
 
     return kit.Form(
         "Teach the AI helper",

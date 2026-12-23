@@ -17,6 +17,7 @@ from typing import Any
 import discord
 
 from spinback.ai.player_memory import when
+from spinback.core.reading import said
 
 log = logging.getLogger("spinback-ai")
 
@@ -81,14 +82,8 @@ def pick_channels(guild: Any, chosen: set[str] | None = None) -> list[Any]:
 
 
 def message_text(message: Any) -> str:
-    """A post's words, including its embeds (announcements are often embeds)."""
-    parts = [(getattr(message, "content", "") or "").strip()]
-    for item in getattr(message, "embeds", []) or []:
-        parts.append(getattr(item, "title", None) or "")
-        parts.append(getattr(item, "description", None) or "")
-        for embed_field in getattr(item, "fields", []) or []:
-            parts.append(f"{getattr(embed_field, 'name', '')}: {getattr(embed_field, 'value', '')}")
-    return " ".join(" ".join(part.split()) for part in parts if part).strip()
+    """A post's words on one line, also when they are in an embed or on a card, as the bots' own news are."""
+    return " ".join(said(message).split())
 
 
 class ChannelKnowledge:

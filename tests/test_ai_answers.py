@@ -1,5 +1,6 @@
 """What the AI helper posts in a ticket: its answers with their buttons, the check-in later, and calling staff."""
 
+import asyncio
 import json
 import unittest
 from functools import partial
@@ -7,7 +8,15 @@ from unittest import mock
 
 import cards
 from spinback.ai import actions
-from spinback.ai.assistant import AUTO_CLOSE_REASON, AssistantReply, TicketAssistant, polish_reply
+from spinback.ai.assistant import (
+    AUTO_CLOSE_REASON,
+    SYSTEM_PROMPT,
+    AssistantReply,
+    TicketAssistant,
+    polish_reply,
+    staff_wants_close,
+    wants_close,
+)
 from spinback.core import background
 from test_ai import settings
 from test_ticket_live import TicketCase
@@ -103,13 +112,12 @@ class AnswerTests(AnswerCase):
         self.assertIn("📣 The AI helper asks for a person", words)
         self.assertIn("**What it's about:** Raid at G12", words)
         self.assertIn("**Priority:** 🔴 Urgent", words)
-        self.assertEqual(
-            {role.id for role in call.sent["allowed_mentions"].roles}, {11, 12, 13, 14, 15}
-        )
+        self.assertEqual({role.id for role in call.sent["allowed_mentions"].roles}, {11, 12, 13, 14, 15})
         self.assertIn("You're next in line", cards.words(line.view))
         self.assertEqual(self.channel.row()["priority"], "urgent")
         self.assertTrue(self.channel.name.startswith("🔴"))
         self.assertFalse(self.assistant.can_reply(self.channel.row()))
+        self.assertEqual(self.db.ticket_ai("AB12CD34")["replies"], 1)
 
     async def test_a_lower_priority_never_replaces_a_higher_one(self):
         self.db.update_ticket("AB12CD34", priority="urgent")
@@ -156,6 +164,86 @@ class ClosingByAskingTests(AnswerCase):
     async def test_other_answers_never_close(self):
         await self.answer("close it", "Try relogging.")
         self.assertEqual(self.closed, [])
+
+    async def test_it_says_nothing_while_the_ticket_closes(self):
+        self.assistant.is_closing = lambda _channel_id: True
+        self.channel.said(self.server.player, "ty")
+        self.assertFalse(await self.assistant.respond(self.channel, self.channel.row()))
+        self.assertEqual(self.read, [])
+
+    async def test_an_answer_that_waits_can_be_stopped(self):
+        asked = []
+
+        async def respond(*_, **__):
+            asked.append(1)
+
+        self.assistant.respond = respond
+        task = self.assistant.schedule(self.channel, self.channel.row(), delay=0.05)
+        self.assistant.cancel_pending(self.channel.id)
+        await asyncio.sleep(0.1)
+        self.assertTrue(task.done())
+        self.assertEqual(asked, [])
+
+
+class ClosingWordsTests(unittest.TestCase):
+    def check(self, asks, closes, does_not):
+        for words in closes:
+            self.assertTrue(asks(words), words)
+        for words in does_not:
+            self.assertFalse(asks(words), words)
+
+    def test_what_players_write_when_they_are_done(self):
+        self.check(
+            wants_close,
+            (
+                "please delete my ticket",
+                "get rid of it",
+                "close it",
+                "can you close my ticket?",
+                "all good you can close it",
+                "sorted thanks you can close",
+                "ok close it",
+                "close it bro",
+                "im done close it",
+                "can u close this",
+                "thanks all sorted, close please",
+                "ticket can be closed",
+                "issue fixed you can close the ticket",
+                "close ticket",
+                "delete ticket",
+            ),
+            (
+                "how do I close a ticket",
+                "how do i close my ticket",
+                "close this door",
+                "why did you close my ticket",
+                "my base",
+                "done",
+                "I'll close my base door tonight",
+            ),
+        )
+
+    def test_not_closing_it_is_not_closing_it(self):
+        self.check(
+            wants_close,
+            (),
+            (
+                "dont close my ticket",
+                "do not delete this ticket",
+                "don't close it yet",
+                "not yet, wait",
+                "wait dont close",
+                "pls don't delete it",
+                "no need to close",
+            ),
+        )
+
+    def test_what_staff_write(self):
+        self.check(
+            staff_wants_close,
+            ("close", "close ticket", "close this", "delete ticket", "close pls"),
+            ("I'll close this once you send the clip", "can you close the gate", "closed", "close this door"),
+        )
 
 
 class CheckInTests(AnswerCase):
@@ -246,6 +334,10 @@ class PolishTests(unittest.TestCase):
         short = polish_reply("First sentence here. " * 30, limit=200)
         self.assertLessEqual(len(short), 200)
         self.assertTrue(short.endswith("here. …"))
+
+    def test_the_instructions_have_examples_and_put_the_answer_first(self):
+        self.assertIn("<examples>", SYSTEM_PROMPT)
+        self.assertIn("Answer first.", SYSTEM_PROMPT)
 
     def test_dashes_of_an_ai_become_commas(self):
         self.assertEqual(polish_reply("Restart it — then rejoin."), "Restart it, then rejoin.")

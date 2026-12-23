@@ -19,6 +19,7 @@ import discord
 from spinback.core.utils import PRIORITIES, PRIORITY_LABELS
 from spinback.staff.stats import row_value
 from spinback.tickets import actions, cards, saved_replies
+from spinback.tickets.closing import KEEP_OPEN_ID
 from spinback.ui import kit
 from spinback.ui.kit import Refused, done
 from spinback.ui.panel import Panel
@@ -60,21 +61,53 @@ async def close(service: Any, interaction: discord.Interaction) -> None:
 
 async def claim(service: Any, interaction: discord.Interaction) -> None:
     """Take the ticket. The new handler also gets to read what it is about, if there is an AI to sum it up."""
+    panel = for_staff(service, interaction)
+    pressed = interaction.type is discord.InteractionType.component
+    await interaction.response.defer(**({} if pressed else {"ephemeral": True}))
+    said = await actions.take(service, interaction.channel, interaction.user)
+    if not pressed:  # everybody sees who has it now; a command wants an answer of its own
+        await kit.answer(interaction, said)
+    await panel.catch_up(interaction)
+
+
+def for_staff(service: Any, interaction: discord.Interaction) -> StaffTools:
+    """The staff tools of the ticket somebody is in. Raises Refused for players, and outside a ticket."""
     actions.ticket(service, interaction.channel)
     actions.staff_only(service, interaction.user)
-    await interaction.response.defer()
-    await actions.take(service, interaction.channel, interaction.user)
-    await StaffTools(service, interaction.channel, interaction.user).catch_up(interaction)
+    return StaffTools(service, interaction.channel, interaction.user)
 
 
 async def open_tools(service: Any, interaction: discord.Interaction) -> None:
-    actions.ticket(service, interaction.channel)
-    actions.staff_only(service, interaction.user)
-    await StaffTools(service, interaction.channel, interaction.user).show(interaction)
+    await for_staff(service, interaction).show(interaction)
+
+
+async def keep_open(service: Any, interaction: discord.Interaction) -> None:
+    """During the seconds before a ticket closes."""
+    await kit.answer(interaction, service.keep_open(interaction.channel.id, interaction.user))
 
 
 async def check_in(service: Any, interaction: discord.Interaction) -> None:
     await kit.answer(interaction, await actions.check_in(service, interaction.channel, interaction.user))
+
+
+async def not_yet(service: Any, interaction: discord.Interaction) -> None:
+    """The player's answer when staff asked whether their ticket can be closed."""
+    await check_in(service, interaction)
+    await kit.take_buttons_off(interaction.message)
+
+
+def can_close_buttons(service: Any) -> discord.ui.ActionRow:
+    """Under the question whether a ticket can be closed."""
+    return kit.row(
+        kit.button(
+            "Yes, close it",
+            partial(close, service),
+            style="green",
+            emoji="✅",
+            id="spinback:ticket:close-any",
+        ),
+        kit.button("Not yet", partial(not_yet, service), id="spinback:ticket:not-yet"),
+    )
 
 
 def ticket_buttons(service: Any, row: Any = None) -> list[discord.ui.ActionRow]:
@@ -99,8 +132,12 @@ def ticket_buttons(service: Any, row: Any = None) -> list[discord.ui.ActionRow]:
 
 
 def listeners(service: Any) -> kit.Card:
-    """Listens for presses on every ticket's card, also after a restart."""
-    return kit.Card(*ticket_buttons(service), timeout=None)
+    """Listens for presses on every ticket's card and on the questions in a ticket, also after a restart."""
+    asked = kit.row(
+        kit.button("Not yet", partial(not_yet, service), id="spinback:ticket:not-yet"),
+        kit.button("Keep it open", partial(keep_open, service), id=KEEP_OPEN_ID),
+    )
+    return kit.Card(*ticket_buttons(service), asked, timeout=None)
 
 
 def old_buttons(service: Any) -> kit.Card:
@@ -148,6 +185,32 @@ def close_form(service: Any) -> kit.Form:
         ended=kit.choice("How did it end?", REASONS, hint="Pick one"),
         words=kit.field(
             "Anything to add?", "The player gets to read this", long=True, needed=False, most=500
+        ),
+    )
+
+
+def ask_form(service: Any, player: bool) -> kit.Form:
+    """Asks for the ticket to be closed: the player asks staff, and staff ask the player."""
+
+    async def sent(interaction: discord.Interaction, given: dict[str, Any]) -> None:
+        channel, member, why = interaction.channel, interaction.user, given["why"]
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        if player:
+            said = await actions.ask_to_close(service, channel, member, why)
+        else:
+            said = await actions.ask_player(service, channel, member, why, can_close_buttons(service))
+        await kit.answer(interaction, said)
+
+    return kit.Form(
+        "Ask to close this ticket",
+        sent,
+        why=kit.field(
+            "Why can it be closed?",
+            "It works again, thanks" if player else "Your kit is back in your inventory",
+            long=True,
+            least=1,
+            most=500,
+            about="Staff read this." if player else "The player reads this and can close it with one press.",
         ),
     )
 
@@ -201,9 +264,7 @@ class StaffTools(Panel):
                 PRIORITY_LABELS.get(row["priority"], row["priority"]),
                 kit.button("Change", self.go(self.priority)),
             ),
-            kit.setting(
-                "AI helper", helps, kit.button("Turn off" if on else "Turn on", self.do(self._switch_ai))
-            )
+            kit.setting("AI helper", helps, kit.button("Turn off" if on else "Turn on", self.switch_ai))
             if self.ai
             else None,
             kit.setting(
@@ -218,16 +279,16 @@ class StaffTools(Panel):
             ),
             kit.divider(),
             kit.row(
-                kit.button("AI summary", self._summarise, emoji="🧠"),
-                kit.button("Draft a reply", self._write, emoji="✏️"),
+                kit.button("AI summary", self.summarise, emoji="🧠"),
+                kit.button("Draft a reply", self.write, emoji="✏️"),
                 kit.button("Translate", self._translate, emoji="🌐"),
             )
             if self.ai
             else None,
             kit.row(
                 kit.button("Saved replies", self.go(self.saved), emoji="📋"),
-                kit.button("Add a note", self.ask(self._note_form), emoji="📝"),
-                kit.button("Add someone", self.go(self.adding), emoji="➕"),
+                kit.button("Add a note", self.ask(self.note_form), emoji="📝"),
+                kit.button("People", self.go(self.people), emoji="👥"),
                 kit.button("Transfer", self.go(self.giving), emoji="🔁"),
             ),
             kit.row(
@@ -245,10 +306,17 @@ class StaffTools(Panel):
     async def _hand_back(self, _interaction: Any) -> str:
         return await actions.hand_back(self.service, self.channel, self.member)
 
-    async def _switch_ai(self, _interaction: Any) -> str:
-        state = self.service.db.ticket_ai(self.row["ticket_id"])
-        on = bool(state["paused"] or state["handed_off_at"])
-        return await actions.switch_ai(self.service, self.channel, on, self.member)
+    async def switch_ai(self, interaction: Any) -> None:
+        """Off when it's on in this ticket, and the other way round."""
+
+        async def work(_interaction: Any) -> str:
+            if not self.ai:
+                raise Refused(*NO_AI)
+            state = self.service.db.ticket_ai(self.row["ticket_id"])
+            on = bool(state["paused"] or state["handed_off_at"])
+            return await actions.switch_ai(self.service, self.channel, on, self.member)
+
+        await self.do(work, self.home)(interaction)
 
     def priority(self) -> kit.Card:
         now = self.row["priority"]
@@ -295,7 +363,7 @@ class StaffTools(Panel):
             return
         await self.show(interaction, self.summary)
 
-    async def _summarise(self, interaction: Any) -> None:
+    async def summarise(self, interaction: Any) -> None:
         async def work(_interaction: Any) -> None:
             self.words = await self._ask_ai("summarise")
 
@@ -305,10 +373,10 @@ class StaffTools(Panel):
         return self.card(
             "## 🧠 What it's about",
             self.words,
-            kit.row(kit.button("Draft a reply", self._write, style="blue", emoji="✏️"), self.back_button()),
+            kit.row(kit.button("Draft a reply", self.write, style="blue", emoji="✏️"), self.back_button()),
         )
 
-    async def _write(self, interaction: Any) -> None:
+    async def write(self, interaction: Any) -> None:
         async def work(_interaction: Any) -> None:
             self.words = await self._ask_ai("draft")
 
@@ -322,7 +390,7 @@ class StaffTools(Panel):
             kit.row(
                 kit.button("Send it", self.do(self._send, self.home), style="green", emoji="📤"),
                 kit.button("Change it first", self.ask(self._answer_form), emoji="✏️"),
-                kit.button("Another one", self._write, emoji="🔄"),
+                kit.button("Another one", self.write, emoji="🔄"),
                 self.back_button(),
             ),
         )
@@ -466,12 +534,12 @@ class StaffTools(Panel):
             cards.note_lines(self.service.db.ticket_notes(row["guild_id"], row["ticket_id"]))
             or "There are none yet. The player never sees what you write here.",
             kit.row(
-                kit.button("Add a note", self.ask(self._note_form), style="blue", emoji="📝"),
+                kit.button("Add a note", self.ask(self.note_form), style="blue", emoji="📝"),
                 self.back_button(),
             ),
         )
 
-    def _note_form(self) -> kit.Form:
+    def note_form(self) -> kit.Form:
         async def work(_interaction: Any, given: dict[str, Any]) -> str:
             return actions.write_note(self.service, self.channel, given["words"], self.member)
 
@@ -499,14 +567,32 @@ class StaffTools(Panel):
 
         return self.do(run, then)
 
-    def adding(self) -> kit.Card:
-        async def work(member: Any) -> str:
+    def people(self) -> kit.Card:
+        """Who can see the ticket besides the player and staff, with a menu to let somebody in and one to take them
+        out again."""
+
+        async def let_in(member: Any) -> str:
             return await actions.let_in(self.service, self.channel, member, self.member)
 
+        async def let_out(_interaction: Any, values: list[str]) -> str:
+            member = self.channel.guild.get_member(int(values[0]))
+            if member is None:
+                raise Refused("They left the server", "They can't see this ticket any more.", kind="info")
+            return await actions.let_out(self.service, self.channel, member, self.member)
+
+        guests = actions.guests(self.channel, self.row)
+        mentions = [guest.mention for guest in guests[:20]]
         return self.card(
-            "## ➕ Add someone",
-            "They can read everything in this ticket and write in it.",
-            kit.pick_member("Who should be in here?", self._picked(work, self.home)),
+            "## 👥 Who can see this ticket",
+            f"The player, staff and {kit.in_words(mentions)} can see this ticket."
+            if guests
+            else "Only the player and staff can see this ticket.",
+            kit.pick_member("Let somebody in", self._picked(let_in, self.people)),
+            kit.menu(
+                "Take somebody out",
+                [(guest.display_name, str(guest.id)) for guest in guests],
+                self.do(let_out, self.people),
+            ),
             self.back(),
         )
 

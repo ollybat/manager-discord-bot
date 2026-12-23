@@ -12,8 +12,7 @@ from spinback.client import bot
 from spinback.core import snapshots
 from spinback.staff import duty, leaderboard
 from spinback.staff.hub import StaffHubView, duty_message
-from spinback.tickets import saved_replies
-from spinback.tickets.tools import post_as_staff
+from spinback.tickets import tools
 
 log = logging.getLogger("spinback-manager")
 
@@ -57,40 +56,13 @@ async def staff_leaderboard(i: discord.Interaction):
     )
 
 
-@bot.tree.command(name="reply", description="Send one of the server's saved replies in this ticket")
+@bot.tree.command(name="reply", description="Answer with one of your server's saved replies")
 @app_commands.guild_only()
 @app_commands.default_permissions(manage_messages=True)
-@app_commands.describe(name="The saved reply to send")
-async def saved_reply(i: discord.Interaction, name: str):
-    """Post a saved reply under your name; {player} and {staff} are filled in."""
-    row = bot.database.ticket_by_channel(i.channel_id) if i.channel_id else None
-    if row is None or row["status"] not in ("open", "close_requested"):
-        await i.response.send_message(
-            "⚠️ Use `/reply` inside an open ticket. Add or change saved replies from the ticket's "
-            "**Staff tools → Saved replies**.",
-            ephemeral=True,
-        )
-        return
-    body = saved_replies.get_reply(bot.database, i.guild.id, name)
-    if body is None:
-        await i.response.send_message(
-            f"⚠️ There's no saved reply called **{name[:60]}**. Pick one from the list.", ephemeral=True
-        )
-        return
-    await post_as_staff(bot.tickets, i, saved_replies.fill(body, row["owner_id"], i.user.display_name))
-    await i.response.send_message(f"✅ Sent **{name[:60]}**.", ephemeral=True)
-
-
-@saved_reply.autocomplete("name")
-async def saved_reply_autocomplete(i: discord.Interaction, current: str):
-    if not i.guild:
-        return []
-    needle = (current or "").strip().lower()
-    return [
-        app_commands.Choice(name=name[:100], value=name[:100])
-        for name, body in saved_replies.all_replies(bot.database, i.guild.id)
-        if not needle or needle in name.lower() or needle in body.lower()
-    ][:25]
+async def saved_reply(i: discord.Interaction):
+    """The list of saved replies, to read one through before it goes into the ticket."""
+    here = tools.for_staff(bot.tickets, i)
+    await here.show(i, here.saved)
 
 
 @bot.tree.command(name="backup", description="Bot owner: download a copy of the bot's database")

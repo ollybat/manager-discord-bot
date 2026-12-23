@@ -357,6 +357,22 @@ def closed_card(
     )
 
 
+def can_close_card(owner_id: int, member: Any, why: str, buttons: Any) -> Card:
+    """Staff think the ticket is solved, and ask the player."""
+    return note(
+        f"### 🔒 Can this ticket be closed?\n<@{owner_id}>, {member.mention} thinks it's solved.\n"
+        f"**Why:** {kit.escape(kit.clip(why, 500))}",
+        buttons,
+        colour=SKY,
+        timeout=None,
+    )
+
+
+def chat_card(channel: Any, filename: str) -> Card:
+    """The chat of an open ticket as a file, for staff."""
+    return Card(f"### 📄 The chat so far\nOf {channel.mention}. The ticket stays open.", kit.file(filename))
+
+
 def copy_card(row: Any, filename: str, *, here: bool = False) -> Card:
     """The chat so far, for the player. `here` when it couldn't go to their private messages."""
     return Card(

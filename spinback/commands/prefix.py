@@ -10,53 +10,51 @@ from spinback.ai import learning as ai_learning
 from spinback.brand.identity import BRAND_SHORT
 from spinback.brand.theme import BLUE
 from spinback.client import bot, settings
-from spinback.commands.access import _access_notice, _prefix_privileged
+from spinback.commands.access import _prefix_privileged, no_access
 from spinback.commands.guides import prefix_guide_lines
 from spinback.commands.moderation import _CLEAR_SECONDS, _report_clear
 from spinback.staff import weekly_report
-from spinback.staff.stats import collect as collect_ticket_stats
-from spinback.staff.stats import moderation_history_lines
-from spinback.tickets import reply_tracker
-from spinback.ui.embeds import embed, ticket_stats_embed
-from spinback.ui.views import (
-    ConfirmView,
-)
+from spinback.staff.stats import collect, moderation_history_lines
+from spinback.tickets import cards, queue
+from spinback.ui.embeds import embed
+from spinback.ui.kit import Refused
+from spinback.ui.views import ConfirmView
+
+NOBODY = discord.AllowedMentions.none()
 
 
-@bot.command(name="lock", help="Prevent members from sending messages in this channel (staff only).")
+def only_staff(ctx) -> None:
+    """Text commands are for the roles picked with /setup roles. Raises Refused for everyone else."""
+    if not ctx.guild or not _prefix_privileged(ctx, True):
+        raise no_access(ctx.guild)
+
+
+async def _let_write(ctx, allowed: bool | None, why: str) -> None:
+    """Whether members can write in this channel. None is what the channel's own settings say."""
+    try:
+        await ctx.channel.set_permissions(
+            ctx.guild.default_role, send_messages=allowed, reason=f"{why} by {ctx.author}"
+        )
+    except discord.Forbidden:
+        raise Refused(
+            "I may not do that", "Give me **Manage Channels** and **Manage Permissions** in this channel."
+        ) from None
+
+
+@bot.command(name="lock", help="Stop members from writing in this channel")
 async def prefix_lock(ctx):
-    if not ctx.guild or not _prefix_privileged(ctx, True):
-        return await ctx.send(_access_notice(ctx.guild))
-    try:
-        await ctx.channel.set_permissions(
-            ctx.guild.default_role, send_messages=False, reason=f"Channel locked by {ctx.author}"
-        )
-    except discord.Forbidden:
-        return await ctx.send("❌ I cannot lock this channel. Check Manage Channels and Manage Permissions.")
-    await ctx.send("🔒 This channel is now locked for members.")
+    only_staff(ctx)
+    await _let_write(ctx, False, "Locked")
+    await ctx.send(
+        view=cards.note(f"### 🔒 This channel is locked\n{ctx.author.mention} will open it again.")
+    )
 
 
-@bot.command(name="unlock", help="Restore member messaging in this channel (staff only).")
+@bot.command(name="unlock", help="Let members write in this channel again")
 async def prefix_unlock(ctx):
-    if not ctx.guild or not _prefix_privileged(ctx, True):
-        return await ctx.send(_access_notice(ctx.guild))
-    try:
-        await ctx.channel.set_permissions(
-            ctx.guild.default_role, send_messages=None, reason=f"Channel unlocked by {ctx.author}"
-        )
-    except discord.Forbidden:
-        return await ctx.send(
-            "❌ I cannot unlock this channel. Check Manage Channels and Manage Permissions."
-        )
-    await ctx.send("🔓 This channel is now unlocked for members.")
-
-
-async def _require_staff_prefix(ctx, require_staff: bool = True) -> bool:
-    """Gate a prefix command on the roles selected by /setup roles."""
-    if _prefix_privileged(ctx, require_staff):
-        return True
-    await ctx.send(_access_notice(ctx.guild))
-    return False
+    only_staff(ctx)
+    await _let_write(ctx, None, "Unlocked")
+    await ctx.send(view=cards.note("### 🔓 This channel is open again\nEveryone can write here."))
 
 
 @bot.command(name="help", help="Show the prefix commands and point at the slash guide.")
@@ -76,8 +74,7 @@ async def prefix_help(ctx):
 async def prefix_whois(ctx, member: discord.Member):
     if not ctx.guild:
         return await ctx.send("❌ Member details are only available inside a server.")
-    if not await _require_staff_prefix(ctx):  # it shows warnings, bans and timeouts
-        return
+    only_staff(ctx)  # it shows warnings, bans and timeouts
     records = bot.database.member_history(ctx.guild.id, member.id)
     detail = embed(f"🔎 {member}", f"{member.mention} • `{member.id}`", BLUE)
     detail.add_field(
@@ -130,39 +127,26 @@ async def prefix_serverinfo(ctx):
     await ctx.send(embed=detail)
 
 
-@bot.command(name="stats", help="Show ticket workload and response times (staff only).")
+@bot.command(name="stats", help="How many tickets there are and how fast staff are")
 @commands.cooldown(3, 60.0, commands.BucketType.user)
 async def prefix_stats(ctx):
-    if not await _require_staff_prefix(ctx):
-        return
-    await ctx.send(embed=ticket_stats_embed(ctx.guild, collect_ticket_stats(bot.database, ctx.guild.id)))
+    only_staff(ctx)
+    await ctx.send(
+        view=cards.stats_card(ctx.guild, collect(bot.database, ctx.guild.id)), allowed_mentions=NOBODY
+    )
 
 
-@bot.command(
-    name="mytickets", help="List the open tickets you have, the ones waiting on you first (staff only)."
-)
+@bot.command(name="mytickets", help="Your open tickets, the players who wait for you first")
 @commands.cooldown(3, 60.0, commands.BucketType.user)
 async def prefix_mytickets(ctx):
-    if not await _require_staff_prefix(ctx):
-        return
-    rows = [row for row in bot.database.open_tickets(ctx.guild.id) if row["claimed_by"] == ctx.author.id]
-    lines = reply_tracker.my_tickets_lines(bot.database, rows)
-    waiting = sum(1 for line in lines if line.startswith("💬"))
-    title = f"📋 Your tickets ({len(rows)})"
-    if not lines:
-        text = "You don't have any open tickets. Claim one from the queue, or answer in a ticket to take it."
-    else:
-        text = (
-            f"**{waiting} waiting on you.**\n" if waiting else "Nobody is waiting on you. 🎉\n"
-        ) + "\n".join(lines)
-    await ctx.send(embed=embed(title, text[:4000]), allowed_mentions=discord.AllowedMentions.none())
+    only_staff(ctx)
+    await ctx.send(view=queue.my_tickets(bot.database, ctx.guild.id, ctx.author.id), allowed_mentions=NOBODY)
 
 
 @bot.command(name="aigaps", help="Show questions the AI couldn't answer in the last 30 days (staff only).")
 @commands.cooldown(3, 60.0, commands.BucketType.user)
 async def prefix_aigaps(ctx):
-    if not await _require_staff_prefix(ctx):
-        return
+    only_staff(ctx)
     gaps = ai_learning.knowledge_gaps(bot.database, ctx.guild.id, days=30, limit=15)
     if not gaps:
         text = "The AI answered every server question it was asked in the last 30 days. 🎉"
@@ -178,8 +162,7 @@ async def prefix_aigaps(ctx):
 @bot.command(name="weekly", help="Show the last 7 days of tickets, with the AI's summary (staff only).")
 @commands.cooldown(2, 300.0, commands.BucketType.guild)
 async def prefix_weekly(ctx):
-    if not await _require_staff_prefix(ctx):
-        return
+    only_staff(ctx)
     async with ctx.typing():
         card = await weekly_report.build(bot.database, bot.assistant, ctx.guild)
     await ctx.send(embed=card, allowed_mentions=discord.AllowedMentions.none())
@@ -190,8 +173,7 @@ async def prefix_weekly(ctx):
 )
 @commands.cooldown(2, 60.0, commands.BucketType.user)
 async def prefix_clear(ctx, count: int | None = None, *, reason: str = "No reason provided"):
-    if not await _require_staff_prefix(ctx):
-        return
+    only_staff(ctx)
     if not isinstance(ctx.channel, discord.TextChannel):
         return await ctx.send("❌ Clear needs a normal text channel.")
     if count is not None and not 1 <= count <= 10000:

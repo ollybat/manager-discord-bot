@@ -375,7 +375,7 @@ async def _failed(interaction: discord.Interaction, error: Exception, what: str)
         card = error.card()
     else:
         log.error("%s failed", what, exc_info=error)
-        card = notice("error", "That didn't work", "Something went wrong on our side. Try again in a minute.")
+        card = our_fault()
     try:
         await answer(interaction, card)
     except discord.DiscordException:
@@ -474,6 +474,10 @@ def is_open(custom_id: str) -> bool:
         if not card.is_finished()
         for item in card.walk_children()
     )
+
+
+def our_fault() -> Card:
+    return notice("error", "That didn't work", "Something went wrong on our side. Try again in a minute.")
 
 
 NOTICE = {"ok": "✅", "error": "❌", "warn": "⚠️", "info": "ℹ️"}

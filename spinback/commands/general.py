@@ -25,17 +25,11 @@ from spinback.commands.guides import (
 )
 from spinback.core.utils import staff_member, utcnow
 from spinback.staff.stats import moderation_history_lines, row_value
+from spinback.ui import kit
 from spinback.ui.embeds import embed
+from spinback.ui.kit import Refused
 
 IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".gif", ".webp"})
-
-
-class OwnerConfigurationError(app_commands.CheckFailure):
-    """Raised when an owner-only command cannot run because OWNER_ID is missing."""
-
-
-class OwnerOnlyError(app_commands.CheckFailure):
-    """Raised when a command is invoked by someone other than the configured owner."""
 
 
 def _validate_image(attachment: Optional[discord.Attachment]) -> Optional[str]:
@@ -233,34 +227,24 @@ def register_commands(bot: discord.Client) -> None:
     )
     @app_commands.default_permissions(administrator=True)
     async def sync_command(interaction: discord.Interaction) -> None:
-        """Run the globally rate-limited application-command synchronization."""
-        raw_owner_id = os.getenv("OWNER_ID", "").strip()
-        if not raw_owner_id:
-            raise OwnerConfigurationError("OWNER_ID is not configured; /sync is unavailable.")
-
-        try:
-            owner_id = int(raw_owner_id)
-        except ValueError:
-            raise OwnerConfigurationError("OWNER_ID is not a valid Discord user ID.") from None
-
-        if interaction.user.id != owner_id:
-            raise OwnerOnlyError("Only the configured bot owner can use /sync.")
-
-        await interaction.response.defer(ephemeral=True)
-        try:
-            sync_summary = await bot.sync_commands_on_request()
-        except (discord.HTTPException, RuntimeError) as error:
-            await interaction.followup.send(
-                f"❌ Sync failed: {error}",
-                ephemeral=True,
+        """Sends the command list to Discord again. Only the bot's owner may."""
+        if bot.settings_owner_id is None:
+            raise Refused(
+                "The bot doesn't know its owner",
+                "Put your Discord user ID in `OWNER_ID` in Railway Variables.",
             )
-            return
-
-        result = embed(
-            "💙 Commands synchronized",
-            "✅ " + "\n".join(sync_summary),
+        if interaction.user.id != bot.settings_owner_id:
+            raise Refused("Only for the bot's owner")
+        await interaction.response.defer(ephemeral=True)
+        count = await bot.sync_commands_on_request()
+        await kit.answer(
+            interaction,
+            kit.notice(
+                "ok",
+                "Discord has every command",
+                f"It's {kit.plural(count, 'command')}. If one is missing, close Discord and open it again.",
+            ),
         )
-        await interaction.followup.send(embed=result, ephemeral=True)
 
     @bot.tree.command(
         name="embed-edit",

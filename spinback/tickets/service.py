@@ -10,6 +10,7 @@ import os
 import uuid
 from collections.abc import Sequence
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 import discord
@@ -35,7 +36,7 @@ from spinback.core.utils import (
 )
 from spinback.staff import duty
 from spinback.staff.stats import collect, parse_time, row_value
-from spinback.tickets import actions, cards, panel, reply_tracker
+from spinback.tickets import actions, cards, panel, quiet, reply_tracker
 from spinback.tickets.closing import Closing
 from spinback.tickets.live import NOBODY, LiveCard, pings
 from spinback.tickets.player_updates import PlayerUpdates
@@ -117,12 +118,10 @@ class TicketService(Closing):
                 pass  # a moment too late: it is being closed
             return
         if is_owner and auto_close_enabled() and wants_close(words):
-            background.later(self.close_on_request(channel, row), "closing a ticket the player is done with")
+            background.later(self.close_on_request(channel), "closing a ticket the player is done with")
             return
         if is_staff and staff_wants_close(words):
-            background.later(
-                self.close_on_request(channel, row, by_staff=author.id), "closing a ticket for staff"
-            )
+            background.later(self.close_on_request(channel, by_staff=author.id), "closing a ticket for staff")
             return
         if row_value(row, "auto_close_at"):
             background.later(self.live.refresh(channel), "drawing a ticket card again")
@@ -254,6 +253,28 @@ class TicketService(Closing):
             "Nobody has this ticket yet",
             f"It has waited {kit.lasting(waited)}.",
         )
+
+    async def look_after(self, guild: Any) -> None:
+        """Every few minutes, for every open ticket: calls staff again when somebody waits too long, asks a player who
+        went quiet, and draws the card again. One ticket that goes wrong doesn't stop the others."""
+        config = self.db.config(guild.id)
+        if not config:
+            return
+        hours = int(config["inactivity_hours"])
+        for row in self.db.open_tickets(guild.id):
+            channel = await self.resolve_ticket_channel(guild, row["channel_id"])
+            if not isinstance(channel, discord.TextChannel):
+                continue
+            for step in (
+                partial(self.remind_unclaimed, guild, channel, row),
+                partial(self.nudge_claimer, channel, row),
+                partial(quiet.check, self, channel, row, hours=hours),
+                partial(self.refresh_status, channel),
+            ):
+                try:
+                    await step()
+                except Exception:
+                    log.exception("Looking after ticket %s failed", row["ticket_id"])
 
     # ---------------------------------------------------------------- calling staff
 

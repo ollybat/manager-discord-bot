@@ -5,9 +5,11 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 
+from cards import posted
 from spinback.ai.assistant import AssistantSettings, server_context
 from spinback.ai.channel_knowledge import ChannelKnowledge, configured, message_text, pick_channels
 from spinback.core.utils import utcnow
+from spinback.ui import kit
 
 
 def perms(**granted):
@@ -90,6 +92,13 @@ class ChannelKnowledgeTests(unittest.TestCase):
     def test_message_text_skips_empty_posts(self):
         self.assertEqual(message_text(post("  hi \n there ")), "hi there")
         self.assertEqual(message_text(post("")), "")
+
+    def test_news_on_a_card_is_read_too(self):
+        card = kit.Card("## 🗺️ Wipe day", "The map is new, and **blueprints** stay.")
+        self.assertEqual(
+            message_text(posted(card)),
+            "## 🗺️ Wipe day The map is new, and **blueprints** stay.",
+        )
 
     def test_posts_reach_the_ai_as_server_information(self):
         database = mock.Mock(

@@ -363,7 +363,7 @@ class StaffToolsTests(ToolsCase):
 
     async def test_someone_is_let_in_and_the_ticket_is_given_away(self):
         await self.open()
-        await self.use("Add someone")
+        await self.use("People")
         await self.pick([self.server.owner])
         self.assertIn("➕ <@50> added <@100>", self.channel.words())
         self.assertTrue(self.channel.can[100])

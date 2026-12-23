@@ -29,6 +29,9 @@ CALL_AGAIN = timedelta(minutes=10)
 
 NOBODY = discord.AllowedMentions.none()
 CLOSED = ("This ticket is closed", "Nothing can be changed here any more.")
+NOT_YOURS = ("Only for the player and staff", "Ask one of them to close it.")
+STAFF_KNOW = ("Staff know already", "They'll close it soon.")
+PLAYER_KNOWS = ("That was asked already", "Nobody has answered yet. Use **Close** if you're sure.")
 
 
 # ---------------------------------------------------------------- who and where
@@ -159,6 +162,16 @@ async def _allow(channel: Any, member: Any, by: Any, inside: bool) -> None:
         ) from None
 
 
+def guests(channel: Any, row: Any) -> list[Any]:
+    """Everybody who was let in by hand: not the player, not the bot, and nobody who sees it through a role."""
+    ours = {row["owner_id"], getattr(channel.guild.me, "id", None)}
+    return [
+        who
+        for who, sees in channel.overwrites.items()
+        if isinstance(who, discord.Member) and sees.view_channel and who.id not in ours
+    ]
+
+
 async def let_in(service: Any, channel: Any, member: Any, by: Any) -> str:
     row = ticket(service, channel)
     if member.bot:
@@ -278,24 +291,52 @@ async def close_or_ask(service: Any, channel: Any, member: Any) -> kit.Card | No
     """The player is done: their ticket closes after the countdown, or staff are asked when that's switched off."""
     row = ticket(service, channel)
     if not active_ticket_owner(row, member.id):
-        raise Refused("Only for the player and staff", "Ask one of them to close it.")
+        raise Refused(*NOT_YOURS)
     if auto_close_enabled():
-        background.later(service.close_on_request(channel, row), "closing a ticket the player is done with")
+        background.later(service.close_on_request(channel), "closing a ticket the player is done with")
         return None
     return await ask_to_close(service, channel, member)
 
 
-async def ask_to_close(service: Any, channel: Any, member: Any) -> kit.Card:
+def may_ask(service: Any, channel: Any, member: Any) -> Any:
+    """The ticket, for its player and for staff. Raises Refused for anybody else."""
+    row = ticket(service, channel)
+    if not (active_ticket_owner(row, member.id) or is_staff(service, member)):
+        raise Refused(*NOT_YOURS)
+    return row
+
+
+async def ask_to_close(service: Any, channel: Any, member: Any, why: str = "") -> kit.Card:
     """The player is done, and staff get a ping to close their ticket."""
     row = ticket(service, channel)
+    owner_only(row, member)
     if not service.db.request_ticket_close(row["ticket_id"], member.id):
-        raise Refused("Staff know already", "They'll close it soon.", kind="info")
-    service.db.audit(row["guild_id"], row["ticket_id"], member.id, "owner_close_requested")
-    await service.notify_staff(
-        channel.guild, channel, row["ticket_id"], "The player is done", "This ticket can be closed."
-    )
+        raise Refused(*STAFF_KNOW, kind="info")
+    told = json.dumps({"reason": why[:500]} if why else {})
+    service.db.audit(row["guild_id"], row["ticket_id"], member.id, "owner_close_requested", told)
+    more = "This ticket can be closed."
+    if why:
+        more += f"\n**Why:** {kit.escape(kit.clip(why, 500))}"
+    await service.notify_staff(channel.guild, channel, row["ticket_id"], "The player is done", more)
     _redraw(service, channel)
     return kit.notice("ok", "Staff will close it", "Thanks for letting us know.")
+
+
+async def ask_player(service: Any, channel: Any, member: Any, why: str, buttons: Any) -> str:
+    """Staff think it's solved. The player gets a ping and closes it with one press, or says that it isn't."""
+    row = ticket(service, channel)
+    staff_only(service, member)
+    if not service.db.request_ticket_close(row["ticket_id"], member.id):
+        raise Refused(*PLAYER_KNOWS, kind="info")
+    told = json.dumps({"reason": why[:500]})
+    service.db.audit(row["guild_id"], row["ticket_id"], member.id, "close_requested", told)
+    player = discord.Object(id=int(row["owner_id"]))
+    await channel.send(
+        view=cards.can_close_card(row["owner_id"], member, why, buttons),
+        allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[player]),
+    )
+    _redraw(service, channel)
+    return done("Asked", "The player can close it with one press.")
 
 
 async def check_in(service: Any, channel: Any, member: Any) -> kit.Card:

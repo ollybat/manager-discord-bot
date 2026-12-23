@@ -87,21 +87,17 @@ class Closing:
         """Somebody wants to keep a ticket that is about to close."""
         countdown = self._countdowns.get(channel_id)
         row = self.db.ticket_by_channel(channel_id)
-        if countdown is None or row is None or countdown.over or countdown.kept.is_set():
-            raise Refused("Too late", "Nothing is counting down here any more.", kind="info")
+        if row is None or (countdown is not None and countdown.over):
+            raise Refused("Too late", "This ticket is closed.", kind="info")
         if row["owner_id"] != member.id and not staff_member(member, self.db):
             raise Refused("Only for the player and staff", "Ask one of them to keep it open.")
+        if countdown is None or countdown.kept.is_set():
+            raise Refused("This ticket is still open", "Nothing is about to close it.", kind="info")
         countdown.kept.set()
         return kit.notice("ok", "This ticket stays open")
 
     async def close_on_request(
-        self,
-        channel: Any,
-        row: Any = None,
-        by_staff: int | None = None,
-        *,
-        from_ai: bool = False,
-        reason: str = "",
+        self, channel: Any, *, by_staff: int | None = None, from_ai: bool = False, reason: str = ""
     ) -> None:
         """The player is done, or `by_staff` wrote that it can close: say goodbye, wait a few seconds in which it can
         still be stopped, and close it. `from_ai` when the AI helper decided it. Whoever gives a `reason` has written

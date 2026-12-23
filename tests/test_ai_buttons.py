@@ -42,9 +42,7 @@ class OfferTests(unittest.TestCase):
 
     def test_unlinking_needs_the_game_bot(self):
         database = mock.Mock()
-        self.assertNotIn(
-            "unlink_account", TicketAssistant(database, settings=settings()).available_actions()
-        )
+        self.assertNotIn("unlink_account", TicketAssistant(database, settings=settings()).available_actions())
         linked = TicketAssistant(database, settings=settings(), rce=GameBot({}))
         self.assertIn("unlink_account", linked.available_actions())
 
@@ -68,7 +66,14 @@ class ButtonTests(ButtonCase):
     async def test_buttons_keep_working_after_a_restart(self):
         self.assertTrue(actions.listeners(self.service).is_persistent())
         known = {item.custom_id for item in cards.items(actions.listeners(self.service))}
-        for kind in ("answer", "check_in", "close_ticket", "unlink_account", "add_teammate", "send_transcript"):
+        for kind in (
+            "answer",
+            "check_in",
+            "close_ticket",
+            "unlink_account",
+            "add_teammate",
+            "send_transcript",
+        ):
             card = kit.Card(actions.buttons(self.service, kind), timeout=None)
             self.assertLessEqual({item.custom_id for item in cards.items(card)}, known)
         self.assertEqual(
@@ -219,7 +224,11 @@ class ButtonTests(ButtonCase):
 
     async def test_a_closed_ticket(self):
         self.db.update_ticket("AB12CD34", status="closed")
-        for kind, label in (("answer", "That fixed it"), ("check_in", "Not yet"), ("add_teammate", "Add a teammate")):
+        for kind, label in (
+            ("answer", "That fixed it"),
+            ("check_in", "Not yet"),
+            ("add_teammate", "Add a teammate"),
+        ):
             press = await self.press(kind, label)
             self.assertIn("This ticket is closed", press.words())
 

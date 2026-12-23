@@ -14,8 +14,8 @@ import os
 from datetime import datetime
 from typing import Any
 
-from spinback.core.utils import PRIORITY_LABELS, utcnow
-from spinback.staff.stats import format_duration, parse_time
+from spinback.core.utils import utcnow
+from spinback.staff.stats import parse_time
 
 
 def nudge_minutes() -> int:
@@ -89,27 +89,3 @@ def due_for_nudge(database: Any, row: Any, now: datetime | None = None) -> float
 
 def mark_nudged(database: Any, row: Any, when: datetime | None = None) -> None:
     _set(database, row, "nudged_at", when)
-
-
-def nudge_text(staff_id: int, owner_id: int, minutes: float) -> str:
-    return (
-        f"⏰ <@{staff_id}>, <@{owner_id}> has been waiting **{format_duration(minutes)}** for your reply. "
-        "Answer here, or use Staff tools → Claim / hand back to give it to someone else."
-    )
-
-
-def my_tickets_lines(database: Any, rows: list[Any], now: datetime | None = None) -> list[str]:
-    """One line per ticket, waiting-on-you first (longest wait at the top)."""
-    now = now or utcnow()
-    waiting, answered = [], []
-    for row in rows:
-        priority = row["priority"] if "priority" in row.keys() and row["priority"] else "normal"
-        label = PRIORITY_LABELS.get(priority, priority.title())
-        base = f"<#{row['channel_id']}> · `{row['ticket_id']}` · {label}"
-        since = waiting_since(database, row["ticket_id"])
-        if since is not None:
-            minutes = (now - since).total_seconds() / 60
-            waiting.append((-minutes, f"💬 {base} · **waiting {format_duration(minutes)}**"))
-        else:
-            answered.append(f"✅ {base} · you spoke last")
-    return [line for _, line in sorted(waiting)] + answered

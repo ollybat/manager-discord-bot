@@ -8,8 +8,10 @@ import discord
 
 from spinback.brand.identity import BRAND_SHORT
 from spinback.brand.theme import BLUE
+from spinback.tickets import panel
 from spinback.ui.embeds import embed
-from spinback.ui.views import DashboardView, VerifyPanel, publish_support_panel, support_panel
+from spinback.ui.kit import Refused
+from spinback.ui.views import DashboardView, VerifyPanel
 
 log = logging.getLogger(__name__)
 
@@ -401,21 +403,15 @@ class TicketSetupWizardView(_DashboardWizard):
             )
         await interaction.response.defer()
         try:
-            previous = self.database.config(interaction.guild.id)
+            before = self.database.config(interaction.guild.id)
             self.save_settings(interaction.guild)
-            panel = support_panel(interaction.client.tickets, interaction.guild, self.database)
-            channel = self.values["panel"]
-            same_channel = previous and previous["panel_channel"] == channel.id
-            message = await publish_support_panel(
-                channel, panel, previous["panel_message"] if same_channel else None
-            )
-            self.database.upsert_config(
-                interaction.guild.id, panel_message=message.id, panel_fingerprint=panel.fingerprint()
-            )
+            if before and before["panel_channel"]:  # so that place() finds the panel that is there now
+                self.database.upsert_config(interaction.guild.id, panel_channel=before["panel_channel"])
+            await panel.place(interaction.client.tickets, interaction.guild, self.values["panel"])
             view = self.fresh_dashboard()
             await self.finish(interaction, view.dashboard_embed(interaction.guild), view)
-        except discord.DiscordException as error:
-            log.exception("Dashboard support-panel publish failed: %s", error)
+        except (Refused, discord.DiscordException) as error:
+            log.warning("Dashboard support-panel publish failed: %s", error)
             await self.finish(
                 interaction,
                 self.progress_embed(

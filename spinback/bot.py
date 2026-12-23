@@ -8,17 +8,23 @@ import logging
 import time
 
 import discord
-from discord import app_commands
 from discord.ext import commands
 
 from spinback.brand import emblem, icons
 from spinback.client import bot, settings
-from spinback.commands import ai, community, info, moderation, player_hub, prefix, setup, staff, tickets
-from spinback.commands.access import StaffAccessError, _access_notice
-from spinback.commands.general import (
-    OwnerConfigurationError,
-    OwnerOnlyError,
+from spinback.commands import (
+    ai,
+    community,
+    errors,
+    info,
+    moderation,
+    player_hub,
+    prefix,
+    setup,
+    staff,
+    tickets,
 )
+from spinback.commands.guides import PREFIX_COMMANDS
 from spinback.community.welcomer import send_welcome
 from spinback.core import snapshots
 from spinback.core.utils import (
@@ -40,34 +46,16 @@ COMMAND_MODULES = (setup, tickets, moderation, staff, info, ai, community, playe
 
 @bot.event
 async def on_command_error(ctx, error):
-    """Answer a failed prefix command once, in plain language."""
+    """Answers a text command that was refused or went wrong."""
     if isinstance(error, commands.CommandNotFound):
         return
-    prefix = settings.prefix
-    if isinstance(error, commands.MissingRequiredArgument):
-        await ctx.send(
-            f"❌ {prefix}{ctx.command.qualified_name} still needs **{error.param.name}**. Try {prefix}help."
-        )
-        return
-    if isinstance(error, (commands.MemberNotFound, commands.UserNotFound)):
-        await ctx.send("❌ I could not find that member. Mention them, or paste their user ID.")
-        return
-    if isinstance(error, commands.BadArgument):
-        await ctx.send(
-            f"❌ That argument did not fit {prefix}{ctx.command.qualified_name}. Try {prefix}help."
-        )
-        return
-    if isinstance(error, (commands.MissingPermissions, commands.CheckFailure)):
-        await ctx.send(_access_notice(ctx.guild if ctx.guild else None))
-        return
-    if isinstance(error, commands.NoPrivateMessage):
-        await ctx.send("❌ This only works inside a server.")
-        return
-    if isinstance(error, commands.CommandOnCooldown):
-        await ctx.send(f"⏳ Slow down a moment — try again in {error.retry_after:.0f}s.")
-        return
-    log.exception("Prefix command failed", exc_info=error)
-    await ctx.send("❌ That command failed. The details are in my logs.")
+    name = getattr(ctx.command, "name", "")
+    usage = next((usage for known, usage, _who in PREFIX_COMMANDS if known == name), f"!{name}")
+    card = errors.explain(error, usage.replace("!", settings.prefix, 1))
+    if card is None:
+        log.exception("The text command %s failed", name, exc_info=error)
+        card = kit.our_fault()
+    await ctx.send(view=card, allowed_mentions=discord.AllowedMentions.none())
 
 
 _ready_once: set[str] = set()
@@ -326,92 +314,22 @@ async def on_member_remove(member):
         bot.database.audit(member.guild.id, ticket_id, 0, "owner_left")
 
 
-def _wait_text(seconds: float) -> str:
-    """Short human duration used by cooldown feedback."""
-    total = max(1, int(round(seconds)))
-    minutes, remaining = divmod(total, 60)
-    return f"{minutes}m {remaining}s" if minutes else f"{remaining}s"
-
-
-def command_path(command) -> str:
-    """Full slash path of a command object, including its parent groups."""
-    names = [getattr(command, "name", "") or ""]
-    parent = getattr(command, "parent", None)
-    while parent is not None:
-        names.append(getattr(parent, "name", "") or "")
-        parent = getattr(parent, "parent", None)
-    return " ".join(name for name in reversed(names) if name)
-
-
-def _help_pointer(error) -> str:
-    """Link a failed command to its own help entry when the command is known."""
-    command = getattr(error, "command", None)
-    path = command_path(command) if command is not None else ""
-    if path:
-        return f" Run `/help` and type `{path}` on its panel for what it needs."
-    return " Run `/help` to see what you can use."
-
-
 @bot.tree.error
 async def on_app_command_error(i, error):
-    """Answer every failed application command with one clear, ephemeral message."""
-    original = getattr(error, "original", error)
-    if isinstance(original, discord.NotFound) and getattr(original, "code", None) == 10062:
-        log.warning("Application interaction expired or is unknown; response could not be delivered")
+    """Answers a slash command that was refused or went wrong, only for whoever used it."""
+    if errors.too_late(error):
+        log.warning("A command took too long, and Discord stopped waiting for its answer")
         return
-    expected = (
-        app_commands.CommandOnCooldown,
-        app_commands.MissingPermissions,
-        app_commands.BotMissingPermissions,
-        app_commands.NoPrivateMessage,
-        app_commands.CheckFailure,
-        OwnerConfigurationError,
-        OwnerOnlyError,
-    )
-    if isinstance(error, expected):
-        log.info("Application command declined: %s", error)
+    card = errors.explain(error)
+    if card is None:
+        log.exception("A command failed", exc_info=error)
+        card = kit.our_fault()
     else:
-        log.exception("Application command failed", exc_info=error)
-    if isinstance(error, app_commands.CommandOnCooldown):
-        msg = f"⏳ That command is on cooldown. Try again in {_wait_text(error.retry_after)}."
-    elif isinstance(original, discord.HTTPException) and original.status == 429:
-        msg = "⏳ Discord rate-limited this request. Please wait a moment and try again."
-    elif isinstance(error, app_commands.BotMissingPermissions):
-        needed = ", ".join(error.missing_permissions) or "the required permission"
-        msg = (
-            f"🔒 I am missing **{needed}** here, so I cannot do that. A server administrator can grant it."
-            + _help_pointer(error)
-        )
-    elif isinstance(error, app_commands.NoPrivateMessage):
-        msg = "❌ This only works inside a server."
-    elif isinstance(error, app_commands.MissingPermissions):
-        msg = "🔒 You do not have the Discord permissions required for that command." + _help_pointer(error)
-    elif isinstance(error, (OwnerConfigurationError, OwnerOnlyError)):
-        msg = f"⚠️ {error}"
-    elif (
-        isinstance(error, app_commands.CheckFailure)
-        and getattr(error, "command", None)
-        and error.command.name == "dashboard"
-    ):
-        msg = "🔒 Dashboard access requires the configured Owner or Co-owner role. The server owner can initialize them with `/setup roles`."
-    elif isinstance(error, StaffAccessError):
-        msg = f"{error}" + _help_pointer(error)
-    elif isinstance(error, app_commands.CheckFailure):
-        msg = "🔒 You do not have access to this command." + _help_pointer(error)
-    elif isinstance(original, RuntimeError):
-        msg = f"⚠️ {error}"
-    else:
-        msg = (
-            "❌ That command could not be completed. Check its setup, your permissions, and the bot's "
-            "channel/role permissions; run `/help` for guidance."
-        )
+        log.info("A command was refused: %s", error)
     try:
-        if i.response.is_done():
-            await i.followup.send(msg, ephemeral=True)
-        else:
-            await i.response.send_message(msg, ephemeral=True)
-    except discord.NotFound:
-        log.warning("Could not deliver application-command error response; interaction expired")
+        await kit.answer(i, card)
+    except discord.HTTPException:
+        log.warning("Could not tell somebody that their command didn't work", exc_info=True)
 
 
 def run():

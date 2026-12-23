@@ -9,7 +9,7 @@ from unittest import mock
 import cards
 from spinback.core import background
 from spinback.core.utils import utcnow
-from spinback.tickets import quiet, rating
+from spinback.tickets import quiet, rating, tools
 from spinback.tickets.player_updates import AWAY_SECONDS, REPLY_DM_GAP_SECONDS, PlayerUpdates
 from spinback.ui import kit
 from test_ticket_live import refuse
@@ -98,7 +98,7 @@ class ClosingTests(ToolsCase):
 
     async def test_typing_close_gives_ten_seconds_to_change_your_mind(self):
         self.service.close_grace = 5
-        task = asyncio.ensure_future(self.service.close_on_request(self.channel, self.row))
+        task = asyncio.ensure_future(self.service.close_on_request(self.channel))
         await asyncio.sleep(0.01)
         goodbye = self.channel.messages[-1]
         self.assertRegex(cards.words(goodbye.view), r"It closes <t:\d+:R>")
@@ -113,7 +113,7 @@ class ClosingTests(ToolsCase):
 
     async def test_only_the_player_and_staff_keep_it_open(self):
         self.service.close_grace = 0.05
-        task = asyncio.ensure_future(self.service.close_on_request(self.channel, self.row))
+        task = asyncio.ensure_future(self.service.close_on_request(self.channel))
         await asyncio.sleep(0.01)
         friend = self.server.press(cards.SimpleNamespace(id=77), self.channel)
         await cards.press(self.channel.messages[-1].view, "Keep it open", friend)
@@ -121,9 +121,61 @@ class ClosingTests(ToolsCase):
         await task
         self.assertTrue(self.channel.deleted)
 
+    async def test_writing_dont_close_stops_it_too(self):
+        self.service.close_grace = 5
+        task = asyncio.ensure_future(self.service.close_on_request(self.channel))
+        await asyncio.sleep(0.01)
+        self.service.on_ticket_message(
+            self.channel.said(self.server.player, "NO wait dont close it"), self.channel.row()
+        )
+        await task
+        self.assertFalse(self.channel.deleted)
+        self.assertTrue(self.db.has_audit("AB12CD34", "ai_close_cancelled"))
+
+    async def test_asking_twice_closes_it_once(self):
+        self.service.close_grace = 0.05
+        await asyncio.gather(
+            self.service.close_on_request(self.channel), self.service.close_on_request(self.channel)
+        )
+        self.assertEqual(self.channel.words().count("Closing your ticket"), 1)
+        self.assertTrue(self.channel.deleted)
+
+    async def test_keeping_it_open_is_too_late_once_it_closes(self):
+        seen = []
+
+        async def close(channel, _closer, _reason):
+            try:
+                self.service.keep_open(channel.id, self.server.player)
+            except kit.Refused as no:
+                seen.append(no.title)
+
+        self.service.close = close
+        await self.service.close_on_request(self.channel)
+        self.assertEqual(seen, ["Too late"])
+
+    async def test_after_a_restart_the_old_button_says_that_the_ticket_is_still_open(self):
+        press = self.server.press(self.server.player, self.channel)
+        await cards.press(tools.listeners(self.service), "Keep it open", press)
+        self.assertIn("This ticket is still open", press.words())
+        self.db.update_ticket("AB12CD34", status="closed")
+        press = self.server.press(self.server.player, self.channel)
+        await cards.press(tools.listeners(self.service), "Keep it open", press)
+        self.assertIn("Too late", press.words())
+
+    async def test_an_answer_the_ai_is_still_writing_never_comes_after_the_goodbye(self):
+        stopped = []
+        self.service.assistant = cards.SimpleNamespace(cancel_pending=stopped.append)
+        await self.service.close_on_request(self.channel)
+        self.assertEqual(stopped, [self.channel.id])
+
+    async def test_what_happened_is_written_down_once(self):
+        await self.service.close_on_request(self.channel, from_ai=True)  # the AI helper did that itself
+        self.assertFalse(self.db.has_audit("AB12CD34", "ai_auto_closed"))
+        self.assertEqual(self.channel.row()["close_reason"], "The player was done with it")
+
     async def test_when_closing_fails_staff_are_asked(self):
         self.db.upsert_config(1, logs_channel=None)
-        await self.service.close_on_request(self.channel, self.row)
+        await self.service.close_on_request(self.channel)
         self.assertIn("### 📣 This ticket has to be closed by hand\n<@&15>", self.channel.words())
         self.assertIn("The ticket log channel is gone", self.channel.words())
 
