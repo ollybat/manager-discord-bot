@@ -37,7 +37,7 @@ Groq's free plan allows about 8,000 tokens a minute per model, so the AI keeps e
 ## Database backups
 
 Railway's volume backups need the Pro plan, so the bot keeps its own:
-- Once a day it saves a copy of its database in `backups/` on the volume and keeps the newest 7 (`BACKUP_KEEP`). `BACKUPS=0` turns this off.
+- Once a day it saves a copy of its database in `backups/` on the volume and keeps the newest 7 (`BACKUP_KEEP`). The same copy goes to a Railway bucket, away from the volume, which keeps the last 7 days and one for each of the last 4 weeks. `BACKUPS=0` turns both off.
 - These copies sit on the same volume as the database, so download one now and then with **`/backup`**. It's bot owner only and sends a gzipped copy that only you can see.
 
 ## Staff-only commands
@@ -224,11 +224,25 @@ Command identifiers are autocompleted instead of copied by hand: `/giveaway end`
 
 ### Optional status endpoint (public domain / health checks)
 
-The bot only connects outward to Discord, so a host that attaches a public domain gets nothing to answer with and shows `502 Application failed to respond` — that never affects commands, which run over the gateway connection. Two options: remove the domain in the host's settings (a gateway-only bot has nothing to serve), or keep it and let the built-in read-only endpoint answer. It binds the port the host injects (`PORT`, falling back to 8080) and answers `/`, `/health`, `/healthz`, and `/status` with a small JSON document (status, uptime, connected servers, gateway latency, schema version). It never exposes tokens, IDs, guild names, ticket contents, or member data; a failing report answers 503, unknown paths 404, and anything but GET/HEAD 405. `HEALTH_DISABLED=1` turns it off, `HEALTH_PORT` and `HEALTH_HOST` override the port and bind address, and startup keeps running normally if the port cannot be bound.
+The bot only connects outward to Discord, so a host that attaches a public domain gets nothing to answer with and shows `502 Application failed to respond` — that never affects commands, which run over the gateway connection. Two options: remove the domain in the host's settings (a gateway-only bot has nothing to serve), or keep it and let the built-in read-only endpoint answer. It starts before the Discord login, binds the port the host injects (`PORT`, falling back to 8080) and answers `/`, `/health`, `/healthz`, and `/status` with a small JSON document (status, uptime, connected servers, gateway latency, schema version). It never exposes tokens, IDs, guild names, ticket contents, or member data; a failing report answers 503, unknown paths 404, and anything but GET/HEAD 405. `HEALTH_DISABLED=1` turns it off, `HEALTH_PORT` and `HEALTH_HOST` override the port and bind address, and startup keeps running normally if the port cannot be bound.
 
 ### Keep data across Railway restarts and redeploys
 
 SQLite already writes tickets, settings, reports, and audit records to `DATABASE_PATH`. On Railway, attach a persistent **Volume** to the bot service with mount path `/data`, then set `DATABASE_PATH=/data/manager.sqlite3`. Railway volume attachment is service configuration and cannot be created by a code deploy. Startup now warns if Railway does not expose a mounted volume or if `DATABASE_PATH` points outside it. Do not delete the volume when redeploying; doing so deletes the stored database.
+
+#### Copies in a Railway bucket, and going back to one
+
+The bot saves its nightly copy to a Railway bucket too, so the data survives a lost volume. In the Railway project press **Create**, then **Bucket**, and name it `backups` (the RCE bot uses the same one). Then add these Variables to this service. They are references: Railway fills in the values, so nobody has to see or copy a key.
+
+| Variable | Value |
+| --- | --- |
+| `BACKUP_ENDPOINT` | `${{backups.ENDPOINT}}` |
+| `BACKUP_BUCKET` | `${{backups.BUCKET}}` |
+| `BACKUP_REGION` | `${{backups.REGION}}` |
+| `BACKUP_ACCESS_KEY_ID` | `${{backups.ACCESS_KEY_ID}}` |
+| `BACKUP_SECRET_ACCESS_KEY` | `${{backups.SECRET_ACCESS_KEY}}` |
+
+To go back to a copy, set `RESTORE_BACKUP` on this service to `latest`, or to a day such as `2026-12-23`. While the bot restarts it fetches that copy, checks it, and only then swaps it in; the log says `Restored the backup of …`. If anything is wrong it says what, and starts with the data it already had. It works once per value; remove the variable afterwards. What was there before stays in `backups/before-restore-<time>.sqlite3` (the last two). An empty volume gets the newest copy back by itself. The bot owner's `/backup` shows how many copies there are.
 
 All server members can use `/report member reason proof_link proof_file`. Reports go to the report channel selected in `/dashboard`; restrict that channel's visibility to trusted staff. A proof URL or uploaded evidence file is optional.
 
