@@ -103,6 +103,10 @@ class LiveCard:
             words += f"\n**Store:** {profile.store.line()}"
         return words
 
+    def called(self, row: Any) -> str:
+        """The pings the card started with. They are off it as soon as somebody takes the ticket."""
+        return posted(self.db, row["ticket_id"]).asked
+
     def draw(self, guild: Any, row: Any, about: str, asked: str) -> tuple[kit.Card, list[discord.File], str]:
         """The card as it should look now, the server's own picture on it, and a mark that changes with either."""
         config = self.db.config(guild.id)

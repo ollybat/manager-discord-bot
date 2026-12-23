@@ -1,19 +1,28 @@
-"""Render a ticket channel's history as the plain-text transcript staff keep.
+"""Writes a ticket's chat down as the plain text file that staff and the player keep.
 
-The layout: a boxed title, then TICKET OVERVIEW (server, channel, ticket, owner, who claimed it, how it ended),
-TIMELINE & METRICS (opened, escalated, closed, how long, message counts, how fast the bots answered), an
-ACTIVITY SUMMARY worked out from the messages, and the MESSAGE LOG with one tree per message. Times are UK time.
-Attachment bytes are never read, so the file stays small and the ticket closes fast.
+The layout is the one the server's owner asked for: a boxed title, then TICKET OVERVIEW (server, channel, ticket,
+owner, what it was about, who claimed it, how it ended), TIMELINE & METRICS (opened, escalated, closed, how long,
+message counts, how fast the bots answered), an ACTIVITY SUMMARY worked out from the messages, and the MESSAGE LOG with
+one tree per message. Times are UK time. Files are linked, never read, so a ticket closes fast.
+
+Every message is understood once (`understand`): who said it, the lines under it, and what it means for the summary.
+That goes for the cards of tickets/cards.py and for the plain texts and embeds the bot used before them.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, tzinfo
 from typing import Any
 
+from spinback.brand import icons
 from spinback.brand.identity import BRAND_NAME
+from spinback.core.reading import card_words, embed_words, staff_words, uploads
+from spinback.core.utils import PRIORITY_LABELS, region_display
+from spinback.tickets import cards
+from spinback.ui.kit import unescape
 
 try:
     from zoneinfo import ZoneInfo
@@ -31,8 +40,8 @@ TITLE = "📋 SUPPORT TICKET TRANSCRIPT"
 LABEL_WIDTH = 17
 BOT_MARKER = " [BOT]"
 UNKNOWN = "Unknown"
-MAX_BODY = 1500
-"""Longest embed or card text kept per message; the rest is cut with an ellipsis."""
+MAX_BODY = 4000
+"""The longest text kept per message, as much as fits on a card."""
 REPLY_WINDOW_SECONDS = 60
 """A bot message this soon after a member's message counts as an answer, for the average reply time."""
 
@@ -46,9 +55,30 @@ RECORD_FIELDS = (
     "owner_id",
     "ticket_id",
     "status",
+    "issue",
+    "region",
+    "priority",
 )
-STAFF_ALERT = re.compile(r"^📣 .*? — (?P<notice>.+?)(?: \(ticket \*\*[^*]+\*\*\))?\.?$", re.S)
-WAITED = re.compile(r"waited (\d+) ?min", re.I)
+OLD_CALL = re.compile(r"^📣 .*? — (?P<notice>.+?)(?: \(ticket \*\*[^*]+\*\*\))?\.?$", re.S)
+"""How staff were called before there were cards."""
+WAITED = re.compile(r"waited ([^.]+?)(?: with nobody on it)?(?:\.|$)")
+
+CALLS = {
+    "The player asks for a person": "User asked for a person; staff were pinged.",
+    "The player is done": "User said that the ticket can be closed.",
+    "The player still needs help": "User still needed help; staff were pinged.",
+    "The player wants their gamer tag unlinked": "User asked to unlink their gamer tag; staff were pinged.",
+}
+"""What the title of a call for staff (`notify_staff`) means for the summary. Two more are in `_call`."""
+NOTES = (
+    (re.compile(r"^✋ @(.+) is handling this ticket\.$"), "{} took the ticket."),
+    (re.compile(r"^🔁 @(.+) gave this ticket to @(.+)\.$"), "{} gave the ticket to {}."),
+    (re.compile(r"^↩️ @(.+?) handed this ticket back\."), "{} handed the ticket back."),
+    (re.compile(r"^➕ @(.+) added @(.+) to this ticket\.$"), "{} added {} to the ticket."),
+)
+"""The bot's own notes in a ticket (tickets/actions.py) that belong in the summary."""
+NOT_SAVED = ("Handled by:", "Priority:", "Need a person?", "🤖 The AI helper answers first.")
+"""Lines of a ticket's first card that say nothing about the player's problem."""
 
 
 def single_line(value: Any) -> str:
@@ -163,21 +193,16 @@ def _same_user(a: Any, b: Any) -> bool:
     return a is not None and b is not None and getattr(a, "id", object()) == getattr(b, "id", None)
 
 
-def _component_text(component: Any, out: list[str]) -> None:
-    """Text inside a Components v2 card (text displays, nested in containers and sections)."""
-    content = getattr(component, "content", None)
-    if isinstance(content, str) and content.strip():
-        out.append(content.strip())
-    for attribute in ("children", "components"):
-        for child in getattr(component, attribute, None) or []:
-            _component_text(child, out)
-
-
 MENTION = re.compile(r"<(@[!&]?|#)(\d+)>")
+TIME = re.compile(r"<t:(-?\d+)(?::[a-zA-Z])?>")
+COMMAND = re.compile(r"</([^:>]+):\d+>")
+EMOJI = re.compile(r"<a?(:\w+:)\d+>")
+SIGNS = re.compile(r"^(?:#{1,3} |-# )|(?<!\\)\*\*|(?<!\\)`", re.M)
+"""What makes words big, small, bold or code in Discord. In a text file it only gets in the way."""
 
 
 def readable(text: str, message: Any, guild: Any) -> str:
-    """Turn <@id>, <@&id> and <#id> into @name, @role and #channel."""
+    """Names instead of numbers for people, roles and channels, and times, commands and emoji written out."""
     people = {str(getattr(u, "id", "")): u for u in getattr(message, "mentions", None) or []}
     roles = {str(getattr(r, "id", "")): r for r in getattr(message, "role_mentions", None) or []}
 
@@ -194,7 +219,14 @@ def readable(text: str, message: Any, guild: Any) -> str:
         user = people.get(ident) or _member(guild, ident)
         return "@" + display_name(user) if user is not None else "@user"
 
-    return MENTION.sub(name, text)
+    text = MENTION.sub(name, icons.plain(text))
+    text = TIME.sub(lambda found: format_timestamp(datetime.fromtimestamp(int(found.group(1)), UTC)), text)
+    return EMOJI.sub(r"\1", COMMAND.sub(r"/\1", text))
+
+
+def on_card(text: str, message: Any, guild: Any) -> str:
+    """The words on a card, without the signs for headings, bold and small print."""
+    return unescape(SIGNS.sub("", readable(text, message, guild))).strip()
 
 
 def _clip(text: str, limit: int = MAX_BODY) -> str:
@@ -202,50 +234,181 @@ def _clip(text: str, limit: int = MAX_BODY) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def _message_parts(message: Any, guild: Any) -> list[str]:
-    """The lines under one message: who it mentioned, its text, embeds, cards and attachments."""
-    parts: list[str] = []
+def _lines(text: str) -> list[str]:
+    return [line for line in _clip(text).splitlines() if line.strip()]
+
+
+def _box(kind: str, title: str, text: str) -> str:
+    """`📦 [Card: Did that fix it?]` with the words under it."""
+    return "\n".join([f"📦 [{kind}{f': {title}' if title else ''}]", *_lines(text)])
+
+
+@dataclass
+class Entry:
+    """One message, understood."""
+
+    who: str
+    icon: str
+    parts: list[str]
+    at: datetime | None = None
+    person: bool = False  # somebody wrote it, also when the bot posted it for them
+    owner: bool = False
+    asks_ai: bool = False
+    ai: bool = False  # an answer of the AI helper
+    other_bot: str = ""  # the name of another bot, like the one for the game server
+    command: str = ""
+    events: list[tuple[str, str]] = field(default_factory=list)
+    """What it adds to the summary: a key, so that nothing is in there twice, and the words."""
+
+    def says(self, key: str, words: str) -> None:
+        self.events.append((key, words))
+
+
+@dataclass
+class Asked:
+    """Who a message called: how many roles, or the names of the people."""
+
+    roles: int
+    people: str
+
+    def __str__(self) -> str:
+        if self.roles:
+            return f"Pinged {self.roles} Staff Role{'' if self.roles == 1 else 's'}"
+        return f"Pinged {self.people or 'staff'}"
+
+
+def _asked(message: Any, words: str, guild: Any) -> Asked:
+    """`words` is the line of a card with the pings; older messages have them in a list of their own."""
+    roles = {str(getattr(role, "id", "")) for role in getattr(message, "role_mentions", None) or []}
+    roles |= set(re.findall(r"<@&(\d+)>", words))
+    people = [f"<@{found}>" for found in re.findall(r"<@!?(\d+)>", words)]
+    return Asked(len(roles), readable(", ".join(people), message, guild))
+
+
+def _call(entry: Entry, asked: Asked, title: str, more: str = "", facts: Iterable[str] = ()) -> None:
+    """Staff were called: `title` says what for."""
+    facts = list(facts)
+    waited = WAITED.search(f"{title}. {more}")
+    notice = f"{title}. {more}" if more else title
+    icon, label = ("⏰", "SLA Reminder") if waited else ("📣", "Staff Alert")
+    entry.parts += [f'{icon} {label}: {asked} — "{notice}"', *facts]
+    if waited:
+        how_long = re.sub(r"\bmin$", "minutes", waited[1])
+        entry.says("sla", f"Ticket went unanswered for {how_long}, triggering an automated reminder.")
+    elif title == cards.HANDOVER or "handed this ticket over" in title:
+        about = next((fact.partition(": ")[2] for fact in facts if fact.startswith("What it's about: ")), "")
+        done = "The AI helper handed the ticket over and re-pinged staff"
+        entry.says("handover", f"{done}: {about.rstrip('.')}." if about else f"{done}.")
+    elif title in CALLS:
+        entry.says("handover" if "asks for a person" in title else title, CALLS[title])
+    elif title == "The player is waiting for you":
+        entry.says(title, f"User waited for an answer; {asked.people or 'staff'} got a reminder.")
+    else:
+        _opened(entry, asked)
+
+
+def _opened(entry: Entry, asked: Asked) -> None:
+    roles = f"{asked.roles} staff role{'' if asked.roles == 1 else 's'}" if asked.roles else ""
+    entry.says("opened", f"User opened the ticket; bot notified {roles or asked.people or 'staff'}.")
+
+
+def _own_card(entry: Entry, message: Any, words: str, guild: Any, called: str) -> None:
+    """One of this bot's cards (tickets/cards.py). `called`: see `render`."""
+    first, _, rest = words.partition("\n")
+    title = on_card(first, message, guild)
+    body = on_card(rest, message, guild)
+    if cards.WELCOME in words:
+        about = [line for line in body.splitlines() if cards.WELCOME not in line]
+        small = [line[3:] for line in rest.splitlines() if line.startswith("-# ")]
+        left_out = tuple(on_card(line, message, guild) for line in small) + NOT_SAVED
+        kept = [line for line in about if line.strip() and not line.startswith(left_out)]
+        entry.parts.append(_box("Ticket Card", title, "\n".join(kept)))
+        asked = _asked(message, called, guild)
+        if asked.roles or asked.people:
+            entry.parts.append(f'📣 Staff Alert: {asked} — "A new ticket"')
+        _opened(entry, asked)
+    elif first.startswith(cards.AI_NAME):
+        entry.ai = True
+        answer = "\n".join(line for line in rest.splitlines() if not line.startswith("-# "))
+        entry.parts.append("\n".join(["🤖 [AI Response]", *_lines(on_card(answer, message, guild))]))
+    elif first.startswith("### 📣 "):
+        after = body.partition("\n")[2]
+        facts = [line for line in after.splitlines() if line.startswith(("What it's about: ", "Priority: "))]
+        more = " ".join(line for line in after.splitlines() if line not in facts)
+        asked = _asked(message, rest.partition("\n")[0], guild)
+        _call(entry, asked, title.removeprefix("📣 "), more, facts)
+    elif cards.FROM_THE_FORM in first:
+        from_whom, _, more = body.partition("\n")
+        entry.parts += [f"📥 {cards.FROM_THE_FORM} by {from_whom.removeprefix('From ')}", *_lines(more)]
+    elif first.startswith("#"):
+        entry.parts.append(_box("Card", title, body))
+        if "Can this ticket be closed?" in first and (
+            asked := re.search(r", @(.+) thinks it's solved", body)
+        ):
+            entry.says("ask-close", f"{asked[1]} asked whether the ticket can be closed.")
+    else:
+        entry.parts += _lines(on_card(words, message, guild))
+        for note, event in NOTES:
+            if found := note.match(title):
+                entry.says(title, event.format(*found.groups()))
+
+
+def understand(message: Any, guild: Any, me: Any, owner_id: str, called: str = "") -> Entry:
+    """Who said a message, the lines under it, and what it means for the summary. `called`: see `render`."""
+    author = getattr(message, "author", None)
+    bot = _is_bot(message)
+    own = bot and (me is None or _same_user(author, me))
+    entry = Entry(
+        author_label(author),
+        "👤" if not bot else "🤖" if own else "⚙️",
+        [],
+        _as_datetime(getattr(message, "created_at", None)),
+        person=not bot,
+        owner=not bot and str(getattr(author, "id", "")) == owner_id,
+        other_bot=display_name(author) if bot and not own else "",
+    )
     content = str(getattr(message, "content", "") or "").strip()
-    roles = list(getattr(message, "role_mentions", None) or [])
-    alert = STAFF_ALERT.match(content) if content.startswith("📣") else None
-    if alert and _is_bot(message):
-        notice = single_line(alert.group("notice"))
-        icon, label = ("⏰", "SLA Reminder") if WAITED.search(notice) else ("📣", "Staff Alert")
-        count = len(roles)
-        who = f"Pinged {count} Staff Role{'s' if count != 1 else ''}" if count else "Pinged staff"
-        parts.append(f'{icon} {label}: {who} — "{notice}"')
+    mentioned = list(getattr(message, "mentions", None) or [])
+    old = OLD_CALL.match(content) if bot else None
+    if old:
+        _call(entry, _asked(message, content.partition(" — ")[0], guild), single_line(old.group("notice")))
         content = ""
-    users = [u for u in getattr(message, "mentions", None) or [] if not getattr(u, "bot", False)]
-    if users and _is_bot(message) and not content.replace("<@", "").strip(" <>@!0123456789,"):
-        parts.append("Mentioned: " + ", ".join("@" + display_name(u) for u in users))
+    people = [u for u in mentioned if not getattr(u, "bot", False)]
+    if people and bot and content and not re.sub(r"<@!?\d+>|[\s,]", "", content):
+        entry.parts.append("Mentioned: " + ", ".join("@" + display_name(u) for u in people))
         content = ""
     if content:
-        parts.extend(_clip(readable(content, message, guild)).splitlines())
-    for embed in getattr(message, "embeds", None) or []:
-        title = single_line(
-            getattr(embed, "title", "") or getattr(getattr(embed, "author", None), "name", "") or ""
+        entry.parts += _clip(readable(content, message, guild)).splitlines()
+    for box in getattr(message, "embeds", None) or []:
+        title = getattr(box, "title", "") or getattr(getattr(box, "author", None), "name", "") or ""
+        words = embed_words(box).removeprefix(str(getattr(box, "title", "") or "")).strip()
+        entry.parts.append(
+            _box("Embed", single_line(on_card(title, message, guild)), on_card(words, message, guild))
         )
-        body = str(getattr(embed, "description", "") or "").strip()
-        fields = [
-            f"{single_line(getattr(f, 'name', ''))}: {single_line(getattr(f, 'value', ''))}"
-            for f in getattr(embed, "fields", None) or []
-        ]
-        text = readable("\n".join([body, *fields]).strip(), message, guild)
-        lines = [line for line in _clip(text).splitlines() if line.strip()] if text else []
-        parts.append("\n".join([f"📦 [Embed{': ' + title if title else ''}]", *lines]))
-    card: list[str] = []
-    for component in getattr(message, "components", None) or []:
-        _component_text(component, card)
-    if card and not getattr(message, "embeds", None):
-        lines = [
-            line for line in _clip(readable("\n".join(card), message, guild)).splitlines() if line.strip()
-        ]
-        parts.append("\n".join(["📦 [Card]", *lines]))
-    for attachment in getattr(message, "attachments", None) or []:
-        filename = single_line(getattr(attachment, "filename", "attachment"))
-        url = single_line(getattr(attachment, "url", ""))
-        parts.append(f"📎 Attachment: {filename}" + (f" — {url}" if url else ""))
-    return parts or ["(no text)"]
+    sent = staff_words(message) if own else None
+    words = card_words(message)
+    if sent:
+        entry.who, entry.icon, entry.person = f"{sent[0]} (sent with the staff tools)", "👤", True
+        answer = "\n".join(line for line in sent[1].splitlines() if not line.startswith("-# "))
+        entry.parts += _lines(readable(answer, message, guild))
+    elif words and own:
+        _own_card(entry, message, icons.plain(words), guild, called)
+    elif words:
+        first, _, rest = words.partition("\n")
+        title, body = (first, rest) if first.startswith("#") else ("", words)
+        entry.parts.append(
+            _box("Card", single_line(on_card(title, message, guild)), on_card(body, message, guild))
+        )
+    for file in uploads(message):
+        name = single_line(getattr(file, "filename", "attachment"))
+        url = single_line(getattr(file, "url", ""))
+        entry.parts.append(f"📎 Attachment: {name}" + (f" — {url}" if url else ""))
+    entry.parts = entry.parts or ["(no text)"]
+    if entry.owner:
+        entry.asks_ai = me is not None and any(_same_user(u, me) for u in mentioned)
+        entry.asks_ai = entry.asks_ai or bool(re.search(r"\bai\b", content, re.I) and "@" in content)
+        entry.command = content.split()[0] if content.startswith("!") else ""
+    return entry
 
 
 def _tree(parts: list[str]) -> list[str]:
@@ -259,14 +422,8 @@ def _tree(parts: list[str]) -> list[str]:
     return lines
 
 
-def _author_icon(message: Any, me: Any) -> str:
-    if not _is_bot(message):
-        return "👤"
-    return "🤖" if _same_user(getattr(message, "author", None), me) or me is None else "⚙️"
-
-
-def _summary(messages: list[Any], guild: Any, me: Any, owner_id: str, final: str) -> list[str]:
-    """What happened, in order, worked out from the messages."""
+def _summary(entries: list[Entry], final: str) -> list[str]:
+    """What happened, in order."""
     events: list[str] = []
     seen: set[str] = set()
 
@@ -275,53 +432,27 @@ def _summary(messages: list[Any], guild: Any, me: Any, owner_id: str, final: str
             seen.add(key)
             events.append(text)
 
-    ai_questions = 0
-    staff_names: list[str] = []
-    for index, message in enumerate(messages):
-        author = getattr(message, "author", None)
-        content = str(getattr(message, "content", "") or "")
-        if _is_bot(message):
-            roles = len(getattr(message, "role_mentions", None) or [])
-            if content.startswith("📣") and "handed this ticket over" in content:
-                once("handover", "The AI helper handed the ticket over and re-pinged staff.")
-            elif content.startswith("📣") and (waited := WAITED.search(content)):
-                once(
-                    "sla",
-                    f"Ticket went unanswered for {waited.group(1)} minutes, triggering an automated reminder.",
-                )
-            elif content.startswith("📣") and "opened" not in seen:
-                once(
-                    "opened",
-                    f"User opened the ticket; bot notified {roles or 'the'} staff role{'s' if roles != 1 else ''}.",
-                )
-            continue
-        if str(getattr(author, "id", "")) == owner_id:
+    talked = 0
+    staff: list[str] = []
+    for index, entry in enumerate(entries):
+        for key, words in entry.events:
+            once(key, words)
+        if entry.owner:
             once("opened", "User opened the ticket.")
-            mentions_ai = me is not None and any(
-                _same_user(u, me) for u in getattr(message, "mentions", None) or []
-            )
-            if mentions_ai or re.search(r"\bai\b", content, re.I) and "@" in content:
-                ai_questions += 1
-            if content.strip().startswith("!"):
-                command = content.strip().split()[0]
-                answer = messages[index + 1] if index + 1 < len(messages) else None
-                by = (
-                    f" via {display_name(answer.author)}"
-                    if answer is not None and _is_bot(answer) and not _same_user(answer.author, me)
-                    else ""
-                )
-                once("cmd:" + command, f'User ran the "{command}" command{by}.')
-        else:
-            name = display_name(author)
-            if name not in staff_names:
-                staff_names.append(name)
-    if ai_questions:
-        events.insert(
-            1 if events and events[0].startswith("User opened") else 0,
-            f"User talked to the AI helper ({ai_questions} message{'s' if ai_questions != 1 else ''}).",
-        )
-    if staff_names:
-        events.append("Staff replied: " + ", ".join(staff_names) + ".")
+            answer = next((later for later in entries[index + 1 :] if not later.owner), None)
+            talked += entry.asks_ai or bool(answer and answer.ai)
+            if entry.command:
+                by = f" via {answer.other_bot}" if answer and answer.other_bot else ""
+                once("cmd:" + entry.command, f'User ran the "{entry.command}" command{by}.')
+        elif entry.person:
+            name = entry.who.removesuffix(" (sent with the staff tools)")
+            if name not in staff:
+                staff.append(name)
+    if talked:
+        first = 1 if events and events[0].startswith("User opened") else 0
+        events.insert(first, f"User talked to the AI helper ({talked} message{'' if talked == 1 else 's'}).")
+    if staff:
+        events.append("Staff replied: " + ", ".join(staff) + ".")
     events.append(final)
     return [f"{n}. {text}" for n, text in enumerate(events, 1)]
 
@@ -334,13 +465,15 @@ async def render(
     *,
     closed_by: Any = None,
     reason: str | None = None,
+    called: str = "",
 ) -> str:
-    """Render the plain-text transcript archived when a ticket closes.
+    """The whole file. `messages` are oldest first.
 
-    closed_by (the member or user who closed it) and reason fill in Final Status when the ticket record doesn't
-    have them yet, which is the case while the ticket is being closed.
+    `closed_by` (who closed it) and `reason` fill in the final status while the ticket is being closed, when the
+    `record` doesn't have them yet. `called` are the pings the ticket's first card started with: it is drawn again when
+    somebody takes the ticket, and doesn't show them after that.
     """
-    message_list = list(messages)
+    messages = list(messages)
     guild = getattr(channel, "guild", None)
     me = getattr(guild, "me", None)
     topic = data or {}
@@ -350,6 +483,7 @@ async def render(
         topic.get("id") or record_value(record, "ticket_id") or getattr(channel, "id", "") or UNKNOWN
     )
     bot_name = display_name(me) if me is not None else BRAND_NAME
+    entries = [understand(message, guild, me, owner_id, called) for message in messages]
 
     opened = _as_datetime(record_value(record, "opened_at")) or _as_datetime(
         getattr(channel, "created_at", None)
@@ -358,10 +492,8 @@ async def render(
     closed = _as_datetime(record_value(record, "closed_at")) or generated_at
     escalated = _as_datetime(record_value(record, "urgent_at"))
     if escalated is None:
-        for message in message_list:
-            if _is_bot(message) and "handed this ticket over" in str(getattr(message, "content", "") or ""):
-                escalated = _as_datetime(getattr(message, "created_at", None))
-                break
+        called = (entry.at for entry in entries if any(key == "handover" for key, _ in entry.events))
+        escalated = next(called, None)
 
     # How it ended.
     closer_id = record_value(record, "closed_by") or getattr(closed_by, "id", None)
@@ -391,10 +523,7 @@ async def render(
 
     # Who claimed it.
     claimed = record_value(record, "claimed_by")
-    staff_spoke = any(
-        not _is_bot(m) and str(getattr(getattr(m, "author", None), "id", "")) != owner_id
-        for m in message_list
-    )
+    staff_spoke = any(entry.person and not entry.owner for entry in entries)
     claimed_text = (
         _person(guild, claimed, "Unknown staff")
         if claimed
@@ -402,18 +531,22 @@ async def render(
     )
 
     # Counts and reply speed.
-    bots = sum(1 for m in message_list if _is_bot(m))
-    users = len(message_list) - bots
-    waits = []
-    for index, message in enumerate(message_list[:-1]):
-        nxt = message_list[index + 1]
-        if not _is_bot(message) and _is_bot(nxt):
-            a, b = (
-                _as_datetime(getattr(message, "created_at", None)),
-                _as_datetime(getattr(nxt, "created_at", None)),
-            )
-            if a and b and 0 <= (b - a).total_seconds() <= REPLY_WINDOW_SECONDS:
-                waits.append((b - a).total_seconds())
+    users = sum(entry.person for entry in entries)
+    bots = len(entries) - users
+    waits = [
+        (after.at - before.at).total_seconds()
+        for before, after in zip(entries, entries[1:], strict=False)
+        if before.person and not after.person and not after.events and before.at and after.at
+    ]
+    waits = [seconds for seconds in waits if 0 <= seconds <= REPLY_WINDOW_SECONDS]
+
+    about = []
+    if issue := record_value(record, "issue"):
+        about.append(_row("Topic:", cards.heading(str(issue))))
+    if region := record_value(record, "region"):
+        about.append(_row("Region:", region_display(str(region))))
+    if priority := record_value(record, "priority"):
+        about.append(_row("Priority:", PRIORITY_LABELS.get(str(priority), str(priority).title())))
 
     owner = _person(guild, owner_id, UNKNOWN, with_id=True)
     title_pad = (WIDTH - 2 - len(TITLE) - 1) // 2
@@ -428,6 +561,7 @@ async def render(
         _row("Channel:", "#" + single_line(getattr(channel, "name", "ticket"))),
         _row("Ticket ID:", ticket_id),
         _row("Ticket Owner:", owner),
+        *about,
         _row("Claimed By:", claimed_text),
         _row("Final Status:", final),
         "",
@@ -447,21 +581,16 @@ async def render(
     lines.append(
         _row(
             "Message Count:",
-            f"{len(message_list)} message{'s' if len(message_list) != 1 else ''} ({users} User | {bots} Bot)",
+            f"{len(entries)} message{'' if len(entries) == 1 else 's'} ({users} User | {bots} Bot)",
         )
     )
     if waits:
         lines.append(_row("Avg Bot Reply:", f"~{sum(waits) / len(waits):.1f} seconds"))
-    lines += ["", "📝 ACTIVITY SUMMARY", DIVIDER, *_summary(message_list, guild, me, owner_id, final_line)]
+    lines += ["", "📝 ACTIVITY SUMMARY", DIVIDER, *_summary(entries, final_line)]
     lines += ["", "💬 MESSAGE LOG", DIVIDER]
-    for message in message_list:
-        icon = _author_icon(message, me)
-        lines.append(
-            f"[{clock(getattr(message, 'created_at', None))}] {icon} {author_label(getattr(message, 'author', None))}"
-        )
-        lines.extend(_tree(_message_parts(message, guild)))
-        lines.append("")
-    if not message_list:
+    for entry in entries:
+        lines += [f"[{clock(entry.at)}] {entry.icon} {entry.who}", *_tree(entry.parts), ""]
+    if not entries:
         lines += ["(no messages)", ""]
     zone = "UK time" if ZONE is not UTC else "UTC"
     lines += [DIVIDER, f"Generated by {bot_name} • {format_timestamp(generated_at)} ({zone})", END]

@@ -172,7 +172,8 @@ class Closing:
         messages = [message async for message in channel.history(limit=None, oldest_first=True)]
         topic = parse_ticket_topic(channel)
         row = self.db.ticket(topic.get("id", str(channel.id)))
-        return await render(messages, channel, topic, row, closed_by=closed_by, reason=reason)
+        called = self.live.called(row) if row else ""
+        return await render(messages, channel, topic, row, closed_by=closed_by, reason=reason, called=called)
 
     async def close(self, channel: Any, closer: Any, reason: str) -> None:
         """Saves the chat in the log channel, closes the ticket, writes to the player and deletes the channel.
