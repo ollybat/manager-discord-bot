@@ -51,6 +51,12 @@ class RceRulesTests(unittest.TestCase):
         self.assertEqual(format_rules(None), "")
         self.assertEqual(format_rules({"sets": ["junk", {}], "terms": ""}), "Rule set: Rules")
 
+    def test_the_server_rules_are_not_read_twice(self):
+        own = {"builtin": "server", "name": "Server Rules", "sections": [{"title": "NO SPAM", "body": "- x"}]}
+        text = format_rules({"sets": [own, *RULES["sets"]], "terms": ""})
+        self.assertNotIn("NO SPAM", text)
+        self.assertIn("FOB BUILDING", text)
+
     def test_long_rule_sets_are_trimmed(self):
         huge = {"sets": [{"name": "Big", "sections": [{"title": "", "body": "- rule\n" * 2000}]}]}
         text = format_rules(huge)

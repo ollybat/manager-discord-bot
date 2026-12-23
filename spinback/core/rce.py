@@ -228,8 +228,8 @@ def format_rules(data: Any) -> str:
     blocks: list[str] = []
     used = 0
     for rule_set in data.get("sets") or []:
-        if not isinstance(rule_set, dict):
-            continue
+        if not isinstance(rule_set, dict) or rule_set.get("builtin") == "server":
+            continue  # the Server Rules are this bot's own Discord rules: the AI already has them
         head = " ".join(
             part for part in (str(rule_set.get("emoji") or ""), str(rule_set.get("name") or "Rules")) if part
         )

@@ -75,10 +75,11 @@ _ready_once: set[str] = set()
 async def on_ready():
     await bot.clear_stale_guild_command_copies()
     if "rules" not in _ready_once:
-        # Once per start: get the small SpinBack logo emoji, then redraw every posted rules panel with it.
+        # Once per start: newly written rules, the small SpinBack logo emoji, then every posted rules panel again.
         _ready_once.add("rules")
         await emblem.ensure(bot)
         for guild in bot.guilds:
+            bot.rules.apply_updates(guild.id)
             await bot.rules.refresh_panel(guild)
 
 

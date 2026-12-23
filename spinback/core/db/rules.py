@@ -53,6 +53,30 @@ class RulesMixin:
                 ),
             )
 
+    def replace_rule_text_once(self, guild_id: int, section: str, update: str) -> bool:
+        """Forget a server's own text for one section, so the newly written built-in text shows instead.
+
+        Runs once per server for each update id: rules staff write afterwards stay. The old text is kept
+        in the audit log. Returns True when there was one.
+        """
+        action = f"rules_update:{update}"
+        key = str(section).strip().lower()
+        with self.connect() as db:
+            if db.execute(
+                "SELECT 1 FROM audit_log WHERE guild_id=? AND action=? LIMIT 1", (guild_id, action)
+            ).fetchone():
+                return False
+            row = db.execute(
+                "SELECT body FROM guild_rules WHERE guild_id=? AND section=?", (guild_id, key)
+            ).fetchone()
+            old = str(row["body"]) if row else None
+            db.execute(
+                "INSERT INTO audit_log(guild_id, actor_id, action, metadata, created_at) VALUES (?, ?, ?, ?, ?)",
+                (guild_id, 0, action, json.dumps({"section": key, "old": old}), utcnow().isoformat()),
+            )
+            db.execute("DELETE FROM guild_rules WHERE guild_id=? AND section=?", (guild_id, key))
+        return old is not None
+
     def set_guild_logo(
         self, guild_id: int, data: bytes, filename: str, content_type: str, updated_by: int | None = None
     ) -> None:

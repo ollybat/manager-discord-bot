@@ -386,6 +386,77 @@ class SpinBackFeatureTests(unittest.TestCase):
             config = database.config(42)
             self.assertEqual((config["rules_channel"], config["rules_message"]), (500, 600))
 
+    def test_new_server_rules_replace_the_old_text_once(self):
+        import json
+
+        from spinback.brand.identity import RULES_DEFAULTS, RULES_SECTIONS, RULES_UPDATES
+        from spinback.community.rules import MAX_RULE_CHARS, RulesService, rules_section_embed
+
+        text = RULES_DEFAULTS["discord"]
+        self.assertTrue(text.startswith("By staying here you agree to these rules"))
+        for number, title in enumerate(
+            (
+                "Respect others",
+                "Safe content only",
+                "No spam",
+                "No advertising",
+                "No selling or trading in channels",
+                "Politics stays calm",
+                "No impersonation or ban dodging",
+                "Voice channels",
+                "Staff",
+            ),
+            start=1,
+        ):
+            self.assertIn(f"**{number}. {title}**", text)
+        for body in RULES_DEFAULTS.values():
+            self.assertLessEqual(len(body), MAX_RULE_CHARS, "the edit form can hold it")
+        self.assertEqual(rules_section_embed("discord", text).description, text)
+        self.assertLessEqual({section for _id, section in RULES_UPDATES}, {row[0] for row in RULES_SECTIONS})
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Database(Path(directory) / "manager.sqlite3")
+            database.migrate()
+            service = RulesService(database)
+            database.set_rule_text(42, "discord", "1. The old Discord rules, written by staff.", 900)
+            database.set_rule_text(42, "game", "1. Our own game rules stay as they are.", 900)
+            self.assertEqual(service.apply_updates(42), ["discord"])
+            self.assertEqual(service.text(42, "discord"), text)
+            self.assertEqual(service.text(42, "game"), "1. Our own game rules stay as they are.")
+            with database.connect() as db:
+                kept = db.execute(
+                    "SELECT metadata FROM audit_log WHERE guild_id=42 AND action LIKE 'rules_update:%'"
+                ).fetchall()
+            self.assertEqual(len(kept), 1)
+            self.assertEqual(
+                json.loads(kept[0]["metadata"])["old"], "1. The old Discord rules, written by staff."
+            )
+
+            # Rules staff write after the update stay, also after a restart.
+            database.set_rule_text(42, "discord", "1. Rules we wrote after the update.", 900)
+            self.assertEqual(RulesService(database).apply_updates(42), [])
+            self.assertEqual(service.text(42, "discord"), "1. Rules we wrote after the update.")
+            # A server on the built-in text has nothing to replace.
+            self.assertEqual(service.apply_updates(43), [])
+            self.assertEqual(service.text(43, "discord"), text)
+
+    def test_a_channel_named_in_the_rules_becomes_a_link(self):
+        from types import SimpleNamespace
+
+        from spinback.brand.identity import RULES_DEFAULTS
+        from spinback.community.rules import link_channels
+
+        guild = SimpleNamespace(
+            text_channels=[
+                SimpleNamespace(name="🎫┃ticket-support", id=77),
+                SimpleNamespace(name="staff", id=78),
+            ]
+        )
+        linked = link_channels(RULES_DEFAULTS["discord"], guild)
+        self.assertIn("open a ticket in <#77> instead of arguing in chat.", linked)
+        self.assertIn("Follow staff instructions.", linked)
+        self.assertIn("🎫┃ticket-support", link_channels(RULES_DEFAULTS["discord"], None))
+
     def test_rules_buttons_and_edit_modal(self):
         from spinback.community.rules import (
             RulesEditModal,
