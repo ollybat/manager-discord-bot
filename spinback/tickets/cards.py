@@ -450,6 +450,8 @@ def note_lines(rows: Sequence[Any], room: int = 3500) -> str:
 
 def history_lines(past: PlayerHistory) -> str:
     """The player's earlier tickets: what each was about, how it ended, who handled it, and what staff noted."""
+    if not past:
+        return "This is their first ticket."
     found = [f"{kit.plural(past.total, 'earlier ticket')}, {past.recent} in the last {RECENT_DAYS} days."]
     for one in past.tickets:
         opened = parse_time(one.opened_at)

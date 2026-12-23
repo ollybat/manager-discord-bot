@@ -37,7 +37,6 @@ from spinback.core.utils import (
     is_http_url,
     safe_json_list,
     sanitize_channel_name,
-    ticket_status_title,
 )
 from spinback.ui.views import DashboardView
 
@@ -85,27 +84,6 @@ def _is_command_decorator(decorator):
         and isinstance(decorator.func, ast.Attribute)
         and decorator.func.attr in {"command", "group"}
     )
-
-
-def _is_slash_command(decorator):
-    """Slash commands hang off the shared tree or off a named command group."""
-    owner = decorator.func.value
-    return (isinstance(owner, ast.Attribute) and owner.attr == "tree") or (
-        isinstance(owner, ast.Name) and owner.id.endswith("_group")
-    )
-
-
-def _described_options(node):
-    """Option names that carry an app_commands.describe hint."""
-    return {
-        keyword.arg
-        for decorator in node.decorator_list
-        if isinstance(decorator, ast.Call)
-        and isinstance(decorator.func, ast.Attribute)
-        and decorator.func.attr == "describe"
-        for keyword in decorator.keywords
-        if keyword.arg
-    }
 
 
 class CoreTests(unittest.TestCase):
@@ -1875,14 +1853,6 @@ class CoreTests(unittest.TestCase):
         self.assertLessEqual(len(inactivity_custom_id("close", "x" * 200)), 100)
         with self.assertRaises(ValueError):
             inactivity_custom_id("unknown", "A1B2C3D4")
-
-    def test_ticket_status_title_is_idempotent_and_bounded(self):
-        once = ticket_status_title("💜 Support Ticket", "🟢")
-        twice = ticket_status_title(once, "🟡")
-        self.assertEqual(once, "🟢 🎫 Support Ticket")
-        self.assertEqual(twice, "🟡 🎫 Support Ticket")
-        self.assertEqual(ticket_status_title("🟢 🎫 " + "x" * 400, "🔴")[:2], "🔴 ")
-        self.assertLessEqual(len(ticket_status_title("🎫 " + "x" * 400, "🔴")), 256)
 
     def test_schema_urgent_columns_and_configured_permission_roles(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -330,7 +330,7 @@ class StaffTools(Panel):
             return kit.button(name, self.do(picked, self.home), emoji=emoji, off=value == now)
 
         return self.card(
-            "## 🛠️ How urgent is it?",
+            "## ⏱️ How urgent is it?",
             f"It's {PRIORITY_LABELS.get(now, now)} now. The colour stands in front of the channel's name, and staff see "
             "the most urgent tickets first.",
             kit.row(*map(one, PRIORITIES)),

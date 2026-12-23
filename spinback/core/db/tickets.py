@@ -345,44 +345,6 @@ class TicketsMixin:
             auto_close_reason=None,
         )
 
-    def mark_inactivity_dm_unavailable(self, ticket_id: str, noticed_at: str) -> bool:
-        """Record a permanent DM failure once without scheduling an unannounced close."""
-        with self.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                row = db.execute(
-                    "SELECT guild_id, status, inactivity_notice_at FROM tickets WHERE ticket_id=?",
-                    (ticket_id,),
-                ).fetchone()
-                if (
-                    not row
-                    or row["status"] not in ("open", "close_requested")
-                    or row["inactivity_notice_at"] is not None
-                ):
-                    db.execute("COMMIT")
-                    return False
-                db.execute(
-                    "UPDATE tickets SET inactivity_notice_at=?, auto_close_at=NULL, "
-                    "auto_close_reason='dm_unavailable' WHERE ticket_id=?",
-                    (noticed_at, ticket_id),
-                )
-                db.execute(
-                    "INSERT INTO audit_log(guild_id, ticket_id, actor_id, action, metadata, created_at) "
-                    "VALUES (?, ?, 0, ?, ?, ?)",
-                    (
-                        row["guild_id"],
-                        ticket_id,
-                        "inactivity_notice_dm_unavailable",
-                        json.dumps({"auto_close": False}),
-                        noticed_at,
-                    ),
-                )
-                db.execute("COMMIT")
-                return True
-            except Exception:
-                db.execute("ROLLBACK")
-                raise
-
     def keep_ticket_open(self, ticket_id: str) -> bool:
         """Restore a live ticket after its owner explicitly checks in."""
         with self.connect() as db:

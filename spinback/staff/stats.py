@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from spinback.core.database import Database
-from spinback.core.utils import DEFAULT_PRIORITY, PRIORITIES, PRIORITY_LABELS, utcnow
+from spinback.core.utils import DEFAULT_PRIORITY, PRIORITIES, utcnow
 
 RECENT_WINDOW_DAYS = 7
 MONTH_WINDOW_DAYS = 30
@@ -107,22 +107,6 @@ def sort_open_queue(rows: Iterable[Any]) -> list[Any]:
     )
 
 
-def queue_overview(rows: Iterable[Any], limit: int = 15) -> tuple[list[str], int]:
-    """One line per open ticket plus the number that did not fit."""
-    ordered = sort_open_queue(rows)
-    lines: list[str] = []
-    for row in ordered[: max(1, limit)]:
-        priority = row_value(row, "priority", DEFAULT_PRIORITY)
-        claimed = row_value(row, "claimed_by")
-        claimer = f"<@{claimed}>" if claimed else "unclaimed"
-        label = PRIORITY_LABELS.get(priority, str(priority).title())
-        lines.append(
-            f"{label} • <#{row_value(row, 'channel_id')}> • {claimer} • "
-            f"{relative_age(row_value(row, 'opened_at'))} old"
-        )
-    return lines, max(0, len(ordered) - len(lines))
-
-
 def history_detail(metadata: Any, limit: int = 140) -> str:
     """Trim stored audit metadata into one readable moderation detail."""
     text = _MEMBER_PREFIX.sub("", str(metadata or "").strip()) or "no details recorded"
@@ -139,23 +123,6 @@ def moderation_history_lines(rows: Iterable[Any], limit: int = 10) -> list[str]:
             f"**{row_value(row, 'action', 'action')}** • "
             f"{relative_age(row_value(row, 'created_at'))} ago{byline} — "
             f"{history_detail(row_value(row, 'metadata'))}"
-        )
-    return lines
-
-
-def note_lines(rows: Iterable[Any], limit: int = 10) -> list[str]:
-    """Read internal ticket notes out of their stored audit metadata."""
-    lines: list[str] = []
-    for row in list(rows)[: max(1, limit)]:
-        try:
-            payload = json.loads(row_value(row, "metadata", "") or "{}")
-        except (TypeError, ValueError):
-            payload = {}
-        note = str(payload.get("note") or "").strip()
-        if not note:
-            continue
-        lines.append(
-            f"<@{row_value(row, 'actor_id')}> • {relative_age(row_value(row, 'created_at'))} ago — {note}"
         )
     return lines
 
