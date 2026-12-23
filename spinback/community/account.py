@@ -44,8 +44,8 @@ async def show_account(interaction: Any, bot: Any) -> None:
         profile = await look_up(bot, interaction.guild, interaction.user)
     except Refused as no:
         return await kit.answer(interaction, no.card())
-    heading, parts = account_parts(bot, interaction.guild, interaction.user, profile)
-    await kit.answer(interaction, kit.Card(kit.banner("account", None), heading, *parts))
+    parts = account_parts(bot, interaction.guild, interaction.user, profile)
+    await kit.answer(interaction, kit.Card(kit.banner("account", None), *parts))
 
 
 # ---------------------------------------------------------------- the words
@@ -76,24 +76,26 @@ def _player(profile: PlayerProfile) -> str:
     return f"**Gamer tag:** {kit.escape(profile.gamer_tag)}{platform}\n**Clan:** {clan}{online}"
 
 
-def account_parts(bot: Any, guild: Any, member: Any, profile: PlayerProfile) -> tuple[str, list[Any]]:
-    """The heading of somebody's account, and everything under it."""
-    parts: list[Any] = []
-    if profile.linked:
-        parts.append(_player(profile))
-    else:
+def account_parts(bot: Any, guild: Any, member: Any, profile: PlayerProfile) -> list[Any]:
+    """Somebody's account: who they are, with their picture beside it, and everything under it."""
+    known = (
+        _player(profile)
+        if profile.linked
+        else "You haven't linked your gamer tag yet. Link it to get what you buy, your stats and your clan."
+    )
+    parts: list[Any] = [
+        kit.section(f"## {kit.escape(member.display_name)}\n{known}", member.display_avatar.url)
+    ]
+    if not profile.linked:
         config = bot.database.config(guild.id)
         channel = (
             guild.get_channel(int(config["link_channel"])) if config and config["link_channel"] else None
-        )
-        parts.append(
-            "**You haven't linked your gamer tag yet.** Link it to get what you buy, your stats and your clan."
         )
         if channel is not None:
             parts.append(kit.row(kit.link("Link it now", channel.jump_url, "🔗")))
     store = profile.store
     if store is None:
-        return f"## {kit.escape(member.display_name)}", parts
+        return parts
     parts += [kit.divider(), f"**Gems:** {store.gems:,}\n**VIP:** {_vip(store)}", kit.divider()]
     parts.append(
         "**Your last orders**\n" + "\n".join(map(_order, store.orders))
@@ -117,7 +119,7 @@ def account_parts(bot: Any, guild: Any, member: Any, profile: PlayerProfile) -> 
             kit.link("My profile", f"{WEBSITE_URL}/account", "🌐") if not waiting else None,
         )
     )
-    return f"## {kit.escape(member.display_name)}", parts
+    return parts
 
 
 def _help(bot: Any, order: Any) -> Any:

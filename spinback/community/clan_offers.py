@@ -177,12 +177,13 @@ def window(when: dict[str, int], now: datetime | None = None) -> tuple[bool, dat
     return start <= now, start, start + lasts
 
 
-def in_days(when: dict[str, int]) -> str:
-    """'Wednesday 00:00 to Saturday 18:00'."""
-    return (
-        f"{DAYS[when['open_day']]} {when['open_hour']:02d}:00 to "
-        f"{DAYS[when['close_day']]} {when['close_hour']:02d}:00"
-    )
+def in_days(when: dict[str, int], bold: str = "") -> str:
+    """'Open every week from Wednesday 00:00 to Saturday 18:00 (UTC).'"""
+    if (when["open_day"], when["open_hour"]) == (when["close_day"], when["close_hour"]):
+        return "Open all week."
+    opens = f"{DAYS[when['open_day']]} {when['open_hour']:02d}:00"
+    closes = f"{DAYS[when['close_day']]} {when['close_hour']:02d}:00"
+    return f"Open every week from {bold}{opens} to {closes}{bold} (UTC)."
 
 
 def _settings(bot: Any, guild_id: int) -> dict[str, Any]:
@@ -224,7 +225,7 @@ def offers_card(settings: dict[str, Any], now: datetime | None = None) -> kit.Ca
         "- Staff check your team, and you get a private message when it's sorted.",
         kit.divider(),
         "-# Everyone on your team has to be on this Discord and in your clan, and on no other team's list this "
-        f"wipe. Open every week from {in_days(times(settings))} (UTC).",
+        f"wipe. {in_days(times(settings))}",
         kit.row(
             kit.button(
                 "Ask for your clan" if is_open else "Closed",
@@ -722,7 +723,7 @@ class OfferPages(posted.PostedPages):
 
         return self.card(
             "## 🕒 Opening times",
-            f"Open every week from **{in_days(when)}** (UTC).",
+            in_days(when, "**"),
             f"For you that's {kit.when(start, 'F')} to {kit.when(end, 'F')}.",
             kit.divider(),
             day("open_day", "Opens on"),
