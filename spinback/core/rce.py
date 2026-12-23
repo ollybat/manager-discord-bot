@@ -17,6 +17,7 @@ import asyncio
 import logging
 import os
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
@@ -380,14 +381,23 @@ def format_status(data: Any) -> str:
     return f"Game server: online right now{count} (checked a moment ago).{wipe}"
 
 
-async def soon(rce: Any, guild_id: int, user_id: int) -> PlayerProfile | None:
-    """The player when the game bot says so at once, to fill in a form. None when it is slow, away or not set up."""
+async def _quick(rce: Any, ask: Callable[[], Awaitable[Any]]) -> Any:
     if rce is None or not rce.configured:
         return None
     try:
-        return await asyncio.wait_for(rce.player(guild_id, user_id), PATIENCE)
+        return await asyncio.wait_for(ask(), PATIENCE)
     except TimeoutError:
         return None
+
+
+async def soon(rce: Any, guild_id: int, user_id: int) -> PlayerProfile | None:
+    """The player as the game bot knows them, if it answers quickly; for filling in a form or a first page."""
+    return await _quick(rce, lambda: rce.player(guild_id, user_id))
+
+
+async def server_soon(rce: Any, guild_id: int) -> GameServer | None:
+    """The game server as it is now, if the game bot answers quickly."""
+    return await _quick(rce, lambda: rce.server(guild_id))
 
 
 class RceLink:

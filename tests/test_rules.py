@@ -71,7 +71,7 @@ class PanelTests(RulesCase):
         self.assertTrue(press.answers[-1]["ephemeral"])
         said = press.words()
         self.assertIn("## 🎮 Game rules", said)
-        self.assertIn("**1. No cheating.**", said)
+        self.assertIn("**1. No cheating**", said)
         opened = press.card
         other = await cards.press(opened, "Store", self.server.press())
         self.assertIn("Everything is digital", other.words())
@@ -162,7 +162,7 @@ class StaffTests(RulesCase):
     async def test_changing_a_set_and_taking_it_back(self):
         press = await cards.press(await self.open(), "Open", self.server.press(), 1)
         page = press.card
-        self.assertIn("**1. No cheating.**", cards.words(page))
+        self.assertIn("**1. No cheating**", cards.words(page))
         press = await cards.press(page, "Edit", self.server.press(self.server.owner))
         form = press.response.modal
         self.assertEqual(cards.fields(form)["The rules"].default, RULES_DEFAULTS["game"])
