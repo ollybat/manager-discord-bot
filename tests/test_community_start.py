@@ -12,6 +12,7 @@ from server import Channel
 from spinback.commands import access
 from spinback.commands import community as commands
 from spinback.community import bounties, clan_offers, posted, start
+from spinback.community.rules import RulesService
 from spinback.core import background
 from spinback.ui import kit
 from test_ticket_live import TicketCase, refuse
@@ -27,6 +28,7 @@ class CommunityCase(TicketCase):
         self.bot = SimpleNamespace(
             database=self.db,
             tickets=self.service,
+            rules=RulesService(self.db),
             rce=SimpleNamespace(configured=False),
             user=self.server.me,
             views=[],
@@ -51,7 +53,14 @@ class StartTests(CommunityCase):
             posted.save(self.db, 1, name, channel_id=210, message_id=old.id)
         await start.refresh(self.bot)
         said = self.news.words()
-        for heading in ("🔗 Our links", "💎 Gems", "🛒 Store", "🎯 Wanted", "🛡️ Clan offers"):
+        for heading in (
+            "🔗 Our links",
+            "💎 Gems",
+            "🛒 Store",
+            "🎯 Wanted",
+            "🛡️ Clan offers",
+            "📜 SpinBack rules",
+        ):
             self.assertIn(f"## {heading}", said)
         self.assertNotIn("the old panel", said)
         edits = [len(message.edits) for message in self.news.messages]
@@ -71,10 +80,14 @@ class StartTests(CommunityCase):
         await start.refresh(self.bot)
 
 
-class CommandTests(CommunityCase):
+class CommandCase(CommunityCase):
+    """For tests that use a command the way Discord does."""
+
+    modules = (commands, access)
+
     def setUp(self):
         super().setUp()
-        for module in (commands, access):
+        for module in self.modules:
             patched = mock.patch.object(module, "bot", self.bot)
             patched.start()
             self.addCleanup(patched.stop)
@@ -88,6 +101,8 @@ class CommandTests(CommunityCase):
         await background.settled()
         return press
 
+
+class CommandTests(CommandCase):
     async def test_every_command_opens_its_page(self):
         for command, words in (
             (commands.panel_links, "## 🔗 The links panel"),

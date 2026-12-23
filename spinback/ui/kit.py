@@ -361,8 +361,8 @@ class Refused(Exception):
         super().__init__(title)
         self.title, self.more, self.extra, self.kind = title, more, extra, kind
 
-    def card(self) -> Card:
-        return notice(self.kind, self.title, self.more, *self.extra)
+    def card(self, *more: Any) -> Card:
+        return notice(self.kind, self.title, self.more, *self.extra, *more)
 
     def line(self) -> str:
         """The same as one line, for on top of a panel."""

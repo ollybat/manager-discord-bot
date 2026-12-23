@@ -180,7 +180,6 @@ class SpinBackBot(commands.Bot):
             self.add_persistent_view(
                 lambda row=row: SuggestionVoteView(self.suggestions, row["suggestion_id"])
             )
-        self.add_persistent_view(lambda: self.rules.panel())
 
     async def setup_hook(self):
         log.info(

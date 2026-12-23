@@ -10,6 +10,7 @@ A page is a method that gives back a card (built with `self.card`). Its buttons 
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -19,6 +20,9 @@ import discord
 from spinback.brand.theme import BLUE
 from spinback.ui import kit
 from spinback.ui.kit import Card, Refused
+
+PATIENCE = 1.5
+"""Seconds a page or a press may take before Discord is told to wait. It gives up after three."""
 
 Page = Callable[[], Card | Awaitable[Card]]
 Work = Callable[..., Awaitable[str | None]]
@@ -51,10 +55,18 @@ class Panel:
         self.page = page or self.page
         try:
             card = self.page()
-            card = await card if inspect.isawaitable(card) else card
+            card = await self._in_time(interaction, card) if inspect.isawaitable(card) else card
         except Refused as no:
-            card = no.card()
+            card = no.card() if self.page == self.home else no.card(self.back())
         await self._draw_card(interaction, card)
+
+    async def _in_time(self, interaction: Any, work: Awaitable[Any]) -> Any:
+        """Waits for something slow, such as an answer from the game bot, without Discord giving up on the press."""
+        task = asyncio.ensure_future(work)
+        done, _ = await asyncio.wait({task}, timeout=PATIENCE)
+        if not done and not interaction.response.is_done():
+            await interaction.response.defer(**({} if self.shown else {"ephemeral": True, "thinking": True}))
+        return await task
 
     async def _draw_card(self, interaction: Any, card: Card) -> None:
         if self.shown:
@@ -80,7 +92,7 @@ class Panel:
                 await self._draw_card(interaction, Card(f"⏳ {busy}", signed=False))
             page = then
             try:
-                self.flash = await work(interaction, *values) or ""
+                self.flash = await self._in_time(interaction, work(interaction, *values)) or ""
             except Refused as no:
                 self.flash = no.line()
                 page = None

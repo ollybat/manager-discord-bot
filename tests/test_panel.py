@@ -2,10 +2,14 @@
 
 import asyncio
 import unittest
+from unittest import mock
+
+import discord
 
 import cards
 from spinback.core import background
 from spinback.ui import kit
+from spinback.ui import panel as panels
 from spinback.ui.panel import Panel
 
 
@@ -121,6 +125,36 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         press = cards.Press()
         await Closed().show(press)
         self.assertIn("### ❌ This ticket is closed", press.words())
+        self.assertEqual(cards.labels(press.card), [], "there's nowhere to go back to")
+
+    async def test_there_is_a_way_back_from_a_page_that_cannot_be_shown(self):
+        panel = await self.opened()
+
+        def closed():
+            raise kit.Refused("No answer")
+
+        panel.settings = closed
+        await self.press("One more")  # draws the button again, with the page it opens now
+        await self.press("Settings")
+        self.assertIn("### ❌ No answer", cards.words(self.card))
+        await self.press("Back")
+        self.assertIn("It is 1.", cards.words(self.card))
+
+    async def test_discord_does_not_give_up_on_a_slow_page(self):
+        class Slow(Counter):
+            async def home(self):
+                await asyncio.sleep(0.05)
+                return super().home()
+
+        with mock.patch.object(panels, "PATIENCE", 0.01):
+            first = cards.Press(type=discord.InteractionType.application_command)
+            panel = Slow()
+            await panel.show(first)
+            self.assertEqual(first.response.deferred, {"ephemeral": True, "thinking": True})
+            self.assertTrue(first.followups[0]["ephemeral"])
+            press = await cards.press(first.card, "One more", cards.Press())
+            self.assertEqual(press.response.deferred, {}, "the message stays as it is for now")
+            self.assertIn("It is 1.", press.words())
 
 
 class BackgroundTests(unittest.IsolatedAsyncioTestCase):

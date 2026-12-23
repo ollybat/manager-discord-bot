@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from spinback.community import account, bounties, clan_offers, links, posted
+from spinback.community import account, bounties, clan_offers, links, posted, rules
 from spinback.ui import kit
 
 log = logging.getLogger(__name__)
@@ -17,6 +17,7 @@ DRAWN = {
     "store": lambda bot, guild: links.card(bot, guild, "store"),
     "bounty": bounties.card,
     "clanoffers": clan_offers.card,
+    "rules": lambda bot, guild: rules.panel(bot.rules, guild),
 }
 """How each panel looks now on a server."""
 
@@ -25,8 +26,10 @@ def listen(bot: Any) -> None:
     """Makes the buttons on panels from before this start work again."""
     for ensure in (posted.ensure_table, bounties.ensure_table, clan_offers.ensure_table):
         ensure(bot.database)
+    rules.adopt(bot.database)
     bot.add_view(kit.Card(kit.row(account.account_button()), timeout=None))
     bot.add_view(bounties.card(bot))
+    bot.add_view(rules.panel(bot.rules))
     for card in clan_offers.listeners(bot):
         bot.add_view(card)
 

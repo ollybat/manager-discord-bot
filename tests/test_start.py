@@ -26,19 +26,18 @@ class StartTests(unittest.IsolatedAsyncioTestCase):
             return done
 
         guild = SimpleNamespace(id=1)
-        rules = SimpleNamespace(
-            apply_updates=lambda _id: order.append("new rules"), refresh_panel=note("panel")
-        )
+        rules = SimpleNamespace(apply_updates=lambda _id: order.append("new rules"))
         fake = SimpleNamespace(clear_stale_guild_command_copies=note("commands"), guilds=[guild], rules=rules)
         with (
             mock.patch.object(bot_module, "bot", fake),
             mock.patch.object(bot_module, "_ready_once", set()),
             mock.patch.object(bot_module.icons, "ensure", note("icons")),
             mock.patch.object(bot_module.emblem, "ensure", note("emblem")),
+            mock.patch.object(bot_module.community_panels, "refresh", note("panels")),
         ):
             await bot_module.on_ready()
             await bot_module.on_ready()  # Discord says "ready" again after every reconnect
-        self.assertEqual(order, ["commands", "emblem", "icons", "new rules", "panel", "commands"])
+        self.assertEqual(order, ["commands", "emblem", "icons", "new rules", "panels", "commands"])
 
     async def test_the_website_is_asked_for_its_banners_every_hour(self):
         loop = client.SpinBackBot.banner_loop

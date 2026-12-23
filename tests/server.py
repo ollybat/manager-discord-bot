@@ -308,6 +308,10 @@ class Server(SimpleNamespace):
     __hash__ = object.__hash__
     __eq__ = object.__eq__
 
+    @property
+    def text_channels(self) -> list[Any]:
+        return [channel for channel in self.channels if isinstance(channel, Channel)]
+
     def join(self, user_id: int, name: str, *roles: Role) -> Member:
         """Somebody joins the server. `roles` can also be keys such as "moderator"."""
         member = Member(self, user_id, name, *(self.roles_by_key.get(role, role) for role in roles))

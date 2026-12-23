@@ -1,73 +1,53 @@
-"""The SpinBack rules panel: stored rule sections, the public panel, and the edit form.
+"""The rules: a panel with a button for every set, the set it opens in private, and the staff page behind /rules.
 
-The published panel is built with Discord's Components v2 layout so the accent bar, the text,
-and the section buttons live inside one container instead of a button row sitting under an embed.
+A server starts with the texts that come with the bot (spinback/brand/identity.py) and can write its own. The AI helper
+reads the same texts.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import re
+from collections.abc import Callable
 from typing import Any
-
-import discord
 
 from spinback.brand import emblem
 from spinback.brand.identity import (
-    BRAND_FOOTER,
     RULES_DEFAULTS,
     RULES_EMBLEM_NAMES,
     RULES_EMOJI_NAMES,
     RULES_FOOTER,
     RULES_INTRO,
     RULES_SECTIONS,
-    RULES_TITLE,
     RULES_UPDATES,
     STORE_LINKS,
     WEBSITE_URL,
 )
 from spinback.brand.theme import SKY
+from spinback.community import posted
 from spinback.core.utils import rules_custom_id, server_emoji, utcnow
-from spinback.staff.stats import timestamp_marker
-from spinback.ui.embeds import embed
+from spinback.staff.stats import parse_time
+from spinback.ui import kit
+from spinback.ui.kit import Refused
+from spinback.ui.panel import Panel
 
 log = logging.getLogger(__name__)
 
-RULES_COLOUR = SKY
 SECTION_APP_EMOJIS = {"discord": "spinback_discord"}
-"""Rule sections with one of the bot's own emojis (spinback/brand/emblem.py) as their icon."""
+"""Rule sets with one of the bot's own emojis (spinback/brand/emblem.py) as their icon."""
 MAX_RULE_CHARS = 4000
 MIN_RULE_CHARS = 20
+PAGE_CHARS = 3600
+"""How much of a set fits on one card, which holds 4,000 letters in all."""
+
+Turn = Callable[[str, int], Any]
+"""Gives what a button does that opens this set at this page."""
 
 
-def rules_section_meta(section: str) -> tuple[str, str, str, str]:
-    """Look up one rule section, falling back to the Discord section."""
-    for entry in RULES_SECTIONS:
-        if entry[0] == section:
-            return entry
-    return RULES_SECTIONS[0]
-
-
-def guild_section_key(section: str) -> str:
-    """Normalize a section argument to a known key."""
-    return rules_section_meta(section)[0]
-
-
-def resolved_emojis(service: RulesService, guild: Any = None) -> dict[str, str]:
-    """Panel icons: a staff override first, then the server's own emoji, then the built-in fallback."""
-    overrides = service.emoji_overrides(getattr(guild, "id", None))
-    resolved: dict[str, str] = {}
-    for section, _label, fallback, _summary in RULES_SECTIONS:
-        resolved[section] = (
-            overrides.get(section)
-            or server_emoji(guild, RULES_EMOJI_NAMES.get(section, ()))
-            or emblem.current(SECTION_APP_EMOJIS.get(section, ""))
-            or fallback
-        )
-    resolved["emblem"] = (
-        overrides.get("emblem") or server_emoji(guild, RULES_EMBLEM_NAMES) or emblem.current()
-    )
-    return resolved
+def section_of(name: str) -> tuple[str, str, str, str]:
+    """One set of rules: key, name, usual icon and the line about it. An unknown one is the Discord set."""
+    return next((entry for entry in RULES_SECTIONS if entry[0] == name), RULES_SECTIONS[0])
 
 
 _DECORATED_CHANNEL = re.compile(r"[^\s┃│︱・|]+[┃│︱・|]\S*\w")
@@ -82,172 +62,58 @@ def link_channels(text: str, guild: Any) -> str:
     )
 
 
-def rules_section_embed(
-    section: str, body: str, updated_at: str | None = None, emoji: str | None = None
-) -> discord.Embed:
-    """One set of rules, opened with its own button."""
-    _key, label, fallback, _summary = rules_section_meta(section)
-    icon = fallback if emoji is None else emoji
-    result = embed(f"{RULES_TITLE.rsplit(' ', 1)[0]} • {label} {icon}".strip(), body, RULES_COLOUR)
-    footer = f"Press another button for the other rules • {BRAND_FOOTER}"
-    if updated_at:
-        footer = f"Updated {timestamp_marker(updated_at)} • {footer}"
-    result.set_footer(text=footer[:2048])
-    return result
+def pages(text: str, room: int = PAGE_CHARS) -> list[str]:
+    """The text in pieces that fit on a card, broken between two rules where that's possible."""
+    found = [""]
+
+    def add(piece: str, glue: str) -> bool:
+        if found[-1] and len(found[-1]) + len(glue) + len(piece) <= room:
+            found[-1] += glue + piece
+        elif len(piece) <= room:
+            found.append(piece)
+        else:
+            return False
+        return True
+
+    for rule in text.strip().split("\n\n"):
+        if add(rule, "\n\n"):
+            continue
+        for number, line in enumerate(rule.split("\n")):
+            if not add(line, "\n" if number else "\n\n"):
+                found += [line[start : start + room] for start in range(0, len(line), room)]
+    return [page for page in found if page] or [""]
 
 
-def rules_panel_view(service: RulesService, guild: Any = None) -> discord.ui.LayoutView:
-    """The published rules panel: one container holding the text and the section buttons."""
-    emojis = resolved_emojis(service, guild)
-    view = discord.ui.LayoutView(timeout=None)
-    children: list[Any] = [
-        discord.ui.TextDisplay(f"# {RULES_TITLE}"),
-        discord.ui.TextDisplay(RULES_INTRO),
-        discord.ui.Separator(),
-    ]
-    for section, label, _fallback, summary in RULES_SECTIONS:
-        heading = f"**{label} {emojis.get(section, '')}**".strip()
-        children.append(
-            discord.ui.Section(
-                discord.ui.TextDisplay(f"{heading}\n{summary}"),
-                accessory=_rules_button(service, section, label),
-            )
-        )
-    # The small SpinBack mark sits inside the footer line as an emoji, not as a big picture beside it.
-    mark = emojis.get("emblem", "")
-    children.append(
-        discord.ui.TextDisplay(f"***{mark} {RULES_FOOTER}***" if mark else f"***{RULES_FOOTER}***")
-    )
-    view.add_item(discord.ui.Container(*children, accent_colour=RULES_COLOUR))
-    return view
-
-
-def _rules_button(service: RulesService, section: str, label: str) -> discord.ui.Button:
-    """A section button inside the panel container."""
-    button = discord.ui.Button(
-        label=label, style=discord.ButtonStyle.secondary, custom_id=rules_custom_id(section)
-    )
-
-    async def callback(interaction: discord.Interaction) -> None:
-        await _show_rules(service, interaction, section)
-
-    button.callback = callback
-    return button
-
-
-async def _respond(interaction: discord.Interaction, *args, **kwargs) -> None:
-    """Answer once, using a follow-up when the handler already deferred."""
-    if interaction.response.is_done():
-        await interaction.followup.send(*args, **kwargs)
-    else:
-        await interaction.response.send_message(*args, **kwargs)
-
-
-async def _delete_previous_panel(database: Any, guild: discord.Guild) -> None:
-    """Remove the panel a previous post left behind, so re-posting replaces it instead of duplicating it."""
-    config = database.config(guild.id)
-    if not config or not config["rules_channel"] or not config["rules_message"]:
-        return
-    channel = guild.get_channel(int(config["rules_channel"]))
-    if channel is None or not hasattr(channel, "fetch_message"):
-        return
-    try:
-        message = await channel.fetch_message(int(config["rules_message"]))
-    except (discord.Forbidden, discord.HTTPException, discord.NotFound):
-        log.info("Could not find the previous rules panel in guild %s", guild.id, exc_info=True)
-        return
-    try:
-        await message.delete()
-    except (discord.Forbidden, discord.HTTPException, discord.NotFound):
-        log.info("Could not remove the previous rules panel in guild %s", guild.id, exc_info=True)
-
-
-async def _show_rules(service: RulesService, interaction: discord.Interaction, section: str) -> None:
-    """Open one set of rules privately for the member who pressed its button."""
-    if interaction.guild is None:
-        return await _respond(interaction, "❌ The rules only open inside the server.", ephemeral=True)
-    body, updated_at = service.text_with_meta(interaction.guild.id, section)
-    body = link_channels(body, interaction.guild)
-    emoji = resolved_emojis(service, interaction.guild).get(section)
-    extra: dict[str, Any] = {}
-    if section == "store":
-        extra["view"] = store_links_view()
-    await _respond(
-        interaction, embed=rules_section_embed(section, body, updated_at, emoji), ephemeral=True, **extra
-    )
-
-
-def store_links_view(website: str = WEBSITE_URL) -> discord.ui.View:
-    """Link buttons under the Store rules: the store itself, the Terms of Service and the Privacy Policy."""
-    view = discord.ui.View(timeout=None)
-    for label, icon, path in STORE_LINKS:
-        view.add_item(discord.ui.Button(label=label, emoji=icon, url=website + path))
-    return view
-
-
-class RulesEditModal(discord.ui.Modal):
-    """Replace one section of the server rules."""
-
-    def __init__(self, service: RulesService, section: str):
-        _key, label, emoji, _summary = rules_section_meta(section)
-        super().__init__(title=f"Edit {label} rules", timeout=900.0)
-        self.service = service
-        self.section = section
-        self.body = discord.ui.TextInput(
-            label=f"{label} {emoji} rules".strip(),
-            style=discord.TextStyle.paragraph,
-            placeholder="Write the rules here — one rule per line reads best.",
-            max_length=MAX_RULE_CHARS,
-            required=True,
-        )
-        self.icon = discord.ui.TextInput(
-            label=f"{label} icon (optional)",
-            placeholder="A server emoji like <:discord:1234567890>. Leave blank to keep the current one.",
-            max_length=120,
-            required=False,
-        )
-        self.emblem = discord.ui.TextInput(
-            label="Footer logo (optional)",
-            placeholder="A server emoji for the panel footer. Leave blank to keep the current one.",
-            max_length=120,
-            required=False,
-        )
-        self.add_item(self.body)
-        self.add_item(self.icon)
-        self.add_item(self.emblem)
-
-    def with_current_text(self, current: str) -> RulesEditModal:
-        """Prefill the box with the text staff are about to replace."""
-        self.body.default = (current or "")[:MAX_RULE_CHARS]
-        return self
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        await self.service.save(
-            interaction,
-            self.section,
-            str(self.body.value),
-            icon=str(self.icon.value or ""),
-            emblem=str(self.emblem.value or ""),
-        )
+# ---------------------------------------------------------------- what is kept
 
 
 class RulesService:
-    """Read, edit, and publish the server's rules panel."""
+    """The text of every set of rules, and the icons on the panel."""
 
     def __init__(self, database: Any) -> None:
         self.database = database
 
     def text(self, guild_id: int, section: str) -> str:
-        key = guild_section_key(section)
-        stored = self.database.rule_text(guild_id, key) if guild_id else None
-        return stored or RULES_DEFAULTS.get(key, "")
+        return self.text_with_meta(guild_id, section)[0]
 
     def text_with_meta(self, guild_id: int, section: str) -> tuple[str, str | None]:
-        key = guild_section_key(section)
-        stored = self.database.rule_row(guild_id, key) if guild_id else None
-        if stored:
-            return str(stored["body"]), str(stored["updated_at"])
-        return RULES_DEFAULTS.get(key, ""), None
+        """The text and when staff changed it last; None for the text that comes with the bot."""
+        key = section_of(section)[0]
+        row = self.database.rule_row(guild_id, key) if guild_id else None
+        return (str(row["body"]), str(row["updated_at"])) if row else (RULES_DEFAULTS.get(key, ""), None)
+
+    def write(self, guild_id: int, section: str, body: str | None, actor_id: int) -> str | None:
+        """Changes a set; None brings back the text that comes with the bot. Gives back what the server had before (None
+        for the bot's text), for Undo. The old text is kept in the audit log too."""
+        key = section_of(section)[0]
+        old = self.database.rule_text(guild_id, key)
+        if body is None:
+            self.database.forget_rule_text(guild_id, key)
+        else:
+            self.database.set_rule_text(guild_id, key, body[:MAX_RULE_CHARS], actor_id, utcnow().isoformat())
+        before = json.dumps({"section": key, "old": old or RULES_DEFAULTS.get(key, "")})
+        self.database.audit(guild_id, None, actor_id, "rules_changed", before)
+        return old
 
     def apply_updates(self, guild_id: int) -> list[str]:
         """Switch one server to newly written built-in rules, once each. Returns the sections replaced."""
@@ -262,98 +128,273 @@ class RulesService:
             )
         return replaced
 
-    def emoji_overrides(self, guild_id: int | None) -> dict[str, str]:
-        """Stored panel icon overrides for one guild."""
-        return self.database.rules_emojis(guild_id) if guild_id else {}
+    def icons(self, guild: Any = None) -> dict[str, str]:
+        """The icons on the panel: what staff picked, then the server's own emoji, then the bot's."""
+        own = self.database.rules_emojis(guild.id) if guild is not None else {}
+        found = {
+            key: own.get(key)
+            or server_emoji(guild, RULES_EMOJI_NAMES.get(key, ()))
+            or emblem.current(SECTION_APP_EMOJIS.get(key, ""))
+            or usual
+            for key, _name, usual, _about in RULES_SECTIONS
+        }
+        found["emblem"] = own.get("emblem") or server_emoji(guild, RULES_EMBLEM_NAMES) or emblem.current()
+        return found
 
-    def panel(self, guild: Any = None) -> discord.ui.LayoutView:
-        """A fresh panel view; callbacks stay valid across restarts."""
-        return rules_panel_view(self, guild)
 
-    async def post(self, interaction: discord.Interaction, channel: discord.TextChannel) -> None:
-        guild = interaction.guild
-        if guild is None:
-            return await interaction.response.send_message(
-                "❌ Post the rules inside a server.", ephemeral=True
-            )
-        await interaction.response.defer(ephemeral=True)
-        await _delete_previous_panel(self.database, guild)
-        try:
-            message = await channel.send(view=self.panel(guild))
-        except discord.Forbidden:
-            return await interaction.followup.send(
-                f"❌ I cannot post in {channel.mention}. Check View Channel and Send Messages, then try again.",
-                ephemeral=True,
-            )
-        except discord.HTTPException:
-            log.exception("Posting the rules panel failed for guild %s", guild.id)
-            return await interaction.followup.send(
-                "❌ Discord refused that post. Please try again shortly.", ephemeral=True
-            )
-        self.database.set_rules_panel(guild.id, channel.id, message.id)
-        await interaction.followup.send(
-            "✅ Rules posted in "
-            f"{channel.mention} — the buttons sit inside the panel, on the right of each rule set. "
-            "Posting again replaces this panel, and /rules edit changes the text later.",
-            ephemeral=True,
+# ---------------------------------------------------------------- what players see
+
+
+def panel(service: RulesService, guild: Any = None) -> kit.Card:
+    """The panel for everyone. Without a server it is the one that listens for presses after a restart."""
+    icons = service.icons(guild)
+
+    def opens(section: str) -> Any:
+        async def pressed(interaction: Any) -> None:
+            if interaction.guild is None:
+                raise Refused("Only on the server", "The rules open on the server itself.")
+            await RuleBook(service, interaction.guild, section).show(interaction)
+
+        return pressed
+
+    return kit.Card(
+        kit.banner("rules", "## 📜 SpinBack rules", plain=True),
+        RULES_INTRO,
+        kit.divider(),
+        [
+            kit.setting(f"{name} {icons[key]}", about, kit.button(name, opens(key), id=rules_custom_id(key)))
+            for key, name, _usual, about in RULES_SECTIONS
+        ],
+        kit.divider(),
+        # The small SpinBack mark sits inside the last line as an emoji, not as a big picture beside it.
+        f"***{icons['emblem']} {RULES_FOOTER}***".replace("*** ", "***", 1),
+        colour=SKY,
+        timeout=None,
+        signed=False,
+    )
+
+
+def reading(service: RulesService, guild: Any, section: str, number: int, turn: Turn) -> list[Any]:
+    """One page of one set. `turn` makes the buttons to the next page and to the other sets."""
+    key = section_of(section)[0]
+    body, changed = service.text_with_meta(guild.id, key)
+    found = pages(link_channels(body, guild))
+    number = max(0, min(number, len(found) - 1))
+    when = parse_time(changed)
+    return [
+        found[number],
+        kit.divider(),
+        [
+            kit.row(
+                kit.button("Previous", turn(key, number - 1), off=number == 0, emoji="◀️"),
+                kit.button("Next", turn(key, number + 1), off=number == len(found) - 1, emoji="▶️"),
+            ),
+            f"-# Page {number + 1} of {len(found)}",
+        ]
+        if len(found) > 1
+        else None,
+        kit.row(*(kit.link(name, WEBSITE_URL + path, icon) for name, icon, path in STORE_LINKS))
+        if key == "store"
+        else None,
+        f"-# Changed {kit.when(when)}" if when else None,
+    ]
+
+
+def tabs(section: str, turn: Turn) -> list[kit.Button]:
+    """A button for every set; the open one is blue."""
+    return [
+        kit.button(name, turn(key, 0), style="blue" if key == section else "grey")
+        for key, name, _usual, _about in RULES_SECTIONS
+    ]
+
+
+def heading(section: str) -> str:
+    _key, name, usual, _about = section_of(section)
+    return f"## {usual} {name} rules"
+
+
+class RuleBook(Panel):
+    """What a press on the panel opens: one set, with the others a press away."""
+
+    def __init__(self, service: RulesService, guild: Any, section: str) -> None:
+        self.service, self.guild, self.section, self.number = service, guild, section, 0
+        super().__init__()
+
+    def _turn(self, section: str, number: int) -> Any:
+        async def pressed(interaction: Any) -> None:
+            self.section, self.number = section, number
+            await self.show(interaction)
+
+        return pressed
+
+    def home(self) -> kit.Card:
+        return self.card(
+            heading(self.section),
+            reading(self.service, self.guild, self.section, self.number, self._turn),
+            kit.row(*tabs(self.section, self._turn)),
+            colour=SKY,
         )
 
-    async def refresh_panel(self, guild: discord.Guild) -> bool:
-        """Refresh the posted panel after an edit so members always read the current text."""
-        config = self.database.config(guild.id)
-        if not config or not config["rules_channel"] or not config["rules_message"]:
-            return False
-        channel = guild.get_channel(int(config["rules_channel"]))
-        if channel is None or not hasattr(channel, "fetch_message"):
-            return False
-        try:
-            message = await channel.fetch_message(int(config["rules_message"]))
-            # attachments=[] drops the big logo picture older panels carried.
-            await message.edit(view=self.panel(guild), attachments=[])
-        except (discord.Forbidden, discord.HTTPException, discord.NotFound):
-            log.info("Could not refresh the rules panel in guild %s", guild.id, exc_info=True)
-            return False
-        return True
 
-    async def save(
-        self,
-        interaction: discord.Interaction,
-        section: str,
-        body: str,
-        icon: str | None = None,
-        emblem: str | None = None,
-    ) -> None:
-        guild = interaction.guild
-        if guild is None:
-            return await interaction.response.send_message(
-                "❌ Edit the rules inside a server.", ephemeral=True
-            )
-        text = (body or "").strip()
-        if len(text) < MIN_RULE_CHARS:
-            return await interaction.response.send_message(
-                f"❌ That is too short to be a rule set — write at least {MIN_RULE_CHARS} characters.",
-                ephemeral=True,
-            )
-        key = guild_section_key(section)
-        _k, label, emoji, _summary = rules_section_meta(key)
-        self.database.set_rule_text(
-            guild.id, key, text[:MAX_RULE_CHARS], interaction.user.id, utcnow().isoformat()
+# ---------------------------------------------------------------- the staff side
+
+
+def adopt(database: Any) -> None:
+    """Panels from before the bot kept all of them in one place (community/posted.py)."""
+    with database.connect() as db:
+        db.execute(
+            "INSERT OR IGNORE INTO community_panels(guild_id, panel, channel_id, message_id) "
+            "SELECT guild_id, 'rules', rules_channel, rules_message FROM guild_config "
+            "WHERE rules_channel IS NOT NULL AND rules_message IS NOT NULL"
         )
-        icons: dict[str, str] = {}
-        if (icon or "").strip():
-            icons[key] = str(icon).strip()
-        if (emblem or "").strip():
-            icons["emblem"] = str(emblem).strip()
-        if icons:
-            self.database.set_rules_emojis(guild.id, **icons)
-        refreshed = await self.refresh_panel(guild)
-        note = (
-            "The posted rules panel was updated for everyone."
-            if refreshed
-            else "No rules panel is posted yet — publish it with /rules post."
+
+
+_EMOJI = re.compile(r"<a?:\w{2,32}:\d{15,21}>|[^\w\s<>]{1,12}")
+
+
+def _icon(typed: str) -> str:
+    typed = typed.strip()
+    if typed and not _EMOJI.fullmatch(typed):
+        raise Refused(
+            f"{kit.code(kit.clip(typed, 40))} isn't an emoji",
+            "Type `\\` and then the emoji in any channel, send it, and copy what comes out: `<:name:123>`.",
         )
-        changed = " The panel icon was updated too." if icons else ""
-        await interaction.response.send_message(
-            f"✅ Saved the {label} {emoji} rules.{changed} {note}",
-            ephemeral=True,
+    return typed
+
+
+class RulesPages(posted.PostedPages):
+    """/rules: where the panel is, and every set with its text."""
+
+    def __init__(self, bot: Any, guild: Any) -> None:
+        self.bot, self.guild = bot, guild
+        self.section, self.number = RULES_SECTIONS[0][0], 0
+        self.before: tuple[str, str | None] | None = None  # the set changed last, and what it said
+        super().__init__()
+
+    def drawn(self, _name: str) -> kit.Card:
+        return panel(self.bot.rules, self.guild)
+
+    def home(self) -> kit.Card:
+        return self.card(
+            "## 📜 The rules panel",
+            "It has a button for every set of rules. Whoever presses one reads it in private.",
+            kit.divider(),
+            self.where_it_is("rules"),
+            kit.divider(),
+            [
+                kit.setting(name, self._about(key), kit.button("Open", self._turn(key, 0)))
+                for key, name, _usual, _about in RULES_SECTIONS
+            ],
+            kit.divider(),
+            kit.row(
+                kit.button("Icons", self.ask(self._icon_form), emoji="🎨"),
+                self.down_button("rules", self.home),
+            ),
+        )
+
+    def _about(self, section: str) -> str:
+        body, changed = self.bot.rules.text_with_meta(self.guild.id, section)
+        rules = len(re.findall(r"^\W*\d+[.)]", body, re.M))
+        when = parse_time(changed)
+        return f"{kit.plural(rules, 'rule') if rules else 'Your own text'}, " + (
+            f"changed {kit.when(when)}" if when else "the text that came with the bot"
+        )
+
+    def _turn(self, section: str, number: int) -> Any:
+        async def pressed(interaction: Any) -> None:
+            self.section, self.number = section, number
+            await self.show(interaction, self.look)
+
+        return pressed
+
+    def look(self) -> kit.Card:
+        """One set as players read it, and the buttons to change it."""
+        service, key = self.bot.rules, self.section
+        own = service.text_with_meta(self.guild.id, key)[1] is not None
+        return self.card(
+            heading(key),
+            reading(service, self.guild, key, self.number, self._turn),
+            kit.row(
+                kit.button("Edit", self.ask(self._text_form), style="blue", emoji="✏️"),
+                kit.button("Undo", self.do(self._undo), emoji="↩️")
+                if self.before and self.before[0] == key
+                else None,
+                kit.button(
+                    "Use the bot's text",
+                    self.sure(
+                        "Use the text that came with the bot?",
+                        "Your own text goes. You can still press **Undo** right after.",
+                        "Use the bot's text",
+                        self._usual,
+                    ),
+                )
+                if own
+                else None,
+                self.back_button(),
+            ),
+        )
+
+    def _text_form(self) -> kit.Form:
+        name = section_of(self.section)[1]
+
+        async def save(interaction: Any, given: dict[str, Any]) -> str:
+            text = given["text"].strip()
+            if len(text) < MIN_RULE_CHARS:
+                raise Refused("That's too short", f"Write at least {MIN_RULE_CHARS} letters.")
+            self._write(interaction, text)
+            return kit.done("Saved", "Players read the new text from now on.")
+
+        return kit.Form(
+            f"{name} rules",
+            self.do(save),
+            timeout=1800,
+            text=kit.field(
+                "The rules",
+                "**1. Respect others**",
+                value=self.bot.rules.text(self.guild.id, self.section),
+                long=True,
+                most=MAX_RULE_CHARS,
+                about="**two stars** make a heading, a line that starts with - is a point.",
+            ),
+        )
+
+    def _write(self, interaction: Any, text: str | None) -> None:
+        old = self.bot.rules.write(self.guild.id, self.section, text, interaction.user.id)
+        self.before, self.number = (self.section, old), 0
+
+    async def _usual(self, interaction: Any) -> str:
+        self._write(interaction, None)
+        return kit.done("Changed back", "This is the text that came with the bot.")
+
+    async def _undo(self, interaction: Any) -> str:
+        section, text = self.before or (self.section, None)
+        self.bot.rules.write(self.guild.id, section, text, interaction.user.id)
+        self.before = None
+        return kit.done("Undone")
+
+    def _icon_form(self) -> kit.Form:
+        own = self.bot.database.rules_emojis(self.guild.id)
+        names = {key: name for key, name, _usual, _about in RULES_SECTIONS} | {"emblem": "Small logo"}
+
+        async def save(_interaction: Any, given: dict[str, Any]) -> str:
+            self.bot.database.set_rules_emojis(
+                self.guild.id, **{key: _icon(typed) for key, typed in given.items()}
+            )
+            self.fresh("rules")
+            return kit.done("Saved", "The posted panel follows in a moment.")
+
+        return kit.Form(
+            "Icons on the rules panel",
+            self.do(save, self.home),
+            **{
+                key: kit.field(
+                    name,
+                    "An emoji, for example <:name:1234567890>",
+                    value=own.get(key, ""),
+                    needed=False,
+                    most=120,
+                    about="Leave it empty for the usual one.",
+                )
+                for key, name in names.items()
+            },
         )

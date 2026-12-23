@@ -21,15 +21,14 @@ RULES_INTRO = (
     "offering you the best competitive server."
 )
 
-RULES_TITLE = "SpinBack Rules ✅"
 RULES_FOOTER = "Powered by SpinBack"
 
 RULES_SECTIONS: tuple[tuple[str, str, str, str], ...] = (
-    ("discord", "Discord", "💬", "All discord related rules."),
+    ("discord", "Discord", "💬", "All Discord related rules."),
     ("game", "Game", "🎮", "General in-game rules."),
     ("store", "Store", "💎", "Official store rules."),
 )
-"""Section key, button/label text, fallback emoji, and the one-line summary on the panel."""
+"""Every set of rules: its key, its name, its usual icon and the line about it on the panel."""
 
 RULES_EMOJI_NAMES: dict[str, tuple[str, ...]] = {
     "discord": ("discord", "discordlogo", "discord_logo"),

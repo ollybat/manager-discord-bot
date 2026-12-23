@@ -57,9 +57,11 @@ def labels(card: discord.ui.LayoutView) -> list[str]:
     return [str(item.label) for item in items(card)]
 
 
-def button(card: discord.ui.LayoutView, label: str) -> discord.ui.Button:
-    """The one button with these words on it."""
+def button(card: discord.ui.LayoutView, label: str, number: int | None = None) -> discord.ui.Button:
+    """The one button with these words on it, or the `number`th of several, counted from the top."""
     found = [item for item in items(card) if item.label == label]
+    if number is not None:
+        return found[number]
     assert len(found) == 1, f"{len(found)} buttons say {label!r}; there are {labels(card)}"
     return found[0]
 
@@ -80,9 +82,9 @@ async def run(owner: Any, item: Any, interaction: Any, work: Any) -> Any:
     return interaction
 
 
-async def press(card: discord.ui.LayoutView, label: str, interaction: Any) -> Any:
+async def press(card: discord.ui.LayoutView, label: str, interaction: Any, number: int | None = None) -> Any:
     """Press a button the way Discord does: first the card's own check, then the button."""
-    item = button(card, label)
+    item = button(card, label, number)
     if item.disabled:
         return interaction
     return await run(card, item, interaction, item.callback)
@@ -199,6 +201,11 @@ class Press:
     def answers(self) -> list[dict]:
         """Everything they got to see, in order."""
         return [*self.response.sent, *self.response.edits, *self.followups]
+
+    @property
+    def card(self) -> Any:
+        """The card they see now."""
+        return self.answers[-1]["view"]
 
     def words(self) -> str:
         return "\n".join(words(answer) for answer in self.answers)

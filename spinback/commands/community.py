@@ -9,7 +9,6 @@ from __future__ import annotations
 import discord
 from discord import app_commands
 
-from spinback.brand.identity import RULES_SECTIONS
 from spinback.client import bot
 from spinback.commands.access import admin, is_admin, staff
 from spinback.community.account import show_account
@@ -17,11 +16,13 @@ from spinback.community.bounties import Bounties
 from spinback.community.clan_offers import OfferPages
 from spinback.community.giveaways import register_giveaway_commands
 from spinback.community.links import LinkPanels
-from spinback.community.rules import RulesEditModal
+from spinback.community.rules import RulesPages
+from spinback.community.rules import panel as rules_panel
 from spinback.community.suggestions import (
     SuggestionModal,
     suggestion_line,
 )
+from spinback.ui import kit
 from spinback.ui.embeds import embed
 
 giveaway_group = app_commands.Group(name="giveaway", description="Run giveaways")
@@ -219,41 +220,25 @@ async def suggestion_config(i: discord.Interaction, channel: discord.TextChannel
     )
 
 
-# --- Rules panel (SpinBack branding) -----------------------------------------
-rules_group = app_commands.Group(name="rules", description="Post and edit the rules panel")
+# --- The rules ---------------------------------------------------------------
+rules_group = app_commands.Group(name="rules", description="The rules panel and its texts", guild_only=True)
 bot.tree.add_command(rules_group)
 
 
-@rules_group.command(name="post", description="Post the rules panel")
-@app_commands.default_permissions(manage_guild=True)
+@rules_group.command(name="post", description="Put the rules panel in a channel, or move it")
 @admin()
-@app_commands.guild_only()
-@app_commands.describe(channel="Text channel that should hold the rules panel")
-async def rules_post(i: discord.Interaction, channel: discord.TextChannel):
-    await bot.rules.post(i, channel)
+async def rules_post(i: discord.Interaction):
+    await RulesPages(bot, i.guild).show(i)
 
 
-@rules_group.command(name="edit", description="Rewrite one rules section")
-@app_commands.default_permissions(manage_guild=True)
+@rules_group.command(name="edit", description="Read and change the rules")
 @admin()
-@app_commands.guild_only()
-@app_commands.describe(section="Which set of rules to rewrite")
-@app_commands.choices(
-    section=[
-        app_commands.Choice(name=f"{label} {emoji}".strip(), value=key)
-        for key, label, emoji, _summary in RULES_SECTIONS
-    ]
-)
-async def rules_edit(i: discord.Interaction, section: app_commands.Choice[str]):
-    if not i.guild:
-        return await i.response.send_message("❌ Edit the rules inside a server.", ephemeral=True)
-    current = bot.rules.text(i.guild.id, section.value)
-    await i.response.send_modal(RulesEditModal(bot.rules, section.value).with_current_text(current))
+async def rules_edit(i: discord.Interaction):
+    pages = RulesPages(bot, i.guild)
+    await pages.show(i, pages.look)
 
 
-@rules_group.command(name="preview", description="Preview the rules panel privately")
-@app_commands.default_permissions(manage_guild=True)
+@rules_group.command(name="preview", description="See the rules panel the way players do")
 @admin()
-@app_commands.guild_only()
 async def rules_preview(i: discord.Interaction):
-    await i.response.send_message(view=bot.rules.panel(i.guild), ephemeral=True)
+    await kit.answer(i, rules_panel(bot.rules, i.guild))

@@ -25,6 +25,7 @@ from spinback.commands import (
     tickets,
 )
 from spinback.commands.guides import PREFIX_COMMANDS
+from spinback.community import start as community_panels
 from spinback.community.welcomer import send_welcome
 from spinback.core import snapshots
 from spinback.core.utils import (
@@ -66,13 +67,13 @@ async def on_ready():
     await bot.clear_stale_guild_command_copies()
     if "rules" not in _ready_once:
         # Once per start: the bot's own icons (only the first start ever puts them on Discord), newly written rules,
-        # then every posted rules panel again.
+        # then the posted panels again, so that they show both.
         _ready_once.add("rules")
         await emblem.ensure(bot)
         await icons.ensure(bot)
         for guild in bot.guilds:
             bot.rules.apply_updates(guild.id)
-            await bot.rules.refresh_panel(guild)
+        await community_panels.refresh(bot)
 
 
 @bot.event
