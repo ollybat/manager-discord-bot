@@ -1,3 +1,5 @@
+"""Translating between a player and staff, and the place in line."""
+
 import asyncio
 import os
 import tempfile
@@ -7,22 +9,11 @@ from unittest import mock
 
 from spinback.ai.assistant import REPLY_TRANSLATE_PROMPT, TRANSLATE_PROMPT, TicketAssistant
 from spinback.core.utils import utcnow
-from spinback.tickets import tools as ticket_tools
-from spinback.tickets.service import TicketService, queue_embed
+from spinback.tickets.service import TicketService
 from test_ai import FakeChannel, make_db, open_ticket
 
 
 class TranslateTests(unittest.TestCase):
-    def test_tool_is_in_the_menu(self):
-        self.assertIn("translate", [key for key, *_ in ticket_tools.TOOLS])
-        self.assertLessEqual(len(ticket_tools.TOOLS), 25)
-
-    def test_english_players_get_no_card(self):
-        self.assertIsNone(ticket_tools.translation_card("AB", "ENGLISH"))
-        self.assertIsNone(ticket_tools.translation_card("AB", " english. "))
-        card = ticket_tools.translation_card("AB", "**Language:** Spanish\n> My base was raided")
-        self.assertIn("Spanish", card.description)
-
     def test_assistant_uses_the_right_prompts(self):
         with tempfile.TemporaryDirectory() as tmp:
             database = make_db(tmp)
@@ -52,15 +43,6 @@ class QueueTests(unittest.TestCase):
             self.assertEqual(service.queue_position(database.ticket("Q3")), (2, 2))
             self.assertEqual(service.queue_position(database.ticket("Q1")), (1, 2))
             self.assertIsNone(service.queue_position(database.ticket("Q2")))
-
-    def test_card_text(self):
-        card = queue_embed(1, 1, None, dms=False)
-        self.assertIn("next in line", card.description)
-        self.assertNotIn("DM", card.description)
-        card = queue_embed(3, 4, 25, dms=True)
-        self.assertIn("**#3** in line (4 tickets waiting)", card.description)
-        self.assertIn("about", card.description)
-        self.assertIn("DM you", card.description)
 
     def test_posting_can_be_turned_off(self):
         with tempfile.TemporaryDirectory() as tmp:

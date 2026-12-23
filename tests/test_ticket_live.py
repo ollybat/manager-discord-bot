@@ -1,10 +1,12 @@
 """Opening a ticket and the card on top of it (spinback/tickets/service.py and live.py)."""
 
 import io
+import os
 import tempfile
 import unittest
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest import mock
 
 import discord
 
@@ -89,11 +91,19 @@ class OpeningTests(TicketCase):
 
     async def test_whoever_is_on_duty_is_called_instead_of_everyone(self):
         duty.toggle(self.db, self.server.id, self.server.moderator.id)
+        duty.toggle(self.db, self.server.id, 404)  # left the server
         _press, channel = await self.open()
         self.assertIn("asked <@50>", channel.words())
         allowed = channel.messages[0].sent["allowed_mentions"]
         self.assertEqual({user.id for user in allowed.users}, {7, 50})
         self.assertFalse(allowed.roles)
+
+    async def test_everyone_can_be_called_while_somebody_is_on_duty(self):
+        duty.toggle(self.db, self.server.id, self.server.moderator.id)
+        with mock.patch.dict(os.environ, {"DUTY_PINGS": "0"}):
+            _press, channel = await self.open()
+        self.assertNotIn("<@50>", channel.words())
+        self.assertTrue(channel.messages[0].sent["allowed_mentions"].roles)
 
     async def test_the_place_in_line_follows_when_there_is_no_ai(self):
         _press, channel = await self.open()

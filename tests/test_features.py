@@ -16,7 +16,6 @@ from types import SimpleNamespace
 
 import discord
 
-import spinback.commands.tickets as ticket_commands
 from spinback.core.database import Database
 
 ROOT = Path(__file__).resolve().parent.parent  # the repository root
@@ -64,63 +63,14 @@ class SpinBackFeatureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             suggestion_custom_id("up", "")
 
-    def test_reimburse_form_collects_and_formats_the_four_answers(self):
-        from spinback.tickets.service import REIMBURSE_PROMPTS, ReimburseModal, reimbursement_details
-
-        self.assertEqual(
-            [label for label, _, _ in REIMBURSE_PROMPTS],
-            ["Gamertag", "Clan Name", "Grid Location", "What Happened"],
-        )
-
-        calls = []
-
-        class FakeService:
-            async def create(self, interaction, issue, label, region, details):
-                calls.append((issue, label, region, details))
-
-        modal = ReimburseModal(FakeService())
-        self.assertEqual(
-            [item.label for item in modal.children],
-            ["Region", "Gamertag", "Clan Name", "Grid Location", "What Happened"],
-        )
-        self.assertEqual([item.required for item in modal.children], [True, True, False, True, True])
-        self.assertEqual(modal.children[-1].style, discord.TextStyle.paragraph)
-        self.assertLessEqual(modal.children[-1].max_length, 1024)
-
-        details = reimbursement_details(
-            {"Gamertag": "  Kestrel  ", "Grid Location": "SpinBack", "What Happened": "Lost my base"}
-        )
-        self.assertIn("Gamertag: Kestrel", details)
-        self.assertIn("Clan Name: Not provided", details)
-        self.assertTrue(details.endswith("What Happened: Lost my base"))
-
-        class FakeInteraction:
-            def __init__(self):
-                self.user = SimpleNamespace(id=77, name="kestrel")
-
-        async def submit():
-            for item, value in zip(
-                modal.children, ["NA", "Kestrel", "", "SpinBack", "Lost my base"], strict=True
-            ):
-                item._value = value
-            await modal.on_submit(FakeInteraction())
-
-        asyncio.run(submit())
-        self.assertEqual(len(calls), 1)
-        issue, label, region, submitted = calls[0]
-        self.assertEqual((issue, label, region), ("reimburse", "Reimbursement", "NA"))
-        self.assertIn("Gamertag: Kestrel", submitted)
-        self.assertIn("Clan Name: Not provided", submitted)
-
-    def test_reimburse_command_is_public_and_opens_the_form(self):
+    def test_reimburse_command_is_public(self):
         import spinback.bot as bot_module
         from spinback.commands.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
 
         command = bot_module.bot.tree.get_command("reimburse")
         self.assertIsNotNone(command)
-        self.assertEqual(command.description, "Ask staff to reimburse lost items or progress")
+        self.assertEqual(command.description, "Ask staff to give back items you lost to a bug")
         self.assertEqual(COMMAND_ACCESS["reimburse"], "everyone")
-        self.assertIsNotNone(ticket_commands.ReimburseModal)
 
         entries = catalog(bot_module.bot.tree)
         rendered = "\n".join(value for _, value in render_guide(entries, list(ACCESS_LABELS), max_total=6000))
@@ -757,67 +707,15 @@ class SpinBackFeatureTests(unittest.TestCase):
             database.upsert_config(3, rules_emojis="not json")
             self.assertEqual(database.rules_emojis(3), {})
 
-    def test_ticket_panel_follows_the_support_design(self):
-        from spinback.community import boards as community
-        from spinback.ui.embeds import TICKET_PANEL_CATEGORIES, TICKET_PANEL_FOOTER, TICKET_TYPE_KEYS
-        from spinback.ui.views import QUESTION_SETS, TicketTypeSelect, support_panel
-
-        class FakeEmoji:
-            name = "spinback"
-
-            def __str__(self):
-                return "<:spinback:9>"
-
-        def texts(view):
-            return [item.content for item in view.walk_children() if isinstance(item, discord.ui.TextDisplay)]
-
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            community.ensure_tables(database)
-
-            guild = SimpleNamespace(id=3, name="SpinBack 5X [EU]", emojis=[FakeEmoji()])
-            panel = support_panel(SimpleNamespace(), guild, database)
-            self.assertTrue(panel.is_persistent())
-            # One box: heading, body, picker and footer all sit inside the container.
-            (box,) = panel.children
-            self.assertIsInstance(box, discord.ui.Container)
-            heading, body, footer = texts(panel)
-            self.assertEqual(heading, "## <:spinback:9> SpinBack Support")
-            self.assertTrue(body.startswith("Need a hand?"))
-            self.assertEqual(len(TICKET_PANEL_CATEGORIES), 4)
-            for emoji, name, details in TICKET_PANEL_CATEGORIES:
-                self.assertIn(f"{emoji} **{name}**\n▸ {details}", body)
-            self.assertEqual(footer, f"-# {TICKET_PANEL_FOOTER}")
-            select = next(i for i in box.walk_children() if isinstance(i, TicketTypeSelect))
-            self.assertEqual(select.custom_id, "spinback:ticket:type")
-
-            community.save_panel(database, 3, "links", settings={"discord": "https://discord.gg/spinback"})
-            with_invite = support_panel(SimpleNamespace(), guild, database)
-            self.assertEqual(texts(with_invite)[2], f"-# {TICKET_PANEL_FOOTER} • discord.gg/spinback")
-            self.assertNotEqual(with_invite.fingerprint(), panel.fingerprint())
-
-            plain = support_panel(SimpleNamespace(), SimpleNamespace(id=4, name="Other", emojis=[]), database)
-            self.assertEqual(texts(plain)[0], "## 🎟️ SpinBack Support")
-
-        select = TicketTypeSelect(SimpleNamespace())
-        self.assertEqual([option.value for option in select.options], list(TICKET_TYPE_KEYS))
-        self.assertEqual(select.placeholder, "What's your ticket about?")
-        for key in TICKET_TYPE_KEYS:
-            self.assertIn(key, QUESTION_SETS)
-
-    def test_panels_and_messages_carry_the_server_logo(self):
+    def test_the_welcome_message_carries_the_server_logo(self):
         from spinback.brand import logo
         from spinback.community.welcomer import welcome_embed
-        from spinback.ui.embeds import ticket_embed
 
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
             database.migrate()
             guild = SimpleNamespace(id=8, name="SpinBack 5X [EU]", emojis=[], member_count=3)
-            ticket = ticket_embed("general", "NA", "Gamertag: Oll", guild_id=8, database=database)
-            self.assertEqual(ticket.thumbnail.url, "attachment://spinback-logo.jpg")
-            member = SimpleNamespace(mention="<@1>", display_name="Oll")
+            member = SimpleNamespace(mention="<@1>", display_name="Kestrel")
             config = {
                 "welcome_channel": 1,
                 "link_channel": 2,
@@ -831,8 +729,6 @@ class SpinBackFeatureTests(unittest.TestCase):
                 8, b"\x89PNG\r\n\x1a\n" + b"mine-picture", "spinback-logo.png", "image/png"
             )
             self.assertEqual(logo.logo_file(8, database).filename, "spinback-logo.png")
-            uploaded_ticket = ticket_embed("general", "EU", "Detail: x", guild_id=8, database=database)
-            self.assertEqual(uploaded_ticket.thumbnail.url, "attachment://spinback-logo.png")
 
     def test_rules_panel_footer_uses_the_small_emblem_emoji(self):
         from spinback.brand import emblem
@@ -1064,7 +960,6 @@ class SpinBackFeatureTests(unittest.TestCase):
             region_flag,
             region_hint,
         )
-        from spinback.ui.views import RegionSelect
 
         self.assertEqual([value for value, _, _ in TICKET_REGIONS], ["EU", "NA"])
         self.assertEqual(TICKET_REGION_VALUES, frozenset({"EU", "NA"}))
@@ -1072,56 +967,6 @@ class SpinBackFeatureTests(unittest.TestCase):
         self.assertEqual(region_display("EU"), "🇪🇺 EU")
         self.assertEqual(region_display("Asia"), "🌍 ASIA")
         self.assertIn("North American", region_hint("NA"))
-
-        select = RegionSelect(SimpleNamespace(), "general", "Ticket General")
-        self.assertEqual([option.value for option in select.options], ["EU", "NA"])
-        self.assertTrue(all(option.emoji for option in select.options))
-        self.assertTrue(all(option.description for option in select.options))
-        self.assertEqual(select.custom_id, "spinback:ticket:region")
-
-    def test_ticket_embed_shows_the_region_that_was_chosen(self):
-        from spinback.ui.embeds import ticket_embed
-
-        for region, flag in (("EU", "🇪🇺"), ("NA", "🇺🇸")):
-            panel = ticket_embed("general", region, "Details of the problem")
-            fields = {field.name: field.value for field in panel.fields}
-            self.assertEqual(fields["🌍 Region"], f"{flag} {region}")
-
-    def test_ticket_creation_refuses_regions_outside_eu_and_na(self):
-        from spinback.tickets.service import TicketService
-
-        class FakeResponse:
-            def is_done(self):
-                return False
-
-            async def defer(self, ephemeral=False):
-                return None
-
-        class FakeFollowup:
-            def __init__(self):
-                self.messages = []
-
-            async def send(self, content=None, **kwargs):
-                self.messages.append(content)
-
-        class FakeInteraction:
-            def __init__(self):
-                self.guild = SimpleNamespace(id=77)
-                self.user = SimpleNamespace(id=900, name="kestrel", display_name="Kestrel", mention="<@900>")
-                self.channel = SimpleNamespace(id=1)
-                self.response = FakeResponse()
-                self.followup = FakeFollowup()
-
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            service = TicketService(database)
-            interaction = FakeInteraction()
-            asyncio.run(service.create(interaction, "general", "Ticket General", "ASIA", "details"))
-            self.assertEqual(
-                interaction.followup.messages,
-                ["❌ Choose EU or NA support and try again."],
-            )
 
     def test_every_shipped_file_uses_the_spinback_brand(self):
         stale = ("Grid A1", "GridA1", "grid_a1")

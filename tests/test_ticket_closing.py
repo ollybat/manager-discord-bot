@@ -1,6 +1,7 @@
 """Closing a ticket, what the player gets, and the rating (spinback/tickets/closing.py, player_updates.py, rating.py)."""
 
 import asyncio
+import gzip
 import os
 import unittest
 from datetime import timedelta
@@ -10,6 +11,7 @@ import cards
 from spinback.core import background
 from spinback.core.utils import utcnow
 from spinback.tickets import quiet, rating, tools
+from spinback.tickets.closing import transcript_file
 from spinback.tickets.player_updates import AWAY_SECONDS, REPLY_DM_GAP_SECONDS, PlayerUpdates
 from spinback.ui import kit
 from test_ticket_live import refuse
@@ -44,6 +46,16 @@ class ClosingTests(ToolsCase):
             (row["status"], row["closed_by"], row["close_reason"]), ("closed", 50, "Gems given back")
         )
         self.assertTrue(self.channel.deleted)
+
+    def test_a_long_chat_is_packed_when_discord_would_not_take_it(self):
+        self.assertEqual(
+            transcript_file("ticket-1", "hello", limit=1000), ("ticket-1-transcript.txt", b"hello")
+        )
+        words = "player: my base is gone\n" * 5000
+        name, data = transcript_file("ticket-1", words, limit=10_000)
+        self.assertEqual(name, "ticket-1-transcript.txt.gz")
+        self.assertLess(len(data), 10_000)
+        self.assertEqual(gzip.decompress(data).decode(), words)
 
     async def refused(self, words):
         with self.assertRaises(kit.Refused) as no:

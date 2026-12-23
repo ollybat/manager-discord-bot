@@ -52,8 +52,8 @@ class UnclaimedReminderTests(unittest.TestCase):
             service.assistant = SimpleNamespace(enabled_for=lambda g: True, can_reply=lambda r: ai_helping)
         pings = []
 
-        async def notify(guild, channel, ticket_id, notice=""):
-            pings.append(notice)
+        async def notify(_guild, _channel, _ticket_id, title, more="", **_more):
+            pings.append(f"{title}. {more}")
             return True
 
         service.notify_staff = notify
@@ -67,7 +67,7 @@ class UnclaimedReminderTests(unittest.TestCase):
             row = open_ticket(database)
             sent, pings = self.run_reminder(database, row)
             self.assertTrue(sent)
-            self.assertIn("waited 4", pings[0])
+            self.assertIn("It has waited 4", pings[0])
             self.assertEqual(self.run_reminder(database, row)[1], [])  # only once per ticket
 
     def test_no_reminder_while_ai_helps_claimed_or_early(self):

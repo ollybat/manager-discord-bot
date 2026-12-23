@@ -13,6 +13,7 @@ from spinback.ai.assistant import (
     SYSTEM_PROMPT,
     AssistantReply,
     TicketAssistant,
+    explain_api_error,
     polish_reply,
     staff_wants_close,
     wants_close,
@@ -123,6 +124,13 @@ class AnswerTests(AnswerCase):
         self.db.update_ticket("AB12CD34", priority="urgent")
         await self.answer("hi", "OK.", suggested_priority="high")
         self.assertEqual(self.channel.row()["priority"], "urgent")
+
+    def test_a_problem_with_the_ai_service_is_explained_in_plain_words(self):
+        credit = "Your credit balance is too low to access the Anthropic API."
+        self.assertIn("no credits", explain_api_error(400, credit))
+        self.assertIn("ANTHROPIC_API_KEY", explain_api_error(401, "invalid x-api-key"))
+        self.assertIn("AI_MODEL", explain_api_error(404, "model not found"))
+        self.assertIn("resume", explain_api_error(529, "overloaded"))
 
     async def test_when_the_ai_service_is_down_staff_are_called(self):
         from spinback.ai.assistant import AssistantUnavailable

@@ -1,15 +1,11 @@
-import asyncio
 import json
-import os
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest import mock
 
 from spinback.commands.guides import COMMAND_ACCESS, STAFF
 from spinback.staff import duty, leaderboard
-from spinback.tickets.service import TicketService
 from test_ai import make_db, open_ticket
 
 
@@ -47,70 +43,6 @@ class DutyTests(unittest.TestCase):
         self.assertEqual(duty.hours(45), "45m")
         self.assertEqual(duty.hours(120), "2h")
         self.assertEqual(duty.hours(135), "2h 15m")
-
-
-class FakeMember:
-    def __init__(self, user_id):
-        self.id = user_id
-        self.mention = f"<@{user_id}>"
-
-
-class FakeGuild:
-    def __init__(self, members, role_ids=()):
-        self.id = 1
-        self._members = {member.id: member for member in members}
-        self._roles = {role_id: SimpleNamespace(id=role_id, mention=f"<@&{role_id}>") for role_id in role_ids}
-
-    def get_member(self, user_id):
-        return self._members.get(user_id)
-
-    def get_role(self, role_id):
-        return self._roles.get(role_id)
-
-
-class FakeChannel:
-    def __init__(self):
-        self.sent = []
-
-    async def send(self, content=None, **kwargs):
-        self.sent.append((content, kwargs))
-
-
-class DutyPingTests(unittest.TestCase):
-    def ping(self, database, guild):
-        channel = FakeChannel()
-        service = TicketService(database)
-        with mock.patch.object(database, "configured_permission_role_ids", return_value=[500]):
-            sent = asyncio.run(service.notify_staff(guild, channel, "AB12CD34", notice="Needs help"))
-        return sent, channel.sent
-
-    def test_on_duty_staff_are_pinged_instead_of_the_role(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            database = make_db(tmp)
-            duty.toggle(database, 1, 42)
-            duty.toggle(database, 1, 99)  # left the server: not pinged
-            sent, messages = self.ping(database, FakeGuild([FakeMember(42)], role_ids=[500]))
-            self.assertTrue(sent)
-            content, kwargs = messages[0]
-            self.assertIn("<@42>", content)
-            self.assertNotIn("<@&500>", content)
-            self.assertNotIn("<@99>", content)
-            self.assertFalse(kwargs["allowed_mentions"].roles)
-
-    def test_nobody_on_duty_pings_the_role(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            database = make_db(tmp)
-            sent, messages = self.ping(database, FakeGuild([FakeMember(42)], role_ids=[500]))
-            self.assertTrue(sent)
-            self.assertIn("<@&500>", messages[0][0])
-
-    def test_duty_pings_can_be_turned_off(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            database = make_db(tmp)
-            duty.toggle(database, 1, 42)
-            with mock.patch.dict(os.environ, {"DUTY_PINGS": "0"}):
-                _, messages = self.ping(database, FakeGuild([FakeMember(42)], role_ids=[500]))
-            self.assertIn("<@&500>", messages[0][0])
 
 
 class LeaderboardTests(unittest.TestCase):

@@ -960,6 +960,7 @@ def register_community_commands(bot: Any, *, admin: Any, staff: Any) -> ClanOffe
     @bounty_group.command(name="remove", description="Take a bounty off the board")
     @app_commands.default_permissions(manage_messages=True)
     @staff()
+    @app_commands.describe(tag="Which bounty: the clan's tag")
     @app_commands.autocomplete(tag=tag_autocomplete)
     async def bounty_remove(interaction: discord.Interaction, tag: str) -> None:
         row = find_bounty(bot.database, interaction.guild.id, tag)
@@ -1046,6 +1047,12 @@ def register_community_commands(bot: Any, *, admin: Any, staff: Any) -> ClanOffe
     @offers_group.command(name="schedule", description="Set when requests open and close each week (UTC)")
     @app_commands.default_permissions(manage_guild=True)
     @admin()
+    @app_commands.describe(
+        open_day="The day clans can start asking",
+        open_hour="The hour it opens, 0 to 23 (UTC)",
+        close_day="The last day they can ask",
+        close_hour="The hour it closes, 0 to 23 (UTC)",
+    )
     @app_commands.choices(open_day=day_choices, close_day=day_choices)
     async def offers_schedule_cmd(
         interaction: discord.Interaction,

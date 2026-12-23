@@ -3,6 +3,7 @@
 import unittest
 from datetime import timedelta
 
+import cards
 from spinback.core.utils import utcnow
 from spinback.tickets import reply_tracker
 from test_ticket_tools import ToolsCase
@@ -37,7 +38,11 @@ class RoundTests(ToolsCase):
         self.db.set_claim("AB12CD34", 50)
         reply_tracker.player_wrote(self.db, self.row, utcnow() - timedelta(hours=3))
         await self.look()
-        self.assertIn("The player is waiting for you", self.channel.words())
+        await self.look()
+        (message,) = self.channel.messages
+        self.assertIn("The player is waiting for you", cards.words(message.view))
+        self.assertIn("<@50>", cards.words(message.view))
+        self.assertEqual([user.id for user in message.sent["allowed_mentions"].users], [50])
 
     async def test_a_quiet_player_is_asked_and_the_ticket_closes_a_day_later(self):
         self.db.update_ticket("AB12CD34", last_activity_at=self.ago(hours=50), claimed_by=50)

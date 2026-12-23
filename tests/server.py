@@ -66,6 +66,7 @@ class Member(discord.Member):
         self.own_roles = list(roles)
         self.dms: list[Any] = []
         self.dms_closed = False
+        self.may_everything = False  # an Administrator
 
     __hash__ = object.__hash__
     __eq__ = object.__eq__
@@ -77,7 +78,9 @@ class Member(discord.Member):
     )
     display_avatar = property(lambda self: self._user.display_avatar)
     guild_permissions = property(
-        lambda self: ALL if self.id == self.guild.owner_id else discord.Permissions.none()
+        lambda self: (
+            ALL if self.may_everything or self.id == self.guild.owner_id else discord.Permissions.none()
+        )
     )
 
     def __str__(self) -> str:

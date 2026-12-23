@@ -203,6 +203,10 @@ class TicketCommandTests(CommandCase):
         for command in commands.ticket_group.commands:
             self.assertEqual(command.parameters, [], command.name)
 
+    def test_players_see_the_one_command_that_is_for_them(self):
+        shown = [c.name for c in commands.ticket_group.commands if c.default_permissions is None]
+        self.assertEqual(shown, ["requestclose"])
+
     async def test_reimburse_opens_the_form(self):
         self.db.update_ticket("AB12CD34", status="closed")
         press = await self.use(commands.reimburse, by=self.server.player, channel=self.server.support)
