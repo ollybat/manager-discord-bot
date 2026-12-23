@@ -1,12 +1,13 @@
 import asyncio
 import tempfile
 import unittest
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from aiohttp import web
 
 from spinback.ai.assistant import AssistantSettings, TicketAssistant, TicketHistory
-from spinback.core.rce import PlayerProfile, RceLink
+from spinback.core.rce import GameServer, PlayerProfile, RceLink
 from test_ai import make_db, open_ticket
 
 KEY = "k" * 32
@@ -20,9 +21,9 @@ LINKED = {
 }
 
 
-async def run_with_server(handler, body):
+async def run_with_server(handler, body, path="/internal/player"):
     app = web.Application()
-    app.router.add_get("/internal/player", handler)
+    app.router.add_get(path, handler)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -32,6 +33,58 @@ async def run_with_server(handler, body):
         return await body(f"http://127.0.0.1:{port}")
     finally:
         await runner.cleanup()
+
+
+class GameServerTests(unittest.TestCase):
+    """Is the game server up, and what does the game bot know about it?"""
+
+    ANSWER = {
+        "reachable": True,
+        "playersOnline": 37,
+        "slots": 100,
+        "queued": 4,
+        "name": "SpinBack 6X",
+        "nextWipe": "2026-12-25T20:00:00.000Z",
+    }
+
+    def test_everything_it_says(self):
+        server = GameServer.from_json(self.ANSWER)
+        self.assertTrue(server.up)
+        self.assertEqual((server.players, server.slots, server.queued), (37, 100, 4))
+        self.assertEqual(server.name, "SpinBack 6X")
+        self.assertEqual(server.next_wipe, datetime(2026, 12, 25, 20, tzinfo=UTC))
+
+    def test_an_older_game_bot_says_less(self):
+        server = GameServer.from_json({"reachable": False, "playersOnline": None})
+        self.assertFalse(server.up)
+        self.assertEqual(
+            (server.players, server.slots, server.name, server.next_wipe), (None, None, "", None)
+        )
+
+    def test_no_game_server(self):
+        self.assertIsNone(GameServer.from_json({"reachable": None}))
+        self.assertIsNone(GameServer.from_json("junk"))
+
+    def test_it_is_asked_at_most_once_a_minute(self):
+        asked = []
+
+        async def handler(request):
+            asked.append(dict(request.query))
+            return web.json_response(self.ANSWER)
+
+        async def body(url):
+            link = RceLink(url, KEY)
+            server = await link.server(1)
+            line = await link.ensure_status(1)
+            await link.close()
+            return server, line, link.status_text(1), await RceLink("", "").server(1)
+
+        server, line, kept, missing = asyncio.run(run_with_server(handler, body, "/internal/server"))
+        self.assertEqual(server.players, 37)
+        self.assertIn("37 players on", line)
+        self.assertEqual(kept, line)
+        self.assertIsNone(missing)
+        self.assertEqual(asked, [{"guild": "1"}])
 
 
 class RceLinkTests(unittest.TestCase):
