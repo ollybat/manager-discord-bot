@@ -2,22 +2,16 @@
 
 from __future__ import annotations
 
-import asyncio
-import logging
 from typing import Any
 
 import discord
 
-from spinback.core import background
+from spinback.community import posted
+from spinback.core import background, rce
 from spinback.core.utils import TICKET_REGIONS, issue_name
 from spinback.tickets import cards
-from spinback.ui import kit
+from spinback.ui import kit, posting
 from spinback.ui.kit import Refused
-
-log = logging.getLogger(__name__)
-
-PATIENCE = 1.5
-"""Seconds to wait for the game bot to say who the player is in game. Discord wants the form within three."""
 
 NAME = "In-game name"
 REIMBURSE = "reimburse"
@@ -58,13 +52,7 @@ def _filled(ticket: Any, question: str) -> str:
 
 async def _tag(service: Any, guild: Any, user: Any) -> str:
     """The gamer tag they linked with the game bot; nothing when that bot is slow or can't be reached."""
-    rce = getattr(getattr(service, "assistant", None), "rce", None)
-    if rce is None or not rce.configured:
-        return ""
-    try:
-        profile = await asyncio.wait_for(rce.player(guild.id, user.id), PATIENCE)
-    except TimeoutError:
-        return ""
+    profile = await rce.soon(getattr(service.assistant, "rce", None), guild.id, user.id)
     return profile.gamer_tag if profile and profile.linked else ""
 
 
@@ -77,8 +65,9 @@ def saved(question: str, answer: str) -> str:
     return "\n".join([f"{asked} {first}", *(f"  {line}" for line in rest)])
 
 
-def form(service: Any, issue: str, tag: str = "", region: str = "") -> kit.Form:
-    """Everything staff need to start on it, in one go: who, where, what, and the clips."""
+def form(service: Any, issue: str, tag: str = "", region: str = "", about: str = "") -> kit.Form:
+    """Everything staff need to start on it, in one go: who, where, what, and the clips. `about` is a start for the
+    answer to the first question."""
     (short, short_hint), (long, long_hint) = QUESTIONS.get(issue, QUESTIONS["general"])
 
     async def sent(interaction: discord.Interaction, given: dict[str, Any]) -> None:
@@ -97,14 +86,14 @@ def form(service: Any, issue: str, tag: str = "", region: str = "") -> kit.Form:
             [(code, code, hint, flag, code == region) for code, flag, hint in TICKET_REGIONS],
             hint="Pick the server you play on",
         ),
-        short=kit.field(short, short_hint, most=120),
+        short=kit.field(short, short_hint, value=about, most=120),
         long=kit.field(long, long_hint, long=True, most=1000),
         files=kit.upload("Screenshots or clips", most=5, about="Up to 5. You can add more in the ticket."),
     )
 
 
-async def start(interaction: discord.Interaction, service: Any, issue: str) -> None:
-    """Someone wants help: show them their open ticket, or the form."""
+async def start(interaction: discord.Interaction, service: Any, issue: str, about: str = "") -> None:
+    """Someone wants help: show them their open ticket, or the form (see `form` for `about`)."""
     guild, user = interaction.guild, interaction.user
     if guild is None:
         raise Refused("Only on the server", "Open a ticket from the server itself.")
@@ -117,7 +106,7 @@ async def start(interaction: discord.Interaction, service: Any, issue: str) -> N
         raise not_set_up()
     last = next(iter(service.db.owner_tickets(guild.id, user.id, 1)), None)
     tag = await _tag(service, guild, user) or _filled(last, f"{NAME}:")
-    await interaction.response.send_modal(form(service, issue, tag, last["region"] if last else ""))
+    await interaction.response.send_modal(form(service, issue, tag, last["region"] if last else "", about))
 
 
 def already_open(channel: Any) -> Refused:
@@ -138,12 +127,10 @@ def not_set_up() -> Refused:
 
 def _invite(database: Any, guild: Any) -> str:
     """The Discord invite staff put on the links panel."""
-    from spinback.community.boards import get_panel
-
     if database is None or guild is None:
         return ""
     try:
-        return str(get_panel(database, guild.id, "links").settings.get("discord") or "")
+        return str(posted.get(database, guild.id, "links").settings.get("discord") or "")
     except Exception:  # an old database may not have the table yet
         return ""
 
@@ -170,34 +157,13 @@ async def place(service: Any, guild: Any, channel: Any) -> Any:
     """Posts the support panel in this channel, or changes the one that is there, and remembers it. A panel in another
     channel goes away."""
     config = service.db.config(guild.id)
-    before = config["panel_message"] if config else None
-    here = bool(before) and config["panel_channel"] == channel.id
+    was = (config["panel_channel"], config["panel_message"]) if config else (None, None)
     card = support_panel(service, guild, service.db)
-    try:
-        message = await publish(channel, card, before if here else None)
-    except discord.Forbidden:
-        raise Refused(
-            f"I can't post in #{channel.name}",
-            "Give me **View Channel**, **Send Messages** and **Embed Links** there, then try again.",
-        ) from None
-    except discord.HTTPException as error:
-        log.warning("Could not post the support panel in channel %s: %s", channel.id, error)
-        raise Refused("Discord didn't take the support panel", "Try again in a moment.") from None
-    if before and not here:
-        await _remove(guild.get_channel(config["panel_channel"]), before)
+    message = await posting.place(guild, channel, card, was, "the support panel")
     service.db.upsert_config(
         guild.id, panel_channel=channel.id, panel_message=message.id, panel_fingerprint=card.fingerprint()
     )
     return message
-
-
-async def _remove(channel: Any, message_id: int) -> None:
-    if channel is None:
-        return
-    try:
-        await channel.get_partial_message(message_id).delete()
-    except discord.HTTPException:
-        log.info("The old support panel %s could not be deleted", message_id)
 
 
 async def keep_fresh(service: Any, guild: Any) -> None:
@@ -210,26 +176,3 @@ async def keep_fresh(service: Any, guild: Any) -> None:
         return
     if config["panel_fingerprint"] != support_panel(service, guild, service.db).fingerprint():
         await place(service, guild, channel)
-
-
-async def publish(channel: Any, card: kit.Card, message_id: int | None = None) -> Any:
-    """Change the panel that is there already, or post it. Gives back the message it is in."""
-    if message_id:
-        try:
-            message = await channel.fetch_message(message_id)
-        except discord.NotFound:
-            return await channel.send(view=card)
-        try:
-            return await message.edit(content=None, embed=None, attachments=[], view=card)
-        except discord.HTTPException as error:
-            if error.status != 400:
-                raise
-            # Discord would not turn the old message into a card: post a new one in its place.
-            log.info("Replacing the old support panel %s with a new message", message_id)
-            fresh = await channel.send(view=card)
-            try:
-                await message.delete()
-            except discord.HTTPException:
-                pass
-            return fresh
-    return await channel.send(view=card)

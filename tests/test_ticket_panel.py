@@ -9,9 +9,11 @@ import discord
 
 import cards
 from server import Server
+from spinback.core import rce
 from spinback.core.rce import PlayerProfile
 from spinback.tickets import panel
 from spinback.tickets.service import TicketService
+from spinback.ui import posting
 from test_ai import make_db
 
 
@@ -108,7 +110,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_slow_game_bot_does_not_hold_up_the_form(self):
         self.linked(wait=30)
-        with unittest.mock.patch.object(panel, "PATIENCE", 0.01):
+        with unittest.mock.patch.object(rce, "PATIENCE", 0.01):
             press = await self.pick("ingame")
         self.assertIsNone(cards.fields(press.response.modal)["In-game name"].default)
 
@@ -144,13 +146,13 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_panel_is_edited_in_place_or_posted_again(self):
         card = panel.support_panel(self.service, self.server, self.db)
-        first = await panel.publish(self.server.support, card)
+        first = await posting.publish(self.server.support, card)
         self.assertEqual(len(self.server.support.messages), 1)
-        again = await panel.publish(self.server.support, card, first.id)
+        again = await posting.publish(self.server.support, card, first.id)
         self.assertIs(again, first)
         self.assertEqual(len(first.edits), 1)
         await first.delete()
-        fresh = await panel.publish(self.server.support, card, first.id)
+        fresh = await posting.publish(self.server.support, card, first.id)
         self.assertEqual(self.server.support.messages, [fresh])
 
     async def test_an_old_panel_discord_will_not_change_is_replaced(self):
@@ -160,7 +162,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             raise discord.HTTPException(SimpleNamespace(status=400, reason="Bad Request"), "no")
 
         old.edit = refuse
-        fresh = await panel.publish(
+        fresh = await posting.publish(
             self.server.support, panel.support_panel(self.service, self.server, self.db), old.id
         )
         self.assertEqual(self.server.support.messages, [fresh])

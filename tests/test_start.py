@@ -11,7 +11,6 @@ import cards
 from server import Server
 from spinback import bot as bot_module
 from spinback import client
-from spinback.community.boards import ClanOffers
 from spinback.core.utils import feedback_custom_id, inactivity_custom_id, legacy_custom_id
 from test_ai import make_db
 
@@ -78,11 +77,9 @@ class AfterARestartTests(unittest.IsolatedAsyncioTestCase):
         self.server = Server(self.db)
         with mock.patch.object(client, "Database", lambda _path: self.db):
             self.bot = client.SpinBackBot()
-        self.bot.community_offers = ClanOffers(self.bot)
 
     def listen(self):
         self.bot.listen()
-        self.bot.community_task.cancel()  # it would wait for Discord
 
     def ids(self):
         return {

@@ -20,7 +20,7 @@ from spinback.commands.general import (
     register_commands,
 )
 from spinback.commands.panels import panelize
-from spinback.community.boards import start_community
+from spinback.community import start as community
 from spinback.community.giveaways import GiveawayEntryView, GiveawayService
 from spinback.community.polls import PollService, PollVoteView
 from spinback.community.rules import RulesService
@@ -157,7 +157,7 @@ class SpinBackBot(commands.Bot):
                     kit.row(*rating.stars(database, ticket_id)), timeout=None
                 )
             )
-        start_community(self, self.community_offers)
+        community.listen(self)
         self.add_persistent_view(lambda: VerifyPanel(database))
         for poll in database.polls_with_messages_all():
             options = database.poll_options(poll["poll_id"])
@@ -213,6 +213,7 @@ class SpinBackBot(commands.Bot):
         self.poll_expiration_loop.start()
         self.giveaway_expiration_loop.start()
         self.wipe_announcer.start()
+        self.community_loop.start()
         self.ai_followup_loop.start()
         self.weekly_report_loop.start()
         self.member_status_loop.start()
@@ -374,6 +375,11 @@ class SpinBackBot(commands.Bot):
             log.info("Posted %s due wipe announcement(s)", posted)
 
     @tasks.loop(minutes=5)
+    async def community_loop(self):
+        """Opens and closes the clan offers, and draws the other community panels again when they changed."""
+        await community.refresh(self)
+
+    @tasks.loop(minutes=5)
     async def inactivity_loop(self):
         """Calls staff again to tickets that wait, asks players who went quiet, and draws the cards again."""
         for guild in list(self.guilds):
@@ -434,6 +440,10 @@ class SpinBackBot(commands.Bot):
                     log.warning("Poll %s expired but its message could not be refreshed", poll["poll_id"])
             except Exception:
                 log.exception("Poll expiration failed for %s", poll["poll_id"])
+
+    @community_loop.before_loop
+    async def before_community_loop(self):
+        await self.wait_until_ready()
 
     @inactivity_loop.before_loop
     async def before_inactivity_loop(self):

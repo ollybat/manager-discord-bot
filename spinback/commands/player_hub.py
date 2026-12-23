@@ -166,9 +166,9 @@ class PlayerHub(discord.ui.View):
 
     @discord.ui.button(label="My account", emoji="🎮", style=discord.ButtonStyle.primary)
     async def account(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        from spinback.community.boards import show_account
+        from spinback.community.account import show_account
 
-        await show_account(interaction, getattr(bot, "rce", None))
+        await show_account(interaction, bot)
 
     @discord.ui.button(label="Server status", emoji="🟢", style=discord.ButtonStyle.secondary)
     async def status(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:

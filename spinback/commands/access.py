@@ -173,12 +173,25 @@ def lock_to_staff(tree: app_commands.CommandTree) -> int:
     return locked
 
 
+def is_admin(interaction: discord.Interaction) -> bool:
+    """Whether they may change settings, on a panel that all of staff can open."""
+    return _privileged(interaction)
+
+
+def _only(check, **seen_with):
+    """The check, and the Discord permission somebody needs to be shown the command at all."""
+    shown = app_commands.default_permissions(**seen_with)
+    return lambda command: shown(check(command))
+
+
 def admin():
-    return _permission_check(False)
+    """For a command that changes settings."""
+    return _only(_permission_check(False), manage_guild=True)
 
 
 def staff():
-    return _permission_check(True)
+    """For a command that everyone on staff may use."""
+    return _only(_permission_check(True), manage_messages=True)
 
 
 def _dashboard_access(interaction: discord.Interaction) -> bool:

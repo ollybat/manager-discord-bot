@@ -36,9 +36,14 @@ class Panel:
     def home(self) -> Card | Awaitable[Card]:
         raise NotImplementedError
 
-    def card(self, heading: str, *parts: Any, colour: discord.Colour = BLUE) -> Card:
-        """A page: its heading, what the last press did, and the rest."""
+    def card(
+        self, heading: str, *parts: Any, colour: discord.Colour = BLUE, banner: str | None = None
+    ) -> Card:
+        """A page: its heading (or the banner that stands for it), what the last press did, and the rest."""
         said, self.flash = self.flash, ""
+        picture = kit.banner(banner, None) if banner else None
+        if picture is not None:
+            return Card(picture, said or None, *parts, colour=colour)
         return Card(f"{heading}\n{said}" if said else heading, *parts, colour=colour)
 
     async def show(self, interaction: Any, page: Page | None = None) -> None:
@@ -49,9 +54,9 @@ class Panel:
             card = await card if inspect.isawaitable(card) else card
         except Refused as no:
             card = no.card()
-        await self._put(interaction, card)
+        await self._draw_card(interaction, card)
 
-    async def _put(self, interaction: Any, card: Card) -> None:
+    async def _draw_card(self, interaction: Any, card: Card) -> None:
         if self.shown:
             await kit.redraw(interaction, card)
         else:
@@ -72,7 +77,7 @@ class Panel:
 
         async def pressed(interaction: Any, *values: Any) -> None:
             if busy:
-                await self._put(interaction, Card(f"⏳ {busy}", signed=False))
+                await self._draw_card(interaction, Card(f"⏳ {busy}", signed=False))
             page = then
             try:
                 self.flash = await work(interaction, *values) or ""

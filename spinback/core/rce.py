@@ -13,6 +13,7 @@ Set RCE_API_URL (for example http://rust-console-discord-bot.railway.internal:80
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -26,6 +27,8 @@ from discord.utils import escape_markdown
 log = logging.getLogger("spinback-rce")
 
 TIMEOUT_SECONDS = 6.0
+PATIENCE = 1.5
+"""Seconds to wait before a form: Discord wants it within three."""
 CACHE_SECONDS = 60.0
 RULES_CACHE_SECONDS = 15 * 60.0
 RULES_RETRY_SECONDS = 2 * 60.0  # after a failed rules lookup, try again sooner
@@ -343,6 +346,16 @@ def format_status(data: Any) -> str:
         f", {int(players)} player{'s' if int(players) != 1 else ''} on" if isinstance(players, int) else ""
     )
     return f"Game server: online right now{count} (checked a moment ago)."
+
+
+async def soon(rce: Any, guild_id: int, user_id: int) -> PlayerProfile | None:
+    """The player when the game bot says so at once, to fill in a form. None when it is slow, away or not set up."""
+    if rce is None or not rce.configured:
+        return None
+    try:
+        return await asyncio.wait_for(rce.player(guild_id, user_id), PATIENCE)
+    except TimeoutError:
+        return None
 
 
 class RceLink:
