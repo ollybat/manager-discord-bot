@@ -143,6 +143,25 @@ class AiHelperTests(unittest.TestCase):
             ):
                 self.assertIn(needle, context)
 
+    def test_long_rules_reach_the_ai_one_block_per_rule(self):
+        from spinback.ai.assistant import RULES_BLOCK_CHARS, rule_blocks
+        from spinback.ai.budget import fit_context
+        from spinback.brand.identity import RULES_DEFAULTS
+
+        blocks = rule_blocks("Discord", RULES_DEFAULTS["discord"])
+        self.assertEqual(len(blocks), 10)  # the opening lines and nine rules
+        self.assertTrue(all(block.startswith("Discord rules:\n") for block in blocks))
+        self.assertTrue(blocks[9].startswith("Discord rules:\n**9. Staff**"))
+        context = "\n\n".join(["Server name: SpinBack", "Current time: Monday", *blocks])
+        self.assertIn(
+            "streaming NSFW".lower(), fit_context(context, "someone was streaming in voice", 700).lower()
+        )
+        self.assertEqual(rule_blocks("Game", "**1. No cheating.**"), ["Game rules:\n**1. No cheating.**"])
+        long = rule_blocks("Game", "- a rule without numbers\n" * 200)
+        self.assertGreater(len(long), 2)
+        self.assertTrue(all(len(block) <= RULES_BLOCK_CHARS + 20 for block in long))
+        self.assertEqual(sum(block.count("- a rule") for block in long), 200)
+
     def test_assistant_only_answers_open_unclaimed_tickets_within_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
             database = make_db(tmp)

@@ -55,6 +55,7 @@ ASSISTANT_NAME = "SpinBack Assistant"
 HISTORY_LIMIT = 40
 MAX_MESSAGE_CHARS = 1500
 REPLY_LIMIT_CHARS = 1800
+RULES_BLOCK_CHARS = 1500
 MAX_IMAGES = 4
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
@@ -538,7 +539,7 @@ def server_context(
         for section, label, _emoji, _summary in RULES_SECTIONS:
             body = rules_text(guild_id, section)
             if body:
-                parts.append(f"{label} rules:\n{body[:1500]}")
+                parts.extend(rule_blocks(label, body))
     try:
         wipes = [row for row in database.wipes(guild_id, limit=10) if row["status"] == "scheduled"]
     except Exception:  # wipes are a nice-to-have; never block a reply on them
@@ -568,6 +569,21 @@ def server_context(
             "disagree with older information, the newer post wins):\n" + channel_posts
         )
     return "\n\n".join(parts)
+
+
+def rule_blocks(label: str, body: str) -> list[str]:
+    """One rules section as the AI reads it. A short one is one block. A long one is a block per numbered
+    rule ("**3. No spam**"), so a small prompt budget keeps the rules a ticket is about, not just the first."""
+    body = re.sub(r"\n{2,}", "\n", body.strip())
+    if len(body) <= RULES_BLOCK_CHARS:
+        return [f"{label} rules:\n{body}"]
+    blocks = []
+    for part in re.split(r"\n(?=\*\*\d+[.)])", body):
+        while part:
+            cut = part if len(part) <= RULES_BLOCK_CHARS else part[:RULES_BLOCK_CHARS].rsplit("\n", 1)[0]
+            blocks.append(f"{label} rules:\n{cut}")
+            part = part[len(cut) :].lstrip("\n")
+    return blocks
 
 
 def countdown(when: Any, now: datetime) -> str:

@@ -7,6 +7,7 @@ and the section buttons live inside one container instead of a button row sittin
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 import discord
@@ -21,6 +22,7 @@ from spinback.brand.identity import (
     RULES_INTRO,
     RULES_SECTIONS,
     RULES_TITLE,
+    RULES_UPDATES,
     STORE_LINKS,
     WEBSITE_URL,
 )
@@ -68,6 +70,18 @@ def resolved_emojis(service: RulesService, guild: Any = None) -> dict[str, str]:
     return resolved
 
 
+_DECORATED_CHANNEL = re.compile(r"[^\s┃│︱・|]+[┃│︱・|]\S*\w")
+"""A channel name as servers decorate them: "🎫┃ticket-support"."""
+
+
+def link_channels(text: str, guild: Any) -> str:
+    """Decorated channel names in the rules as links members can press, for every channel that exists."""
+    channels = {channel.name: channel.id for channel in getattr(guild, "text_channels", None) or ()}
+    return _DECORATED_CHANNEL.sub(
+        lambda found: f"<#{channels[found[0]]}>" if found[0] in channels else found[0], text or ""
+    )
+
+
 def rules_section_embed(
     section: str, body: str, updated_at: str | None = None, emoji: str | None = None
 ) -> discord.Embed:
@@ -75,7 +89,7 @@ def rules_section_embed(
     _key, label, fallback, _summary = rules_section_meta(section)
     icon = fallback if emoji is None else emoji
     result = embed(f"{RULES_TITLE.rsplit(' ', 1)[0]} • {label} {icon}".strip(), body, RULES_COLOUR)
-    footer = f"Press the other button for the remaining rules • {BRAND_FOOTER}"
+    footer = f"Press another button for the other rules • {BRAND_FOOTER}"
     if updated_at:
         footer = f"Updated {timestamp_marker(updated_at)} • {footer}"
     result.set_footer(text=footer[:2048])
@@ -153,6 +167,7 @@ async def _show_rules(service: RulesService, interaction: discord.Interaction, s
     if interaction.guild is None:
         return await _respond(interaction, "❌ The rules only open inside the server.", ephemeral=True)
     body, updated_at = service.text_with_meta(interaction.guild.id, section)
+    body = link_channels(body, interaction.guild)
     emoji = resolved_emojis(service, interaction.guild).get(section)
     extra: dict[str, Any] = {}
     if section == "store":
@@ -233,6 +248,19 @@ class RulesService:
         if stored:
             return str(stored["body"]), str(stored["updated_at"])
         return RULES_DEFAULTS.get(key, ""), None
+
+    def apply_updates(self, guild_id: int) -> list[str]:
+        """Switch one server to newly written built-in rules, once each. Returns the sections replaced."""
+        replaced = [
+            section
+            for update, section in RULES_UPDATES
+            if self.database.replace_rule_text_once(guild_id, section, update)
+        ]
+        if replaced:
+            log.info(
+                "New rules in guild %s: %s (the old text is in the audit log)", guild_id, ", ".join(replaced)
+            )
+        return replaced
 
     def emoji_overrides(self, guild_id: int | None) -> dict[str, str]:
         """Stored panel icon overrides for one guild."""
