@@ -112,10 +112,3 @@ def minutes_between(database: Any, guild_id: int, start: datetime, end: datetime
     for user_id, since in current:
         add(user_id, since, end)
     return totals
-
-
-def hours(minutes: int) -> str:
-    if minutes < 60:
-        return f"{minutes}m"
-    whole, rest = divmod(minutes, 60)
-    return f"{whole}h {rest}m" if rest else f"{whole}h"

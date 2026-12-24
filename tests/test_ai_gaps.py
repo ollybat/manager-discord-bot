@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
 
+import cards
 from spinback.ai import learning as ai_learning
 from spinback.ai.assistant import REPLY_SCHEMA, SYSTEM_PROMPT, parse_reply
 from spinback.ai.providers import JSON_INSTRUCTION
@@ -32,17 +33,16 @@ class KnowledgeGapTests(unittest.TestCase):
             )
             gaps = ai_learning.knowledge_gaps(database, 1)
             self.assertEqual(gaps, [("when is eu wipe", 2), ("How do I get VIP?", 1)])
-            self.assertIn("(2×)", ai_learning.gap_lines(gaps))
+            self.assertIn("asked 2 times", ai_learning.gap_lines(gaps))
 
     def test_weekly_report_lists_gaps(self):
         start = datetime(2026, 12, 7, tzinfo=UTC)
         summary = weekly_report.WeekSummary(
-            start=start, end=start + timedelta(days=7), gaps=[("When is wipe?", 3)]
+            start=start, end=start + timedelta(days=7), opened=1, gaps=[("When is wipe?", 3)]
         )
-        card = weekly_report.report_embed(type("G", (), {"name": "Spin"})(), summary)
-        field = next(f for f in card.fields if f.name == "❓ The AI didn't know")
-        self.assertIn("When is wipe? (3×)", field.value)
-        self.assertIn("saved reply", field.value)
+        said = cards.words(weekly_report.card(summary))
+        self.assertIn("When is wipe? (asked 3 times)", said)
+        self.assertIn("### ❓ What the AI helper didn't know", said)
 
 
 if __name__ == "__main__":

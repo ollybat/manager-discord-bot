@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest import mock
 
+import cards
 from spinback.staff import weekly_report
 from test_ai import make_db, open_ticket
 
@@ -82,17 +83,25 @@ class WeeklyReportTests(unittest.TestCase):
             # another server sees nothing
             self.assertTrue(weekly_report.summarise_week(database, 2, MONDAY).empty)
 
-    def test_embed_with_and_without_digest(self):
+    def test_the_card_with_and_without_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
             database = make_db(tmp)
             week_of_tickets(database)
             summary = weekly_report.summarise_week(database, 1, MONDAY)
-            guild = SimpleNamespace(id=1, name="Spin")
-            names = [f.name for f in weekly_report.report_embed(guild, summary).fields]
-            self.assertNotIn("🧠 What players needed", names)
-            card = weekly_report.report_embed(guild, summary, "**Top issues**\n- Raids (2)")
-            self.assertEqual(card.fields[-1].name, "🧠 What players needed")
-            self.assertLessEqual(len(card), 6000)
+            said = cards.words(weekly_report.card(summary))
+            self.assertNotIn("What players needed", said)
+            self.assertIn("**Opened:** 3", said)
+            self.assertIn("**Until someone takes it:** 30 minutes", said)
+            self.assertIn("🥇 <@55>: 1 ticket", said)
+            self.assertIn("**Rating:** 4.0 out of 5, from 1 player", said)
+            card = weekly_report.card(summary, "**Top issues**\n- Raids (2)")
+            self.assertIn("### 🧠 What players needed\n**Top issues**\n- Raids (2)", cards.words(card))
+
+    def test_a_quiet_week(self):
+        summary = weekly_report.WeekSummary(start=MONDAY - timedelta(days=7), end=MONDAY)
+        said = cards.words(weekly_report.card(summary))
+        self.assertIn("A quiet week", said)
+        self.assertNotIn("**Opened:**", said)
 
     def test_digest_uses_ai_and_survives_failure(self):
         summary = weekly_report.WeekSummary(start=MONDAY, end=MONDAY, topics=["Base", "Store"])
@@ -119,6 +128,7 @@ class WeeklyReportTests(unittest.TestCase):
                 self.assertEqual(asyncio.run(weekly_report.post_due(bot, MONDAY)), 1)
                 self.assertEqual(asyncio.run(weekly_report.post_due(bot, MONDAY + timedelta(hours=1))), 0)
             channel.send.assert_awaited_once()
+            self.assertIn("**Opened:** 3", cards.words(channel.send.await_args.kwargs["view"]))
             with mock.patch.dict(os.environ, {"WEEKLY_REPORT": "0"}):
                 self.assertFalse(weekly_report.enabled())
 

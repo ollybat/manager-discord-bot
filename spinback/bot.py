@@ -16,15 +16,18 @@ from spinback.commands import (
     ai,
     community,
     errors,
+    help,
     info,
     moderation,
+    owner,
     player_hub,
+    posts,
     prefix,
     setup,
     staff,
     tickets,
 )
-from spinback.commands.guides import PREFIX_COMMANDS
+from spinback.commands.guides import TYPED
 from spinback.community import start as community_panels
 from spinback.community import welcomer
 from spinback.core import snapshots
@@ -35,14 +38,28 @@ from spinback.core.utils import (
     detected_external_links,
     safe_json_list,
 )
+from spinback.tickets.cards import note
+from spinback.tickets.panel import support_channel
 from spinback.tickets.service import bot_was_tagged
 from spinback.ui import kit
-from spinback.ui.embeds import embed
 
 log = logging.getLogger("spinback-manager")
 
 # Importing a command module registers its commands on the bot; this is the full list.
-COMMAND_MODULES = (setup, tickets, moderation, staff, info, ai, community, player_hub, prefix)
+COMMAND_MODULES = (
+    setup,
+    tickets,
+    moderation,
+    staff,
+    info,
+    help,
+    owner,
+    posts,
+    ai,
+    community,
+    player_hub,
+    prefix,
+)
 
 
 @bot.event
@@ -51,7 +68,7 @@ async def on_command_error(ctx, error):
     if isinstance(error, commands.CommandNotFound):
         return
     name = getattr(ctx.command, "name", "")
-    usage = next((usage for known, usage, _who in PREFIX_COMMANDS if known == name), f"!{name}")
+    usage = next((typed.usage for typed in TYPED if typed.name == name), f"!{name}")
     card = errors.explain(error, usage.replace("!", settings.prefix, 1))
     if card is None:
         log.exception("The text command %s failed", name, exc_info=error)
@@ -158,12 +175,13 @@ async def _scan_link_message(message):
     if mode == "delete_warn" and now - _anti_link_warning_cooldown.get(key, 0) > _ANTI_LINK_COOLDOWN_SECONDS:
         _anti_link_warning_cooldown[key] = now
         try:
+            if timed_out:
+                more = f"You can't write for {kit.lasting(timed_out)}, after {strikes} links."
+            else:
+                more = "Post more and you get a time-out." if _timeout_minutes(config) else ""
             await message.channel.send(
-                f"{member.mention}, outside links aren't allowed here."
-                + (
-                    f" You were timed out for {timed_out} minute(s) after {strikes} links."
-                    if timed_out
-                    else (" Keep posting them and you'll be timed out." if _timeout_minutes(config) else "")
+                view=note(
+                    f"🔗 {member.mention}, **links to other places aren't allowed here.** {more}".strip()
                 ),
                 delete_after=10,
                 allowed_mentions=discord.AllowedMentions(users=[member]),
@@ -219,27 +237,18 @@ async def _anti_link_log(message, config, links, strikes: int, timed_out: int) -
     log_channel = message.guild.get_channel_or_thread(channel_id)
     if not isinstance(log_channel, discord.abc.Messageable):
         return
-    member = message.author
-    card = embed(
-        "🛡️ Link removed" + (" · member timed out" if timed_out else ""),
-        f"{member.mention} posted an outside link in {message.channel.mention}.",
+    text = kit.quote(kit.escape(kit.clip(message.content or "", 900)))
+    card = kit.Card(
+        "### 🔗 A link was removed" + (", and they got a time-out" if timed_out else ""),
+        f"**Who:** {message.author.mention}\n**Where:** {message.channel.mention}\n"
+        f"**Links in 10 minutes:** {strikes}"
+        + (f"\n**Time-out:** {kit.lasting(timed_out)}" if timed_out else ""),
+        text or None,
+        f"-# {kit.escape(kit.clip(', '.join(links), 500))}",
+        signed=False,
     )
-    card.add_field(name="Member", value=f"{member} · `{member.id}`", inline=True)
-    card.add_field(name="Strikes (10 min)", value=str(strikes), inline=True)
-    if timed_out:
-        card.add_field(name="Timeout", value=f"{timed_out} minute(s)", inline=True)
-    card.add_field(
-        name="Links",
-        value=discord.utils.escape_markdown(", ".join(links))[:1000] or "?",
-        inline=False,
-    )
-    text = discord.utils.escape_markdown(message.content or "")[:900]
-    if text:
-        card.add_field(name="Message", value=text, inline=False)
-    card.set_footer(text=f"Message ID {message.id} · Channel ID {message.channel.id}")
-    card.timestamp = discord.utils.utcnow()
     try:
-        await log_channel.send(embed=card, allowed_mentions=discord.AllowedMentions.none())
+        await log_channel.send(view=card, allowed_mentions=discord.AllowedMentions.none())
     except discord.DiscordException:
         log.warning("Could not write anti-link log for %s", message.id)
 
@@ -279,20 +288,17 @@ async def _tickets_only_hint(message: discord.Message) -> None:
     if now - _hinted_at.get(message.author.id, -_HINT_COOLDOWN_SECONDS) < _HINT_COOLDOWN_SECONDS:
         return
     _hinted_at[message.author.id] = now
-    where = "the support panel"
-    if message.guild is not None:
-        config = bot.database.config(message.guild.id)
-        if config and config["panel_channel"]:
-            where = f"<#{config['panel_channel']}>"
-    text = (
-        f"🎟️ Hi {message.author.display_name}! I only answer inside tickets. "
-        f"Open one from {where} and I'll help you there straight away."
+    support = support_channel(bot.database, message.guild) if message.guild is not None else None
+    card = note(
+        f"**Hi {kit.escape(message.author.display_name)}!** I only answer in tickets. Open one and I help you there "
+        "straight away.",
+        kit.row(kit.link("Open a ticket", support.jump_url, "🎫")) if support else None,
     )
     try:
         if message.guild is None:
-            await message.channel.send(text)
+            await message.channel.send(view=card)
         else:
-            await message.reply(text, mention_author=False, delete_after=30)
+            await message.reply(view=card, mention_author=False, delete_after=30)
     except discord.DiscordException:
         log.debug("Could not send the tickets-only hint to %s", message.author.id)
 

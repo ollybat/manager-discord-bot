@@ -16,10 +16,7 @@ from spinback.ai import ai_log
 from spinback.ai import providers as ai_providers
 from spinback.ai.assistant import TicketAssistant
 from spinback.brand import banners
-from spinback.commands.general import (
-    register_commands,
-)
-from spinback.commands.panels import panelize
+from spinback.commands import guides
 from spinback.community import giveaways, wipes
 from spinback.community import start as community
 from spinback.community.rules import RulesService
@@ -88,7 +85,6 @@ class SpinBackBot(commands.Bot):
         self._stale_guild_commands_cleared = False
         self.health_server = HealthServer(self.health_report)
         self.offsite = snapshots.Offsite(Bucket.from_env())
-        register_commands(self)
 
     def health_report(self) -> dict[str, object]:
         """Small non-sensitive status document for the optional HTTP status endpoint."""
@@ -197,14 +193,11 @@ class SpinBackBot(commands.Bot):
             locked,
             ", ".join(sorted(PLAYER_COMMANDS)),
         )
-        panelled = panelize(self.tree)
-        log.info(
-            "Command panels ready: %s command(s) now open a panel instead of asking for options", panelled
-        )
         # Publish the global command tree during setup. Guild-specific stale
         # copies are cleared after the gateway is ready, when self.guilds is populated.
         try:
             synced = await self.tree.sync()
+            guides.learn(synced)
             log.info("Command startup sync complete: published %s global command(s)", len(synced))
         except discord.HTTPException as error:
             if error.status == 429:
@@ -252,7 +245,9 @@ class SpinBackBot(commands.Bot):
                 guild = discord.Object(id=existing_guild.id)
                 self.tree.clear_commands(guild=guild)
                 await self.tree.sync(guild=guild)
-            return len(await self.tree.sync())
+            synced = await self.tree.sync()
+            guides.learn(synced)
+            return len(synced)
         finally:
             self._global_sync_in_progress = False
 

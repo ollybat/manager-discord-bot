@@ -22,9 +22,9 @@ from typing import Any
 import discord
 
 from spinback.ai.learning import gap_lines, knowledge_gaps
-from spinback.brand.theme import BLUE
 from spinback.core.utils import issue_name, utcnow
-from spinback.staff.stats import average, format_duration, minutes_between, parse_time
+from spinback.staff.stats import average, minutes_between, parse_time
+from spinback.ui import kit
 
 log = logging.getLogger("spinback.staff.weekly_report")
 
@@ -236,77 +236,60 @@ async def ai_digest(assistant: Any, summary: WeekSummary) -> str:
     return text
 
 
-def _stars(value: float | None, count: int) -> str:
-    if value is None:
-        return "No ratings yet"
-    return f"{'⭐' * round(value)} **{value:.1f}** / 5 ({count})"
+def _took(minutes: float | None) -> str:
+    return kit.lasting(minutes) if minutes is not None else "nothing to measure yet"
 
 
-def report_embed(guild: Any, summary: WeekSummary, digest: str = "") -> discord.Embed:
-    server = getattr(guild, "name", "Your server")
-    span = f"<t:{int(summary.start.timestamp())}:D> – <t:{int(summary.end.timestamp())}:D>"
-    card = discord.Embed(
-        title=f"🗓️ Weekly support report · {server}",
-        description=f"The last 7 days of tickets, {span}.",
-        colour=BLUE,
-        timestamp=summary.end,
-    )
-    ai_line = f"\n🤖 Solved by the AI: **{summary.ai_solved}**" if summary.ai_solved else ""
-    if summary.ai_unlinks:
-        ai_line += f"\n🔓 Unlinked by the AI: **{summary.ai_unlinks}**"
-    card.add_field(
-        name="🎫 Tickets",
-        value=(
-            f"Opened: **{summary.opened}**\nClosed: **{summary.closed}**\n"
-            f"Still open: **{summary.still_open}**{ai_line}"
-        ),
-        inline=True,
-    )
-    card.add_field(
-        name="⏱️ Speed",
-        value=(
-            f"First claim: **{format_duration(summary.claim_minutes)}**\n"
-            f"To close: **{format_duration(summary.close_minutes)}**"
-        ),
-        inline=True,
-    )
-    card.add_field(
-        name="💙 Player rating", value=_stars(summary.rating_average, summary.rating_count), inline=True
-    )
-    if summary.categories:
-        card.add_field(
-            name="📂 Most opened",
-            value="\n".join(f"{name}: **{count}**" for name, count in summary.categories),
-            inline=True,
-        )
-    if summary.top_staff:
-        medals = ("🥇", "🥈", "🥉")
-        card.add_field(
-            name="🙌 Most tickets taken",
-            value="\n".join(
-                f"{medals[index]} <@{staff_id}> · **{count}**"
-                for index, (staff_id, count) in enumerate(summary.top_staff)
-            ),
-            inline=True,
-        )
-    if digest:
-        card.add_field(name="🧠 What players needed", value=digest, inline=False)
-    if summary.gaps:
-        card.add_field(
-            name="❓ The AI didn't know",
-            value=(gap_lines(summary.gaps) + "\nAdd a saved reply for these and the AI will use it.")[:1024],
-            inline=False,
-        )
+def parts(summary: WeekSummary, digest: str = "") -> list[Any]:
+    """What stands on the card below its banner."""
+    span = f"{kit.when(summary.start, 'D')} to {kit.when(summary.end, 'D')}"
     if summary.empty:
-        card.description += "\n\nA quiet week: no tickets were opened or closed."
-    card.set_footer(text="Posted every Monday • WEEKLY_REPORT=0 turns it off")
-    return card
+        return [span, "A quiet week: no tickets were opened or closed."]
+    tickets = [
+        f"**Opened:** {summary.opened}",
+        f"**Closed:** {summary.closed}",
+        f"**Still open:** {summary.still_open}",
+        f"**Solved by the AI helper:** {summary.ai_solved}" if summary.ai_solved else "",
+        f"**Accounts it unlinked:** {summary.ai_unlinks}" if summary.ai_unlinks else "",
+    ]
+    how = [
+        f"**Until someone takes it:** {_took(summary.claim_minutes)}",
+        f"**Until it's closed:** {_took(summary.close_minutes)}",
+        f"**Rating:** {summary.rating_average:.1f} out of 5, from {kit.plural(summary.rating_count, 'player')}"
+        if summary.rating_average is not None
+        else "**Rating:** no ratings yet",
+    ]
+    found: list[Any] = [span, kit.divider(), "\n".join(filter(None, tickets)), "\n".join(how)]
+    if summary.categories:
+        about = "\n".join(f"- **{name}:** {count}" for name, count in summary.categories)
+        found += [kit.divider(), f"### 🎫 What they were about\n{about}"]
+    if summary.top_staff:
+        takers = "\n".join(
+            f"{medal} <@{who}>: {kit.plural(count, 'ticket')}"
+            for medal, (who, count) in zip("🥇🥈🥉", summary.top_staff, strict=False)
+        )
+        found += [kit.divider(), f"### 🏆 Most tickets taken\n{takers}"]
+    if digest:
+        found += [kit.divider(), f"### 🧠 What players needed\n{digest}"]
+    if summary.gaps:
+        found += [
+            kit.divider(),
+            f"### ❓ What the AI helper didn't know\n{gap_lines(summary.gaps)}\n"
+            "Write a saved reply for these, and it knows them in the next ticket.",
+        ]
+    return found
 
 
-async def build(database: Any, assistant: Any, guild: Any, now: datetime | None = None) -> discord.Embed:
-    summary = summarise_week(database, guild.id, now)
-    digest = "" if summary.empty else await ai_digest(assistant, summary)
-    return report_embed(guild, summary, digest)
+def card(summary: WeekSummary, digest: str = "") -> kit.Card:
+    return kit.Card(kit.banner("weekly", "## 📅 This week"), *parts(summary, digest))
+
+
+async def look(
+    database: Any, assistant: Any, guild_id: int, now: datetime | None = None
+) -> tuple[WeekSummary, str]:
+    """The numbers, and what the AI makes of them."""
+    summary = summarise_week(database, guild_id, now)
+    return summary, "" if summary.empty else await ai_digest(assistant, summary)
 
 
 async def post_due(bot: Any, now: datetime | None = None) -> int:
@@ -324,10 +307,10 @@ async def post_due(bot: Any, now: datetime | None = None) -> int:
             channel = guild.get_channel(config["logs_channel"]) if config and config["logs_channel"] else None
             if not isinstance(channel, discord.TextChannel):
                 continue
-            card = await build(bot.database, getattr(bot, "assistant", None), guild, now)
+            report = card(*await look(bot.database, getattr(bot, "assistant", None), guild.id, now))
             # Marked before sending, so a slow send never posts it twice.
             mark_sent(bot.database, guild.id, week)
-            await channel.send(embed=card, allowed_mentions=discord.AllowedMentions.none())
+            await channel.send(view=report, allowed_mentions=discord.AllowedMentions.none())
             posted += 1
         except discord.HTTPException as error:
             log.warning("Could not post the weekly report in %s: %s", getattr(guild, "id", "?"), error)

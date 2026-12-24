@@ -140,13 +140,11 @@ class OtherCardTests(unittest.TestCase):
         self.assertIn("**Why:** Gems \\*sent\\*", said)
 
     def test_the_numbers(self):
-        guild = SimpleNamespace(name="SpinBack")
-        empty = cards.words(look.stats_card(guild, TicketStats()))
+        empty = cards.words(look.stats_card(TicketStats()))
         self.assertIn("Nothing is open right now", empty)
         self.assertIn("No ratings yet", empty)
         busy = cards.words(
             look.stats_card(
-                guild,
                 TicketStats(
                     open_total=3,
                     unclaimed=2,

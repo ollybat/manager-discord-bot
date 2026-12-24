@@ -18,6 +18,7 @@ from spinback.community import (
     suggestions,
     verification,
 )
+from spinback.staff import reports
 from spinback.ui import kit
 
 log = logging.getLogger(__name__)
@@ -46,7 +47,7 @@ def listen(bot: Any) -> None:
     bot.add_view(bounties.card(bot))
     bot.add_view(rules.panel(bot.rules))
     bot.add_view(verification.panel(bot))
-    for made in (clan_offers, suggestions, giveaways):
+    for made in (clan_offers, suggestions, giveaways, reports):
         for card in made.listeners(bot):
             bot.add_view(card)
 

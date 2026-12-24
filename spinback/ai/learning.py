@@ -123,5 +123,6 @@ def knowledge_gaps(database: Any, guild_id: int, days: int = 7, limit: int = 8) 
 
 def gap_lines(gaps: list[tuple[str, int]]) -> str:
     return "\n".join(
-        f"- {_clean(question, 150)}" + (f" ({count}×)" if count > 1 else "") for question, count in gaps
+        f"- {_clean(question, 150)}" + (f" (asked {count} times)" if count > 1 else "")
+        for question, count in gaps
     )

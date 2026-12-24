@@ -29,7 +29,7 @@ from spinback.community.verification import VerifyPages, role_of
 from spinback.community.welcomer import WelcomePages, channel_of
 from spinback.core import background, snapshots
 from spinback.core.utils import utcnow
-from spinback.staff import channels
+from spinback.staff import channels, records
 from spinback.staff.link_guard import LinkGuard
 from spinback.tickets import panel
 from spinback.ui import kit
@@ -515,19 +515,35 @@ class Dashboard(Panel):
     # ---------------------------------------------------------------- reports
 
     def reports(self) -> kit.Card:
-        there = self._there("report_channel")
+        there, log_to = self._there("report_channel"), records.log_channel(self.bot, self.guild)
         return self.card(
-            "## 🚨 Reports",
+            "## 🚨 Reports and moderation",
             "Players tell staff about somebody with `/report`. Only staff read it.",
             f"**Reports go to:** <#{there.id}>" if there else "**Off.** Pick a channel, or let me make one.",
             kit.pick_channel(
                 "Pick a channel for reports", self.do(self._reports), now=[there.id] if there else (), least=0
             ),
             kit.row(
-                None if there else kit.button("Make one for me", self.do(self._make_reports), style="blue"),
-                self.back_button(),
+                None if there else kit.button("Make one for me", self.do(self._make_reports), style="blue")
             ),
+            kit.divider(),
+            "**Moderation log**\nEvery warning, time-out, kick and ban staff give with this bot.",
+            kit.pick_channel(
+                "Pick a channel for the log",
+                self.do(self._mod_log),
+                now=[log_to.id] if log_to else (),
+                least=0,
+            ),
+            self.back(),
         )
+
+    async def _mod_log(self, _interaction: Any, picked: list[Any]) -> str:
+        channel = self.guild.get_channel(picked[0].id) if picked else None
+        if channel is not None:
+            channels.must_be_private(self.guild, channel)
+        kept = {"log_channel": channel.id if channel else None}
+        posted.save(self.bot.database, self.guild.id, "moderation", settings=kept)
+        return kit.done("Saved" if channel else "The log is off")
 
     async def _reports(self, _interaction: Any, picked: list[Any]) -> str:
         if not picked:

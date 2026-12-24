@@ -2,7 +2,6 @@ import json
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 from spinback.commands.guides import COMMAND_ACCESS, STAFF
 from spinback.staff import duty, leaderboard
@@ -38,11 +37,6 @@ class DutyTests(unittest.TestCase):
             start = datetime(2026, 12, 17, 9, tzinfo=UTC)
             duty.toggle(database, 1, 7, start)
             self.assertEqual(duty.minutes_between(database, 1, start, start + timedelta(minutes=30)), {7: 30})
-
-    def test_hours(self):
-        self.assertEqual(duty.hours(45), "45m")
-        self.assertEqual(duty.hours(120), "2h")
-        self.assertEqual(duty.hours(135), "2h 15m")
 
 
 class LeaderboardTests(unittest.TestCase):
@@ -85,19 +79,21 @@ class LeaderboardTests(unittest.TestCase):
             self.assertNotIn(9, by_user)
             self.assertGreaterEqual(by_user[77].duty_minutes, 120)
 
-            text = str(
-                leaderboard.leaderboard_embed(SimpleNamespace(name="SpinBack", icon=None), rows).to_dict()
-            )
-            self.assertIn("🥇 <@42>", text)
-            self.assertIn("⭐ 4.5 (2)", text)
-            self.assertIn("Team total", text)
+            text = "\n".join(leaderboard.lines(rows))
+            self.assertIn("🥇 <@42>: 1 closed, 2 taken, rated 4.5 by 2 players", text)
+            self.assertIn("🥈", text)
+
+    def test_somebody_below_the_first_ten_still_sees_their_own_place(self):
+        rows = [leaderboard.StaffWeek(user, closed=20 - user) for user in range(1, 16)]
+        text = "\n".join(leaderboard.lines(rows, viewer_id=14))
+        self.assertIn("14. <@14>: 6 closed", text)
+        self.assertNotIn("<@13>", text)
 
     def test_empty_week(self):
         with tempfile.TemporaryDirectory() as tmp:
             database = make_db(tmp)
             rows = leaderboard.collect(database, 1)
             self.assertEqual(rows, [])
-            self.assertIn("No staff activity", str(leaderboard.leaderboard_embed(None, rows).to_dict()))
 
 
 class CommandAccessTests(unittest.TestCase):

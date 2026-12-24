@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -330,36 +329,6 @@ class Database(
                 "schema_version": version,
                 "expected_version": SCHEMA_VERSION,
             }
-
-    def panel_picks(self, guild_id: int, user_id: int, command: str) -> dict[str, Any]:
-        """The picks someone saved on a command's panel, or {} when they saved none."""
-        with self.connect() as db:
-            row = db.execute(
-                "SELECT picks FROM panel_saves WHERE guild_id=? AND user_id=? AND command=?",
-                (guild_id, user_id, command),
-            ).fetchone()
-        if not row:
-            return {}
-        try:
-            picks = json.loads(row["picks"])
-        except (TypeError, ValueError):
-            return {}
-        return picks if isinstance(picks, dict) else {}
-
-    def save_panel_picks(self, guild_id: int, user_id: int, command: str, picks: dict[str, Any]) -> None:
-        """Remember someone's picks on a command's panel; an empty dict forgets them."""
-        with self.connect() as db:
-            if not picks:
-                db.execute(
-                    "DELETE FROM panel_saves WHERE guild_id=? AND user_id=? AND command=?",
-                    (guild_id, user_id, command),
-                )
-                return
-            db.execute(
-                "INSERT INTO panel_saves (guild_id, user_id, command, picks, saved_at) VALUES (?,?,?,?,?) "
-                "ON CONFLICT(guild_id, user_id, command) DO UPDATE SET picks=excluded.picks, saved_at=excluded.saved_at",
-                (guild_id, user_id, command, json.dumps(picks)[:8000], utcnow().isoformat()),
-            )
 
     def config(self, guild_id: int) -> sqlite3.Row | None:
         """Fetch one guild's persisted configuration, if it has been initialized."""

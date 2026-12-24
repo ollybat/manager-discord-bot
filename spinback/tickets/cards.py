@@ -479,7 +479,7 @@ def _took(minutes: float | None) -> str:
     return f"about {kit.lasting(minutes)}" if minutes is not None else "not enough tickets yet"
 
 
-def stats_card(guild: Any, stats: TicketStats) -> Card:
+def stats_parts(stats: TicketStats) -> list[Any]:
     """The numbers: what's open, what was closed, how quick staff are, and what players thought of it."""
     now = (
         f"**Open now:** {stats.open_total}\n**Nobody on it:** {stats.unclaimed}\n"
@@ -504,8 +504,7 @@ def stats_card(guild: Any, stats: TicketStats) -> Card:
         if stats.rating_average is not None
         else "**Rating:** No ratings yet. Players are asked when their ticket closes."
     )
-    return Card(
-        kit.banner("numbers", "## 🎫 Support numbers"),
+    return [
         now if stats.open_total else "Nothing is open right now.",
         kit.divider(),
         f"**Closed in {RECENT_WINDOW_DAYS} days:** {stats.closed_recent}\n"
@@ -513,4 +512,8 @@ def stats_card(guild: Any, stats: TicketStats) -> Card:
         f"**Until someone takes it:** {_took(stats.average_claim_minutes)}\n"
         f"**Until it's closed:** {_took(stats.average_close_minutes)}\n{rating}",
         [kit.divider(), f"### 🏆 Most tickets taken\n{takers}"] if takers else None,
-    )
+    ]
+
+
+def stats_card(stats: TicketStats) -> Card:
+    return Card(kit.banner("numbers", "## 🎫 Support numbers"), *stats_parts(stats))

@@ -16,8 +16,6 @@ import discord
 from spinback.brand.logo_image import (
     LOGO_CONTENT_TYPE,
     LOGO_FILENAME,
-    LOGO_HEIGHT,
-    LOGO_WIDTH,
     bundled_logo_bytes,
 )
 
@@ -99,7 +97,7 @@ def guild_logo(guild_id: Any = 0, database: Any = None) -> tuple[bytes, str, str
 
 
 def logo_url(filename: str) -> str:
-    """The attachment URL that an embed or a media item points at."""
+    """The attachment URL that a picture on a card points at."""
     return f"attachment://{filename}"
 
 
@@ -113,27 +111,3 @@ def logo_file(guild_id: Any = 0, database: Any = None) -> discord.File:
     """The file to attach whenever a message shows the logo."""
     data, filename, _content_type = guild_logo(guild_id, database)
     return discord.File(io.BytesIO(data), filename=filename)
-
-
-def attach_logo(
-    embed: discord.Embed,
-    guild_id: Any = 0,
-    database: Any = None,
-    *,
-    thumbnail: bool = False,
-) -> discord.File:
-    """Point an embed at this server's logo and return the file to send beside it."""
-    data, filename, _content_type = guild_logo(guild_id, database)
-    url = logo_url(filename)
-    if thumbnail:
-        embed.set_thumbnail(url=url)
-    else:
-        embed.set_image(url=url)
-    return discord.File(io.BytesIO(data), filename=filename)
-
-
-def source_label(guild_id: Any, database: Any = None) -> str:
-    """How the setup status page describes this server's logo."""
-    if stored_logo(guild_id, database):
-        return "Your uploaded logo"
-    return f"The bundled {LOGO_WIDTH}x{LOGO_HEIGHT} SpinBack mark"

@@ -148,7 +148,7 @@ async def ticket_list(i: discord.Interaction):
 @_slowly(5, 60.0)
 async def ticket_stats(i: discord.Interaction):
     await i.response.defer(ephemeral=True)
-    await kit.answer(i, cards.stats_card(i.guild, collect(bot.database, i.guild.id)))
+    await kit.answer(i, cards.stats_card(collect(bot.database, i.guild.id)))
 
 
 @bot.tree.command(name="reimburse", description="Ask staff to give back items you lost to a bug")

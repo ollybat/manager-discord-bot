@@ -15,6 +15,7 @@ from spinback.community import account, rules, suggestions
 from spinback.core import rce
 from spinback.core.rce import GameServer, PlayerProfile
 from spinback.core.utils import utcnow
+from spinback.staff import reports
 from spinback.staff.stats import parse_time
 from spinback.tickets import cards, panel, rating
 from spinback.ui import kit
@@ -92,6 +93,9 @@ class PlayerHub(Panel):
         async def suggest(interaction: Any) -> None:
             await suggestions.start(interaction, self.bot)
 
+        async def report(interaction: Any) -> None:
+            await reports.start(interaction, self.bot)
+
         ideas = suggestions.channel_of(self.bot, self.guild)
         return self.card(
             "## 🧭 Player hub",
@@ -103,6 +107,11 @@ class PlayerHub(Panel):
             [kit.setting(name, now, kit.button(label, self.go(page))) for name, now, label, page in rows],
             kit.setting("💡 Suggestions", f"Vote on ideas in <#{ideas.id}>", kit.button("Suggest", suggest))
             if ideas
+            else None,
+            kit.setting(
+                "🚨 Reports", "Somebody broke the rules? Only staff read it.", kit.button("Report", report)
+            )
+            if reports.channel_of(self.bot, self.guild)
             else None,
             kit.divider(),
             kit.row(

@@ -4,6 +4,7 @@ from unittest import mock
 
 import discord
 
+import cards
 import spinback.bot as botmod
 from spinback.core.utils import anti_link_config_updates, anti_link_strike
 
@@ -69,7 +70,7 @@ class AntiLinkScanTests(unittest.TestCase):
         message = FakeMessage(fake_member(), channel, "join https://evil.example/now")
         self.run_scan(message)
         self.assertTrue(message.deleted)
-        self.assertIn("outside links aren't allowed", channel.sent[0][0][0])
+        self.assertIn("links to other places aren't allowed", cards.words(channel.sent[0][1]["view"]))
 
     def test_staff_can_post_links(self):
         message = FakeMessage(fake_member(admin=True), fake_channel(), "https://evil.example")

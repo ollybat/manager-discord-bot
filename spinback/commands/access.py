@@ -69,8 +69,7 @@ def _admin_rule(interaction: Any) -> None:
         raise NotAllowed("Only for admins", "Moderators can't change settings. Ask an admin.")
 
 
-def _dashboard_access(interaction: Any) -> bool:
-    guild, member = interaction.guild, interaction.user
+def _runs_the_server(guild: Any, member: Any) -> bool:
     if not guild or not isinstance(member, discord.Member):
         return False
     if member.id == guild.owner_id:  # also before any role is picked: somebody has to be able to start
@@ -81,6 +80,10 @@ def _dashboard_access(interaction: Any) -> bool:
     return bool(
         {role.id for role in member.roles} & {int(config["owner_role"]), int(config["co_owner_role"])}
     )
+
+
+def _dashboard_access(interaction: Any) -> bool:
+    return _runs_the_server(interaction.guild, interaction.user)
 
 
 def _dashboard_rule(interaction: Any) -> None:
@@ -112,6 +115,7 @@ PLAYER_COMMANDS = frozenset(
         "avatar",
         "account",
         "report",
+        "Report message",
         "reimburse",
         "suggestion send",
         "ticket requestclose",
@@ -155,7 +159,7 @@ def _visibility(command) -> discord.Permissions:
         else [command.qualified_name]
     )
     tiers = {guides.COMMAND_ACCESS.get(path, guides.STAFF) for path in paths}
-    if tiers & {guides.STAFF, guides.MANAGE_MESSAGES}:
+    if tiers & {guides.STAFF}:
         return discord.Permissions(manage_messages=True)
     if tiers & {guides.ADMIN, guides.DASHBOARD}:
         return discord.Permissions(manage_guild=True)

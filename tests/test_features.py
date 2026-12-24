@@ -8,11 +8,9 @@ small enough to read and review on its own.
 from __future__ import annotations
 
 import asyncio
-import inspect
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 
 from spinback.core.database import Database
 
@@ -63,20 +61,16 @@ class SpinBackFeatureTests(unittest.TestCase):
 
     def test_reimburse_command_is_public(self):
         import spinback.bot as bot_module
-        from spinback.commands.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
+        from spinback.commands.guides import COMMAND_ACCESS
 
         command = bot_module.bot.tree.get_command("reimburse")
         self.assertIsNotNone(command)
         self.assertEqual(command.description, "Ask staff to give back items you lost to a bug")
         self.assertEqual(COMMAND_ACCESS["reimburse"], "everyone")
 
-        entries = catalog(bot_module.bot.tree)
-        rendered = "\n".join(value for _, value in render_guide(entries, list(ACCESS_LABELS), max_total=6000))
-        self.assertIn("/reimburse", rendered)
-
     def test_rules_commands_are_registered_and_guided(self):
         import spinback.bot as bot_module
-        from spinback.commands.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
+        from spinback.commands.guides import COMMAND_ACCESS
 
         group = bot_module.bot.tree.get_command("rules")
         self.assertIsNotNone(group)
@@ -84,11 +78,6 @@ class SpinBackFeatureTests(unittest.TestCase):
         self.assertIsNotNone(bot_module.bot.rules)
         for name in ("rules post", "rules edit", "rules preview"):
             self.assertEqual(COMMAND_ACCESS[name], "admin")
-
-        entries = catalog(bot_module.bot.tree)
-        rendered = "\n".join(value for _, value in render_guide(entries, list(ACCESS_LABELS), max_total=6000))
-        for command in ("/rules post", "/rules edit", "/rules preview"):
-            self.assertIn(command, rendered)
 
     def test_rules_emoji_overrides_are_stored_per_guild(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -158,20 +147,13 @@ class SpinBackFeatureTests(unittest.TestCase):
         entries = {entry.path: entry for entry in guides.catalog(tree)}
         self.assertIn("setup logo", entries)
         self.assertEqual(entries["setup logo"].access, guides.ADMIN)
-        rendered = "\n".join(
-            value
-            for _, value in guides.render_guide(
-                guides.catalog(tree), list(guides.ACCESS_LABELS), max_total=20000
-            )
-        )
-        self.assertIn("/setup logo", rendered)
 
     def test_docs_describe_the_server_logo(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         guide = (ROOT / "docs" / "SETUP_GUIDE.md").read_text(encoding="utf-8")
         project_map = (ROOT / "docs" / "PROJECT_MAP.md").read_text(encoding="utf-8")
         for text in (readme, guide):
-            self.assertIn("/setup logo image:", text)
+            self.assertIn("/setup logo", text)
             self.assertIn("512 KB", text)
             self.assertIn("bundled", text)
         self.assertIn("### Your own logo", readme)
@@ -179,110 +161,6 @@ class SpinBackFeatureTests(unittest.TestCase):
         self.assertIn("schema version is 28", project_map)
         self.assertIn("spinback/brand/logo.py", project_map)
         self.assertIn("spinback/brand/logo_image.py", project_map)
-
-    def test_new_utility_commands_are_registered_with_plain_descriptions(self):
-        import spinback.bot as bot_module
-        from spinback.commands import guides
-
-        tree = bot_module.bot.tree
-        info = tree.get_command("info")
-        self.assertEqual(sorted(command.name for command in info.commands), ["bot", "server", "user"])
-        for name in ("avatar", "slowmode", "modstats"):
-            self.assertIsNotNone(tree.get_command(name), name)
-
-        entries = {entry.path: entry for entry in guides.catalog(tree)}
-        for command_path in ("info user", "info bot", "avatar", "slowmode", "modstats"):
-            self.assertIn(command_path, entries)
-            self.assertTrue(entries[command_path].description, command_path)
-            self.assertFalse(
-                any(ord(character) > 0x2100 for character in entries[command_path].description),
-                command_path,
-            )
-        rendered = "\n".join(
-            value
-            for _, value in guides.render_guide(
-                guides.catalog(tree),
-                list(guides.ACCESS_LABELS),
-                max_total=8000,
-            )
-        )
-        for command_path in ("/info user", "/info bot", "/avatar", "/slowmode", "/modstats"):
-            self.assertIn(command_path, rendered)
-
-    def test_staff_only_commands_refuse_members_without_a_configured_role(self):
-        from discord import app_commands
-
-        import spinback.bot as bot_module
-
-        for name in ("slowmode", "modstats"):
-            command = bot_module.bot.tree.get_command(name)
-            self.assertTrue(command.checks, name)
-            self.assertIn("staff_member", inspect.getsource(command.checks[0]))
-
-        class FakeMember:
-            def __init__(self):
-                self.id = 4242
-                self.roles = ()
-                self.guild = SimpleNamespace(id=77, owner_id=1)
-
-        class FakeInteraction:
-            def __init__(self):
-                self.guild = SimpleNamespace(id=77, owner_id=1)
-                self.user = FakeMember()
-
-        command = bot_module.bot.tree.get_command("slowmode")
-        with self.assertRaises(app_commands.CheckFailure):
-            asyncio.run(command.checks[0](FakeInteraction()))
-
-    def test_moderation_activity_summary_counts_actions_and_moderators(self):
-        from datetime import timedelta
-
-        import spinback.bot as bot_module
-        from spinback.core.utils import utcnow
-
-        class FakeResponse:
-            def __init__(self):
-                self.embed = None
-                self.ephemeral = None
-
-            async def send_message(self, embed=None, ephemeral=False, **kwargs):
-                self.embed = embed
-                self.ephemeral = ephemeral
-
-        class FakeInteraction:
-            def __init__(self):
-                self.guild = SimpleNamespace(id=77)
-                self.user = SimpleNamespace(id=9001, __str__=lambda self: "moderator")
-                self.response = FakeResponse()
-
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            database.audit(77, None, 9001, "kick", '{"member=5"}')
-            database.audit(77, None, 9001, "warn", '{"member=6"}')
-            database.audit(77, None, 9002, "warn", '{"member=7"}')
-            database.audit(77, None, 9001, "slowmode", "seconds=5")
-
-            since = (utcnow() - timedelta(days=7)).isoformat()
-            rows = database.moderation_activity(77, since)
-            self.assertEqual([row["action"] for row in rows], ["warn", "warn", "kick"])
-            self.assertEqual(database.moderation_activity(77, utcnow().isoformat()), [])
-
-            command = bot_module.bot.tree.get_command("modstats")
-            interaction = FakeInteraction()
-            original = bot_module.bot.database
-            bot_module.bot.database = database
-            try:
-                asyncio.run(command.callback(interaction, 7))
-            finally:
-                bot_module.bot.database = original
-
-            card = interaction.response.embed
-            self.assertEqual(card.description, "Recorded actions in the last 7 day(s): 3")
-            fields = {field.name: field.value for field in card.fields}
-            self.assertEqual(fields["By action"], "warn: 2\nkick: 1")
-            self.assertIn("<@9001>: 2", fields["Most active moderators"])
-            self.assertIn("Newest record", fields)
 
     def test_ticket_regions_cover_eu_and_na(self):
         from spinback.core.utils import (

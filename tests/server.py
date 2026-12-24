@@ -99,6 +99,22 @@ class Member(discord.Member):
     async def remove_roles(self, *roles: Role, reason: str | None = None) -> None:
         self.own_roles = [role for role in self.own_roles if role not in roles]
 
+    async def edit(self, *, reason: str | None = None, **changes: Any) -> Any:
+        self._refused()
+        for key, value in changes.items():
+            setattr(self, key, value)
+        self.guild.log.append(("edit", self.id, reason))
+        return self
+
+    async def kick(self, *, reason: str | None = None) -> None:
+        self._refused()
+        self.guild.members.remove(self)
+        self.guild.log.append(("kick", self.id, reason))
+
+    def _refused(self) -> None:
+        if self.guild.refuse is not None:
+            raise self.guild.refuse
+
     def words(self) -> str:
         """Everything they were told in private."""
         return "\n".join(cards.words(message.sent) for message in self.dms)
@@ -257,6 +273,13 @@ class Channel(discord.TextChannel):
         self.deleted = True
         self.guild.channels = [channel for channel in self.guild.channels if channel is not self]
 
+    async def purge(self, *, limit: int, check: Any = None, reason: str | None = None) -> list[Any]:
+        if self.refuse is not None:
+            raise self.refuse
+        gone = [m for m in list(reversed(self.messages))[:limit] if check is None or check(m)]
+        self.messages = [m for m in self.messages if m not in gone]
+        return gone
+
     def typing(self) -> Any:
         class Typing:
             async def __aenter__(self) -> None:
@@ -300,6 +323,8 @@ class Server(SimpleNamespace):
         self.category = Category(self, 300, "Tickets")
         self.channels: list[Any] = [self.support, self.logs, self.category]
         self.refuse: Exception | None = None
+        self.banned: dict[int, Any] = {}
+        self.log: list[tuple] = []  # kicks, bans and time-outs: what, who, and the reason given to Discord
         if database is not None:
             database.upsert_config(
                 guild_id,
@@ -364,6 +389,32 @@ class Server(SimpleNamespace):
         channel.overwrites_given = overwrites
         self.channels.append(channel)
         return channel
+
+    async def ban(self, who: Any, *, reason: str | None = None, delete_message_seconds: int = 0) -> None:
+        if self.refuse is not None:
+            raise self.refuse
+        self.members = [member for member in self.members if member.id != who.id]
+        self.banned[who.id] = SimpleNamespace(user=who, reason=reason)
+        self.log.append(("ban", who.id, reason, delete_message_seconds))
+
+    async def unban(self, who: Any, *, reason: str | None = None) -> None:
+        if self.refuse is not None:
+            raise self.refuse
+        del self.banned[who.id]
+        self.log.append(("unban", who.id, reason))
+
+    async def fetch_ban(self, who: Any) -> Any:
+        if self.refuse is not None:
+            raise self.refuse
+        if who.id not in self.banned:
+            raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "Unknown Ban")
+        return self.banned[who.id]
+
+    async def bans(self, limit: int | None = 1000) -> Any:
+        if self.refuse is not None:
+            raise self.refuse
+        for entry in list(self.banned.values())[:limit]:
+            yield entry
 
     async def create_category(self, name: str, *, overwrites: Any = None, reason: str | None = None) -> Any:
         if self.refuse is not None:

@@ -196,7 +196,7 @@ class TicketsMixin:
                 "SELECT actor_id, action, metadata, created_at FROM audit_log "
                 f"WHERE guild_id=? AND action IN ({placeholders}) AND metadata LIKE ? "
                 "ORDER BY id DESC LIMIT ?",
-                (guild_id, *MODERATION_ACTIONS, f"%member={int(member_id)}%", max(1, min(int(limit), 25))),
+                (guild_id, *MODERATION_ACTIONS, f"member={int(member_id)};%", max(1, min(int(limit), 25))),
             ).fetchall()
 
     def moderation_activity(self, guild_id: int, since: str, limit: int = 500) -> list[sqlite3.Row]:
