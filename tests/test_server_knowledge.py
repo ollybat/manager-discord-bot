@@ -3,9 +3,12 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from aiohttp import web
+
 from spinback.ai.assistant import server_context
 from spinback.ai.server_layout import layout_text
 from spinback.core.rce import RceLink, format_knowledge
+from test_rce import run_with_server
 
 
 class Channel(SimpleNamespace):
@@ -107,22 +110,16 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(format_knowledge({"store": [], "events": []}), "")
 
     def test_knowledge_404_is_empty(self):
-        link = RceLink(url="http://rce", key="k" * 20)
+        async def older(_request):
+            return web.json_response({"error": "Not found."}, status=404)
 
-        class Response:
-            status = 404
+        async def body(url):
+            link = RceLink(url, "k" * 20)
+            found = await link.ensure_knowledge(1), link.knowledge_text(1)
+            await link.close()
+            return found
 
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *args):
-                return False
-
-        session = mock.Mock(closed=False)
-        session.get = mock.Mock(return_value=Response())
-        link._session = session
-        self.assertEqual(asyncio.run(link.ensure_knowledge(1)), "")
-        self.assertEqual(link.knowledge_text(1), "")
+        self.assertEqual(asyncio.run(run_with_server(older, body, "/internal/knowledge")), ("", ""))
 
     def test_unconfigured_link_skips(self):
         self.assertEqual(asyncio.run(RceLink(url="", key="").ensure_knowledge(1)), "")

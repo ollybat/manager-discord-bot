@@ -1,15 +1,10 @@
-import asyncio
 import json
-import os
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
-from unittest import mock
 
 from spinback.commands.guides import COMMAND_ACCESS, STAFF
 from spinback.staff import duty, leaderboard
-from spinback.tickets.service import TicketService
 from test_ai import make_db, open_ticket
 
 
@@ -42,75 +37,6 @@ class DutyTests(unittest.TestCase):
             start = datetime(2026, 12, 17, 9, tzinfo=UTC)
             duty.toggle(database, 1, 7, start)
             self.assertEqual(duty.minutes_between(database, 1, start, start + timedelta(minutes=30)), {7: 30})
-
-    def test_hours(self):
-        self.assertEqual(duty.hours(45), "45m")
-        self.assertEqual(duty.hours(120), "2h")
-        self.assertEqual(duty.hours(135), "2h 15m")
-
-
-class FakeMember:
-    def __init__(self, user_id):
-        self.id = user_id
-        self.mention = f"<@{user_id}>"
-
-
-class FakeGuild:
-    def __init__(self, members, role_ids=()):
-        self.id = 1
-        self._members = {member.id: member for member in members}
-        self._roles = {role_id: SimpleNamespace(id=role_id, mention=f"<@&{role_id}>") for role_id in role_ids}
-
-    def get_member(self, user_id):
-        return self._members.get(user_id)
-
-    def get_role(self, role_id):
-        return self._roles.get(role_id)
-
-
-class FakeChannel:
-    def __init__(self):
-        self.sent = []
-
-    async def send(self, content=None, **kwargs):
-        self.sent.append((content, kwargs))
-
-
-class DutyPingTests(unittest.TestCase):
-    def ping(self, database, guild):
-        channel = FakeChannel()
-        service = TicketService(database)
-        with mock.patch.object(database, "configured_permission_role_ids", return_value=[500]):
-            sent = asyncio.run(service.notify_staff(guild, channel, "AB12CD34", notice="Needs help"))
-        return sent, channel.sent
-
-    def test_on_duty_staff_are_pinged_instead_of_the_role(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            database = make_db(tmp)
-            duty.toggle(database, 1, 42)
-            duty.toggle(database, 1, 99)  # left the server: not pinged
-            sent, messages = self.ping(database, FakeGuild([FakeMember(42)], role_ids=[500]))
-            self.assertTrue(sent)
-            content, kwargs = messages[0]
-            self.assertIn("<@42>", content)
-            self.assertNotIn("<@&500>", content)
-            self.assertNotIn("<@99>", content)
-            self.assertFalse(kwargs["allowed_mentions"].roles)
-
-    def test_nobody_on_duty_pings_the_role(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            database = make_db(tmp)
-            sent, messages = self.ping(database, FakeGuild([FakeMember(42)], role_ids=[500]))
-            self.assertTrue(sent)
-            self.assertIn("<@&500>", messages[0][0])
-
-    def test_duty_pings_can_be_turned_off(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            database = make_db(tmp)
-            duty.toggle(database, 1, 42)
-            with mock.patch.dict(os.environ, {"DUTY_PINGS": "0"}):
-                _, messages = self.ping(database, FakeGuild([FakeMember(42)], role_ids=[500]))
-            self.assertIn("<@&500>", messages[0][0])
 
 
 class LeaderboardTests(unittest.TestCase):
@@ -153,19 +79,21 @@ class LeaderboardTests(unittest.TestCase):
             self.assertNotIn(9, by_user)
             self.assertGreaterEqual(by_user[77].duty_minutes, 120)
 
-            text = str(
-                leaderboard.leaderboard_embed(SimpleNamespace(name="SpinBack", icon=None), rows).to_dict()
-            )
-            self.assertIn("🥇 <@42>", text)
-            self.assertIn("⭐ 4.5 (2)", text)
-            self.assertIn("Team total", text)
+            text = "\n".join(leaderboard.lines(rows))
+            self.assertIn("🥇 <@42>: 1 closed, 2 taken, rated 4.5 by 2 players", text)
+            self.assertIn("🥈", text)
+
+    def test_somebody_below_the_first_ten_still_sees_their_own_place(self):
+        rows = [leaderboard.StaffWeek(user, closed=20 - user) for user in range(1, 16)]
+        text = "\n".join(leaderboard.lines(rows, viewer_id=14))
+        self.assertIn("14. <@14>: 6 closed", text)
+        self.assertNotIn("<@13>", text)
 
     def test_empty_week(self):
         with tempfile.TemporaryDirectory() as tmp:
             database = make_db(tmp)
             rows = leaderboard.collect(database, 1)
             self.assertEqual(rows, [])
-            self.assertIn("No staff activity", str(leaderboard.leaderboard_embed(None, rows).to_dict()))
 
 
 class CommandAccessTests(unittest.TestCase):

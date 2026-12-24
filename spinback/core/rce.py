@@ -13,17 +13,23 @@ Set RCE_API_URL (for example http://rust-console-discord-bot.railway.internal:80
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import date, datetime
 from typing import Any
 
 import aiohttp
+from discord.utils import escape_markdown
 
 log = logging.getLogger("spinback-rce")
 
 TIMEOUT_SECONDS = 6.0
+PATIENCE = 1.5
+"""Seconds to wait before a form: Discord wants it within three."""
 CACHE_SECONDS = 60.0
 RULES_CACHE_SECONDS = 15 * 60.0
 RULES_RETRY_SECONDS = 2 * 60.0  # after a failed rules lookup, try again sooner
@@ -31,6 +37,15 @@ RULE_SET_CHARS = 2500
 RULES_TOTAL_CHARS = 7000
 TERMS_CHARS = 3500
 PLATFORM_NAMES = {"xbox": "Xbox", "playstation": "PlayStation"}
+
+
+def day(stamp: str) -> str:
+    """'2026-12-14' as '14 Dec 2026'."""
+    try:
+        found = date.fromisoformat(stamp)
+    except ValueError:
+        return stamp
+    return f"{found.day} {found:%b %Y}"
 
 
 @dataclass(frozen=True)
@@ -104,27 +119,24 @@ class StoreSummary:
         return f"yes, until {self.vip_until}" if self.vip_until else "yes"
 
     def line(self) -> str:
-        """Staff summary: last order, anything undelivered, unpaid checkouts, VIP and gems."""
-        parts = []
+        """For staff: the last order, anything not delivered or not paid, VIP and Gems."""
+        parts = ["no orders"]
         if self.orders:
             last = self.orders[0]
-            parts.append(
-                f"🛒 Last order {last.paid_at or ''} {last.items} ({last.money()}, {last.state()})".replace(
-                    "  ", " "
-                )
-            )
+            paid = f" on {day(last.paid_at)}" if last.paid_at else ""
+            parts = [f"last order {last.items} for {last.money()}{paid}, {last.state()}"]
             waiting = sum(1 for o in self.orders if o.status == "paid" and not o.delivered)
             if waiting:
-                parts.append(f"📦 {waiting} paid order{'s' if waiting != 1 else ''} not delivered")
-        else:
-            parts.append("🛒 No store orders")
+                parts.append(f"⚠️ {waiting} paid order{'s' if waiting != 1 else ''} not delivered")
         if self.waiting_for_payment:
-            parts.append(f"⏳ {self.waiting_for_payment} checkout(s) not paid yet")
+            checkouts = "checkout" if self.waiting_for_payment == 1 else "checkouts"
+            parts.append(f"{self.waiting_for_payment} {checkouts} not paid yet")
         if self.vip_active:
-            parts.append(f"⭐ VIP {self.vip_text().removeprefix('yes').strip(', ') or 'active'}")
+            until = f" until {day(self.vip_until)}" if self.vip_until else ""
+            parts.append("VIP for life" if self.vip_until == "lifetime" else f"VIP{until}")
         if self.gems:
-            parts.append(f"💎 {self.gems:,} gems")
-        return " · ".join(parts)
+            parts.append(f"{self.gems:,} Gems")
+        return ". ".join(parts) + "."
 
     def for_ai(self) -> str:
         lines = ["Store record (verified, from the store database):"]
@@ -181,21 +193,21 @@ class PlayerProfile:
         return PLATFORM_NAMES.get(self.platform or "", self.platform)
 
     def line(self) -> str:
-        """One line for staff: '🎮 Olly Raider (Xbox) · ⚔️ Alpha [ALP] Leader · 🟢 online now'."""
+        """One line for staff: "**Kestrel** (Xbox), Leader of Alpha [ALP], 🟢 on the server now"."""
         if not self.linked:
-            return "🎮 Not linked with the RCE bot yet"
-        parts = [f"🎮 **{self.gamer_tag}**" + (f" ({self.platform_name()})" if self.platform else "")]
+            return "no gamer tag linked yet"
+        parts = [
+            f"**{escape_markdown(self.gamer_tag)}**" + (f" ({self.platform_name()})" if self.platform else "")
+        ]
         if self.clan_name:
             parts.append(
-                f"⚔️ {self.clan_name}"
-                + (f" [{self.clan_tag}]" if self.clan_tag else "")
-                + (f" {self.clan_rank}" if self.clan_rank else "")
+                (f"{self.clan_rank} of " if self.clan_rank else "in ")
+                + escape_markdown(self.clan_name)
+                + (f" [{escape_markdown(self.clan_tag)}]" if self.clan_tag else "")
             )
-        if self.online is True:
-            parts.append("🟢 online now")
-        elif self.online is False:
-            parts.append("⚫ offline")
-        return " · ".join(parts)
+        if self.online is not None:
+            parts.append("🟢 on the server now" if self.online else "not on the server")
+        return ", ".join(parts)
 
     def for_ai(self) -> str:
         """What the ticket AI is told, as plain facts it can rely on."""
@@ -269,17 +281,18 @@ KNOWLEDGE_CHARS = 3500
 KNOWLEDGE_ITEMS = 50
 
 
+def _moment(value: Any) -> datetime | None:
+    """A time from the RCE bot; None when there is none, or when it can't be read."""
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")) if value else None
+    except ValueError:
+        return None
+
+
 def _when(value: Any) -> str:
     """An ISO time from the RCE bot as "Thu 19 Dec 19:00 UTC", or "" when there is none."""
-    if not value:
-        return ""
-    try:
-        from datetime import datetime
-
-        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return ""
-    return f"{moment:%a %d %b %H:%M} UTC"
+    moment = _moment(value)
+    return f"{moment:%a %d %b %H:%M} UTC" if moment else ""
 
 
 def format_knowledge(data: Any) -> str:
@@ -321,20 +334,70 @@ def format_knowledge(data: Any) -> str:
 STATUS_CACHE_SECONDS = 60
 
 
+def _count(value: Any) -> int | None:
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+@dataclass(frozen=True)
+class GameServer:
+    """The game server as the RCE bot saw it a moment ago. What an older RCE bot doesn't say is None."""
+
+    up: bool
+    players: int | None = None
+    slots: int | None = None
+    queued: int | None = None
+    name: str = ""
+    next_wipe: datetime | None = None
+
+    @classmethod
+    def from_json(cls, data: Any) -> GameServer | None:
+        """None when there is no game server set up for this Discord server."""
+        if not isinstance(data, dict) or data.get("reachable") is None:
+            return None
+        return cls(
+            up=bool(data["reachable"]),
+            players=_count(data.get("playersOnline")),
+            slots=_count(data.get("slots")),
+            queued=_count(data.get("queued")),
+            name=str(data.get("name") or "")[:100],
+            next_wipe=_moment(data.get("nextWipe")),
+        )
+
+
 def format_status(data: Any) -> str:
     """The game server's live state from the RCE bot, as one line for the AI."""
-    if not isinstance(data, dict) or data.get("reachable") is None:
-        return ""  # the RCE bot has no game server set up for this Discord server
-    if not data.get("reachable"):
+    server = GameServer.from_json(data)
+    if server is None:
+        return ""
+    wipe = f" The next wipe is on {server.next_wipe:%A %d %B at %H:%M} UTC." if server.next_wipe else ""
+    if not server.up:
         return (
             "Game server: the RCE bot could not reach it just now, so it may be restarting, wiping or down. "
-            "Staff can confirm."
+            f"Staff can confirm.{wipe}"
         )
-    players = data.get("playersOnline")
     count = (
-        f", {int(players)} player{'s' if int(players) != 1 else ''} on" if isinstance(players, int) else ""
+        "" if server.players is None else f", {server.players} player{'s' if server.players != 1 else ''} on"
     )
-    return f"Game server: online right now{count} (checked a moment ago)."
+    return f"Game server: online right now{count} (checked a moment ago).{wipe}"
+
+
+async def _quick(rce: Any, ask: Callable[[], Awaitable[Any]]) -> Any:
+    if rce is None or not rce.configured:
+        return None
+    try:
+        return await asyncio.wait_for(ask(), PATIENCE)
+    except TimeoutError:
+        return None
+
+
+async def soon(rce: Any, guild_id: int, user_id: int) -> PlayerProfile | None:
+    """The player as the game bot knows them, if it answers quickly; for filling in a form or a first page."""
+    return await _quick(rce, lambda: rce.player(guild_id, user_id))
+
+
+async def server_soon(rce: Any, guild_id: int) -> GameServer | None:
+    """The game server as it is now, if the game bot answers quickly."""
+    return await _quick(rce, lambda: rce.server(guild_id))
 
 
 class RceLink:
@@ -345,7 +408,7 @@ class RceLink:
         self.key = (key if key is not None else os.getenv("RCE_API_KEY", "")).strip()
         self._cache: dict[tuple[int, int], tuple[float, PlayerProfile | None]] = {}
         self._rules: dict[int, tuple[float, str, bool]] = {}  # guild -> (when, text, worked)
-        self._status: dict[int, tuple[float, str]] = {}  # guild -> (when, line)
+        self._server: dict[int, tuple[float, Any]] = {}  # guild -> (when, what the RCE bot said)
         self._knowledge: dict[int, tuple[float, str]] = {}  # guild -> (when, text)
         self._session: aiohttp.ClientSession | None = None
 
@@ -353,18 +416,29 @@ class RceLink:
     def configured(self) -> bool:
         return bool(self.url and self.key)
 
-    async def _fetch(self, guild_id: int, user_id: int) -> PlayerProfile | None:
+    async def _ask(self, path: str, *, post: bool = False, **params: int) -> Any:
+        """What the RCE bot answers to one question; None when it can't be reached or doesn't know the question."""
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS))
-        async with self._session.get(
-            f"{self.url}/internal/player",
-            params={"guild": str(guild_id), "user": str(user_id)},
-            headers={"Authorization": f"Bearer {self.key}"},
-        ) as response:
-            if response.status != 200:
-                log.warning("RCE bot lookup answered %s", response.status)
-                return None
-            return PlayerProfile.from_json(await response.json())
+        try:
+            async with self._session.request(
+                "POST" if post else "GET",
+                f"{self.url}/internal/{path}",
+                params={name: str(value) for name, value in params.items()},
+                headers={"Authorization": f"Bearer {self.key}"},
+            ) as response:
+                if response.status == 200:
+                    return await response.json()
+                # 404 means the RCE bot is older than this question
+                log.log(
+                    logging.INFO if response.status == 404 else logging.WARNING,
+                    "The RCE bot answered %s to %s",
+                    response.status,
+                    path,
+                )
+        except (aiohttp.ClientError, TimeoutError, ValueError) as error:
+            log.warning("Could not reach the RCE bot for %s: %s", path, type(error).__name__)
+        return None
 
     async def player(self, guild_id: int, user_id: int) -> PlayerProfile | None:
         """The member's in-game profile, or None when the RCE bot is not set up or cannot be reached."""
@@ -374,11 +448,8 @@ class RceLink:
         cached = self._cache.get(key)
         if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
             return cached[1]
-        try:
-            profile = await self._fetch(*key)
-        except (aiohttp.ClientError, TimeoutError, ValueError) as error:
-            log.warning("Could not reach the RCE bot: %s", type(error).__name__)
-            profile = None
+        data = await self._ask("player", guild=key[0], user=key[1])
+        profile = PlayerProfile.from_json(data) if data is not None else None
         self._cache[key] = (time.monotonic(), profile)
         return profile
 
@@ -387,20 +458,8 @@ class RceLink:
         "gamerTag": "..."} or {"unlinked": false, "reason": "not_linked"}, or None when it cannot be reached."""
         if not self.configured:
             return None
-        try:
-            if self._session is None or self._session.closed:
-                self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS))
-            async with self._session.post(
-                f"{self.url}/internal/unlink",
-                params={"guild": str(guild_id), "user": str(user_id)},
-                headers={"Authorization": f"Bearer {self.key}"},
-            ) as response:
-                if response.status != 200:
-                    log.warning("RCE bot unlink answered %s", response.status)
-                    return None
-                data = await response.json()
-        except (aiohttp.ClientError, TimeoutError, ValueError) as error:
-            log.warning("Could not reach the RCE bot to unlink: %s", type(error).__name__)
+        data = await self._ask("unlink", post=True, guild=guild_id, user=user_id)
+        if data is None:
             return None
         self._cache.pop((int(guild_id), int(user_id)), None)
         return data if isinstance(data, dict) else None
@@ -419,54 +478,30 @@ class RceLink:
             age = time.monotonic() - cached[0]
             if age < (RULES_CACHE_SECONDS if cached[2] else RULES_RETRY_SECONDS):
                 return cached[1]
-        text, worked = (cached[1] if cached else ""), False
-        try:
-            if self._session is None or self._session.closed:
-                self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS))
-            async with self._session.get(
-                f"{self.url}/internal/rules",
-                params={"guild": str(guild_id)},
-                headers={"Authorization": f"Bearer {self.key}"},
-            ) as response:
-                if response.status == 200:
-                    text, worked = format_rules(await response.json()), True
-                else:
-                    # 404 means the RCE bot is older than this feature: keep quiet and retry later.
-                    log.info("RCE bot rules lookup answered %s", response.status)
-        except (aiohttp.ClientError, TimeoutError, ValueError) as error:
-            log.warning("Could not reach the RCE bot for rules: %s", type(error).__name__)
-        self._rules[guild_id] = (time.monotonic(), text, worked)
+        data = await self._ask("rules", guild=guild_id)
+        text = format_rules(data) if data is not None else cached[1] if cached else ""
+        self._rules[guild_id] = (time.monotonic(), text, data is not None)
         return text
 
+    async def server(self, guild_id: int) -> GameServer | None:
+        """The game server as it is now, asked at most once a minute. None when it can't be known."""
+        if not self.configured:
+            return None
+        guild_id = int(guild_id)
+        cached = self._server.get(guild_id)
+        if cached is None or time.monotonic() - cached[0] >= STATUS_CACHE_SECONDS:
+            cached = (time.monotonic(), await self._ask("server", guild=guild_id))
+            self._server[guild_id] = cached
+        return GameServer.from_json(cached[1])
+
     def status_text(self, guild_id: int) -> str:
-        """The last live server status fetched for this server (call ensure_status first)."""
-        return self._status.get(int(guild_id), (0.0, ""))[1]
+        """The last live server status fetched for this server, for the AI (call ensure_status first)."""
+        return format_status(self._server.get(int(guild_id), (0.0, None))[1])
 
     async def ensure_status(self, guild_id: int) -> str:
-        """Is the game server up, and how many are on? Re-read at most once a minute."""
-        if not self.configured:
-            return ""
-        guild_id = int(guild_id)
-        cached = self._status.get(guild_id)
-        if cached and time.monotonic() - cached[0] < STATUS_CACHE_SECONDS:
-            return cached[1]
-        line = ""
-        try:
-            if self._session is None or self._session.closed:
-                self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS))
-            async with self._session.get(
-                f"{self.url}/internal/server",
-                params={"guild": str(guild_id)},
-                headers={"Authorization": f"Bearer {self.key}"},
-            ) as response:
-                if response.status == 200:
-                    line = format_status(await response.json())
-                else:
-                    log.info("RCE bot server status answered %s", response.status)
-        except (aiohttp.ClientError, TimeoutError, ValueError) as error:
-            log.warning("Could not reach the RCE bot for server status: %s", type(error).__name__)
-        self._status[guild_id] = (time.monotonic(), line)
-        return line
+        """Is the game server up, and how many are on? For the AI, re-read at most once a minute."""
+        await self.server(guild_id)
+        return self.status_text(guild_id)
 
     def knowledge_text(self, guild_id: int) -> str:
         """The last store and events fetched for this server (call ensure_knowledge first)."""
@@ -481,21 +516,8 @@ class RceLink:
         cached = self._knowledge.get(guild_id)
         if cached and time.monotonic() - cached[0] < RULES_CACHE_SECONDS:
             return cached[1]
-        text = cached[1] if cached else ""
-        try:
-            if self._session is None or self._session.closed:
-                self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS))
-            async with self._session.get(
-                f"{self.url}/internal/knowledge",
-                params={"guild": str(guild_id)},
-                headers={"Authorization": f"Bearer {self.key}"},
-            ) as response:
-                if response.status == 200:
-                    text = format_knowledge(await response.json())
-                else:
-                    log.info("RCE bot knowledge lookup answered %s", response.status)
-        except (aiohttp.ClientError, TimeoutError, ValueError) as error:
-            log.warning("Could not reach the RCE bot for store and events: %s", type(error).__name__)
+        data = await self._ask("knowledge", guild=guild_id)
+        text = format_knowledge(data) if data is not None else cached[1] if cached else ""
         self._knowledge[guild_id] = (time.monotonic(), text)
         return text
 

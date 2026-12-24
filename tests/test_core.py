@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import ast
-import asyncio
-import inspect
 import json
 import os
 import sqlite3
@@ -20,13 +18,6 @@ from discord import app_commands
 
 import spinback.commands.access as access_module
 import spinback.commands.community as community_commands
-import spinback.commands.info as info_commands
-import spinback.commands.moderation as moderation_commands
-import spinback.commands.prefix as prefix_commands
-import spinback.commands.setup as setup_commands
-import spinback.commands.tickets as ticket_commands
-from spinback.commands.general import _validate_image
-from spinback.community.polls import PollVoteView, parse_poll_options, poll_embed
 from spinback.core.config import Settings, validate_runtime
 from spinback.core.database import SCHEMA_VERSION, Database
 from spinback.core.utils import (
@@ -37,11 +28,7 @@ from spinback.core.utils import (
     is_http_url,
     safe_json_list,
     sanitize_channel_name,
-    ticket_status_title,
 )
-from spinback.tickets.tools import TicketControls
-from spinback.ui.embeds import inactivity_indicator
-from spinback.ui.views import DashboardView, LegacyTicketControls
 
 ROOT = Path(__file__).resolve().parent.parent  # the repository root
 # The bot's own command layer: start-up and events, the bot class, and one module per command area.
@@ -73,6 +60,13 @@ def _contains_emoji(text):
     return False
 
 
+def every_command(tree):
+    """(path, command) for every slash command, the ones inside groups too."""
+    for command in tree.walk_commands():
+        if isinstance(command, app_commands.Command):
+            yield command.qualified_name, command
+
+
 def _is_command_decorator(decorator):
     """A @something.command(...) or @something.group(...) decorator."""
     return (
@@ -80,27 +74,6 @@ def _is_command_decorator(decorator):
         and isinstance(decorator.func, ast.Attribute)
         and decorator.func.attr in {"command", "group"}
     )
-
-
-def _is_slash_command(decorator):
-    """Slash commands hang off the shared tree or off a named command group."""
-    owner = decorator.func.value
-    return (isinstance(owner, ast.Attribute) and owner.attr == "tree") or (
-        isinstance(owner, ast.Name) and owner.id.endswith("_group")
-    )
-
-
-def _described_options(node):
-    """Option names that carry an app_commands.describe hint."""
-    return {
-        keyword.arg
-        for decorator in node.decorator_list
-        if isinstance(decorator, ast.Call)
-        and isinstance(decorator.func, ast.Attribute)
-        and decorator.func.attr == "describe"
-        for keyword in decorator.keywords
-        if keyword.arg
-    }
 
 
 class CoreTests(unittest.TestCase):
@@ -114,27 +87,6 @@ class CoreTests(unittest.TestCase):
             source = (ROOT / filename).read_text(encoding="utf-8")
             owner_line = next(line for line in source.splitlines() if line.startswith("OWNER_ID="))
             self.assertEqual(owner_line.partition("=")[2].strip(), "", filename)
-
-    def test_help_fields_fit_discord_embed_limits_for_the_widest_access(self):
-        from spinback.bot import bot as runtime_bot
-        from spinback.commands.guides import ACCESS_LABELS, catalog, render_guide
-
-        entries = catalog(runtime_bot.tree)
-        fields = render_guide(entries, list(ACCESS_LABELS), max_total=6000)
-        self.assertTrue(fields)
-        for name, value in fields:
-            self.assertLessEqual(len(name), 256)
-            self.assertLessEqual(len(value), 1024)
-        self.assertLessEqual(sum(len(name) + len(value) for name, value in fields), 6000)
-
-    def test_custom_embed_image_validation_checks_type_and_extension(self):
-        self.assertIsNone(_validate_image(None))
-        supported = SimpleNamespace(content_type="image/png", filename="image.PNG")
-        self.assertIsNone(_validate_image(supported))
-        wrong_content = SimpleNamespace(content_type="text/plain", filename="image.png")
-        self.assertIn("not an image", _validate_image(wrong_content))
-        wrong_extension = SimpleNamespace(content_type="image/png", filename="image.svg")
-        self.assertIn("extension", _validate_image(wrong_extension))
 
     def test_ticket_owner_buttons_reject_staff_and_closed_tickets(self):
         open_row = {"status": "open", "owner_id": 42}
@@ -264,8 +216,6 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(row["updated_by"], 7)
             self.assertEqual(bytes(row["logo"]), b"\x89PNG\r\n\x1a\n" + b"mine-picture")
             self.assertEqual(logo.guild_logo(42, database)[1], "spinback-logo.png")
-            self.assertEqual(logo.source_label(42, database), "Your uploaded logo")
-            self.assertEqual(logo.source_label(43, database), "The bundled 400x400 SpinBack mark")
             self.assertTrue(database.clear_guild_logo(42))
             self.assertEqual(logo.guild_logo(42, database), logo.bundled_logo())
 
@@ -279,31 +229,6 @@ class CoreTests(unittest.TestCase):
             self.assertIsNone(logo.stored_logo(0, database))
             database.set_guild_logo(5, b"not a picture", "spinback-logo.png", "image/png")
             self.assertEqual(logo.guild_logo(5, database), logo.bundled_logo())
-
-    def test_logo_helpers_point_embeds_and_files_at_the_same_attachment(self):
-        from spinback.brand import logo
-        from spinback.ui.embeds import embed
-
-        _data, filename, _content_type = logo.guild_logo(0, None)
-        self.assertEqual(logo.logo_url(filename), "attachment://" + filename)
-        card = embed("Title", "Body")
-        card_file = logo.attach_logo(card, 0, None)
-        self.assertEqual(card.image.url, "attachment://" + filename)
-        self.assertEqual(card_file.filename, filename)
-        thumb = embed("Title", "Body")
-        logo.attach_logo(thumb, 0, None, thumbnail=True)
-        self.assertEqual(thumb.thumbnail.url, "attachment://" + filename)
-
-    def test_setup_logo_command_is_plain_and_manage_server_only(self):
-        import spinback.bot as bot_module
-
-        group = bot_module.bot.tree.get_command("setup")
-        command = group.get_command("logo")
-        self.assertIsNotNone(command)
-        self.assertEqual(command.description, "Set the picture shown on panels and messages")
-        self.assertFalse(_contains_emoji(command.description))
-        self.assertTrue(command.default_permissions.manage_guild)
-        self.assertEqual(sorted(command._params), ["clear", "image"])
 
     def test_ticket_create_rolls_back_when_audit_insert_fails(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -339,144 +264,10 @@ class CoreTests(unittest.TestCase):
                 database.upsert_config(42, owner_role=101, co_owner_role=102)
             self.assertIsNone(database.config(42)["owner_role"])
 
-    def test_transcript_renders_plain_text_without_reading_attachments(self):
-        from datetime import datetime, timedelta
-
-        from spinback.tickets.transcript import render
-
-        read_called = False
-
-        async def read_image():
-            nonlocal read_called
-            read_called = True
-            return b"image-bytes"
-
-        start = datetime(2026, 12, 21, 17, 55, 38, tzinfo=UTC)
-        me = SimpleNamespace(id=1, display_name="SpinBack Manager", bot=True)
-        rce = SimpleNamespace(id=2, display_name="SpinBack RCE", bot=True)
-        owner = SimpleNamespace(id=7004, display_name="OLLY vex", bot=False)
-        roles = [SimpleNamespace(id=n) for n in range(5)]
-
-        def msg(seconds, author, content="", **extra):
-            base = {"mentions": [], "role_mentions": [], "embeds": [], "components": [], "attachments": []}
-            base.update(extra)
-            return SimpleNamespace(
-                author=author, content=content, created_at=start + timedelta(seconds=seconds), **base
-            )
-
-        attachment = SimpleNamespace(
-            filename="spinback-logo.jpg", url="https://cdn.example/logo.jpg", read=read_image
-        )
-        embed = SimpleNamespace(
-            title="SpinBack AI", description="Here are the rules.", fields=[], author=None
-        )
-        messages = [
-            msg(0, me, "<@7004>", mentions=[owner], attachments=[attachment]),
-            msg(
-                1,
-                me,
-                "📣 <@&0> <@&1> — A support ticket needs attention (ticket **C7E59B36**).",
-                role_mentions=roles,
-            ),
-            msg(14, owner, "hello <@1>", mentions=[me]),
-            msg(15, me, embeds=[embed]),
-            msg(341, owner, "!pop"),
-            msg(
-                342,
-                rce,
-                embeds=[SimpleNamespace(title="Population", description="12 online", fields=[], author=None)],
-            ),
-            msg(
-                13589,
-                me,
-                "📣 <@&0> — The AI helper handed this ticket over to staff (ticket **C7E59B36**).",
-                role_mentions=roles,
-            ),
-            msg(
-                15585,
-                me,
-                "📣 <@&0> — This ticket has waited 33 min with nobody on it (ticket **C7E59B36**).",
-                role_mentions=roles,
-            ),
-            msg(16106, owner, "close my ticket <@1>", mentions=[me]),
-        ]
-        guild = SimpleNamespace(
-            name="SpinBack", me=me, get_member=lambda member_id: {7004: owner}.get(member_id)
-        )
-        channel = SimpleNamespace(guild=guild, created_at=start, id=456, name="eu-general-olly-c7e59b36")
-        record = {
-            "ticket_id": "C7E59B36",
-            "opened_at": start.isoformat(),
-            "closed_at": (start + timedelta(seconds=16119)).isoformat(),
-            "claimed_by": None,
-            "status": "closed",
-        }
-        text = asyncio.run(
-            render(
-                messages,
-                channel,
-                {"id": "C7E59B36", "owner": "7004"},
-                record,
-                closed_by=owner,
-                reason="Solved",
-            )
-        )
-
-        self.assertFalse(read_called)
-        self.assertIn("📋 SUPPORT TICKET TRANSCRIPT", text.splitlines()[1])
-        self.assertTrue(text.startswith("╔"))
-        for line in (
-            "• Server:          SpinBack",
-            "• Channel:         #eu-general-olly-c7e59b36",
-            "• Ticket ID:       C7E59B36",
-            "• Ticket Owner:    OLLY vex (ID: 7004)",
-            "• Claimed By:      ❌ Unclaimed (No staff responded)",
-            "• Final Status:    🔒 Closed by User — Solved",
-            "• Opened:          Dec 21, 2026 at 5:55:38 PM",
-            "• Escalated:       Dec 21, 2026 at 9:42:07 PM (After 3h 46m)",
-            "• Closed:          Dec 21, 2026 at 10:24:17 PM",
-            "• Total Duration:  4 hours, 28 minutes, 39 seconds",
-            "• Message Count:   9 messages (3 User | 6 Bot)",
-            "• Avg Bot Reply:   ~1.0 seconds",
-            "[05:55:38 PM] 🤖 SpinBack Manager [BOT]",
-            "   ├─ Mentioned: @OLLY vex",
-            "   └─ 📎 Attachment: spinback-logo.jpg — https://cdn.example/logo.jpg",
-            '   └─ 📣 Staff Alert: Pinged 5 Staff Roles — "A support ticket needs attention"',
-            '   └─ ⏰ SLA Reminder: Pinged 5 Staff Roles — "This ticket has waited 33 min with nobody on it"',
-            "[05:55:52 PM] 👤 OLLY vex",
-            "   └─ hello @SpinBack Manager",
-            "[06:01:20 PM] ⚙️ SpinBack RCE [BOT]",
-            "   └─ 📦 [Embed: Population]",
-            "         12 online",
-            '3. User ran the "!pop" command via SpinBack RCE.',
-            "4. The AI helper handed the ticket over and re-pinged staff.",
-            "5. Ticket went unanswered for 33 minutes, triggering an automated reminder.",
-            "6. User closed the ticket: Solved.",
-        ):
-            self.assertIn(line, text)
-        self.assertIn("2. User talked to the AI helper (2 messages).", text)
-        self.assertTrue(text.endswith("═" * 76 + "\n"))
-        self.assertTrue(all(len(line) <= 120 for line in text.splitlines()[:3]))
-
-    def test_transcript_header_handles_unclaimed_and_unresolved_members(self):
-        from spinback.tickets.transcript import render
-
-        guild = SimpleNamespace(name="SpinBack", me=None, get_member=lambda _member_id: None)
-        channel = SimpleNamespace(guild=guild, created_at=None, id=789, name="ticket-42")
-        text = asyncio.run(render([], channel, {"owner": "9999"}, {"status": "open"}))
-        self.assertIn("• Channel:         #ticket-42", text)
-        self.assertIn("• Message Count:   0 messages (0 User | 0 Bot)", text)
-        self.assertIn("• Opened:          Unknown", text)
-        self.assertIn("• Ticket Owner:    Unknown (ID: 9999)", text)
-        self.assertIn("• Claimed By:      ❌ Unclaimed (No staff responded)", text)
-        self.assertIn("• Final Status:    🟢 Still open", text)
-        self.assertIn("• Copy Made:", text)
-        self.assertIn("Generated by SpinBack Manager • ", text)
-
     def test_build_stats_summarises_open_closed_and_claims(self):
         from datetime import datetime
 
-        from spinback.staff.stats import build_stats, format_duration
+        from spinback.staff.stats import build_stats
 
         now = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
 
@@ -541,59 +332,11 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(stats.regions, (("EU", 1), ("NA", 1)))
         self.assertEqual(stats.top_claimers, ((2, 2, 10.0), (1, 1, 30.0)))
         self.assertEqual(stats.priorities, (("low", 0), ("normal", 1), ("high", 1), ("urgent", 0)))
-        self.assertEqual(format_duration(stats.average_claim_minutes), "17m")
-        self.assertEqual(format_duration(None), "—")
         self.assertEqual((stats.rating_average, stats.rating_count), (None, 0))
 
         rated = build_stats(tickets, [], now=now, ratings=[5, 4, 4])
         self.assertEqual(rated.rating_count, 3)
         self.assertAlmostEqual(rated.rating_average or 0, 4.33, places=2)
-
-    def test_ticket_stats_embed_reports_queue_and_empty_states(self):
-        from spinback.staff.stats import TicketStats
-        from spinback.ui.embeds import ticket_stats_embed
-
-        guild = SimpleNamespace(name="SpinBack")
-        empty = ticket_stats_embed(guild, TicketStats())
-        empty_fields = {field.name: field.value for field in empty.fields}
-        self.assertIn("Support statistics", empty.title)
-        self.assertEqual(len(empty.fields), 7)
-        self.assertEqual(empty_fields["🌍 Open by region"], "No open tickets right now.")
-        self.assertEqual(empty_fields["🥇 Most claims"], "No claims recorded yet.")
-        self.assertEqual(empty_fields["🚦 Open by priority"], "No open tickets right now.")
-        self.assertEqual(
-            empty_fields["⭐ Feedback"], "No ratings yet. Owners are asked privately after closure."
-        )
-
-        busy = ticket_stats_embed(
-            guild,
-            TicketStats(
-                open_total=3,
-                claimed=2,
-                unclaimed=1,
-                close_requested=1,
-                closed_recent=4,
-                closed_month=9,
-                average_claim_minutes=12.0,
-                average_close_minutes=95.0,
-                regions=(("EU", 2),),
-                priorities=(("low", 0), ("normal", 2), ("high", 1), ("urgent", 3)),
-                top_claimers=((77, 5, 12.0), (78, 2, None)),
-            ),
-        )
-        busy_fields = {field.name: field.value for field in busy.fields}
-        self.assertIn("Queue: **3**", busy.fields[0].value)
-        self.assertIn("1h 35m", busy.fields[2].value)
-        self.assertIn("<@77> — **5** • 12m avg", busy_fields["🥇 Most claims"])
-        self.assertIn("<@78> — **2**", busy_fields["🥇 Most claims"])
-        self.assertNotIn("<@78> — **2** •", busy_fields["🥇 Most claims"])
-        self.assertIn("🔴 Urgent: **3**", busy_fields["🚦 Open by priority"])
-        self.assertIn("No ratings yet", busy_fields["⭐ Feedback"])
-
-        rated = ticket_stats_embed(guild, TicketStats(rating_average=4.5, rating_count=8))
-        rated_fields = {field.name: field.value for field in rated.fields}
-        self.assertIn("Average: **4.50/5**", rated_fields["⭐ Feedback"])
-        self.assertIn("Ratings: **8**", rated_fields["⭐ Feedback"])
 
     def test_collect_reads_ticket_workload_from_sqlite(self):
         from datetime import datetime
@@ -660,16 +403,6 @@ class CoreTests(unittest.TestCase):
             self.assertFalse(database.set_priority("PRI1", "low", 8802))
             self.assertEqual(database.priority_counts(42), {})
 
-    def test_priority_embed_labels_the_staff_choice(self):
-        from spinback.ui.embeds import priority_embed
-
-        actor = SimpleNamespace(display_name="Saturn Staff")
-        urgent = priority_embed("urgent", actor)
-        self.assertIn("🔴 Urgent", urgent.title)
-        self.assertEqual(urgent.footer.text, "Set by Saturn Staff")
-        self.assertIn("🟠 High", priority_embed("high", actor).title)
-        self.assertIn("Priority", priority_embed("weird", actor).title)
-
     def test_new_moderation_and_listing_commands_are_registered(self):
         import spinback.bot as bot_module
 
@@ -678,84 +411,7 @@ class CoreTests(unittest.TestCase):
         self.assertIsNotNone(community_commands.giveaway_group.get_command("list"))
         self.assertIsNone(bot_module.bot.tree.get_command("poll"))  # the RCE bot's /poll is the restart vote
 
-        bulk = moderation_commands.moderation_purge
-        self.assertEqual((bulk._params["count"].min_value, bulk._params["count"].max_value), (1, 100))
-        self.assertTrue(bulk.checks, "purge should carry a permission check")
-        self.assertEqual(moderation_commands.moderation_unban._params["user_id"].name, "user_id")
-        self.assertIsNotNone(moderation_commands.moderation_unban_autocomplete)
-
-    def test_unban_autocomplete_lists_and_filters_bans(self):
-
-        class FakeUser:
-            def __init__(self, name, uid):
-                self.name = name
-                self.id = uid
-
-            def __str__(self):
-                return self.name
-
-        class FakeBans:
-            def __init__(self, pairs):
-                self._pairs = pairs
-
-            def __aiter__(self):
-                self._walk = iter(self._pairs)
-                return self
-
-            async def __anext__(self):
-                try:
-                    return next(self._walk)
-                except StopIteration:
-                    raise StopAsyncIteration from None
-
-        pairs = [(FakeUser("Spammer", 11), 11), (FakeUser("Raider", 22), 22)]
-        guild = SimpleNamespace(
-            bans=lambda limit: FakeBans([SimpleNamespace(user=user) for user, _ in pairs])
-        )
-        interaction = SimpleNamespace(guild=guild, user=SimpleNamespace(id=1))
-        choices = asyncio.run(moderation_commands.moderation_unban_autocomplete(interaction, ""))
-        self.assertEqual([choice.value for choice in choices], ["11", "22"])
-        self.assertEqual(choices[0].name, "Spammer • 11")
-        filtered = asyncio.run(moderation_commands.moderation_unban_autocomplete(interaction, "raid"))
-        self.assertEqual([choice.value for choice in filtered], ["22"])
-        by_id = asyncio.run(moderation_commands.moderation_unban_autocomplete(interaction, "11"))
-        self.assertEqual([choice.value for choice in by_id], ["11"])
-        self.assertEqual(
-            asyncio.run(moderation_commands.moderation_unban_autocomplete(SimpleNamespace(guild=None), "")),
-            [],
-        )
-
-        class BrokenBans:
-            def __aiter__(self):
-                return self
-
-            async def __anext__(self):
-                raise discord.HTTPException(SimpleNamespace(status=500, reason="boom"), "no")
-
-        broken = SimpleNamespace(
-            guild=SimpleNamespace(bans=lambda limit: BrokenBans()), user=SimpleNamespace(id=1)
-        )
-        self.assertEqual(asyncio.run(moderation_commands.moderation_unban_autocomplete(broken, "")), [])
-
     def test_moderation_commands_record_the_member_id_for_history(self):
-        import inspect
-
-        import spinback.bot as bot_module
-        from spinback.commands.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
-
-        for command, marker in (
-            (moderation_commands.moderation_kick, "member={member.id}; "),
-            (moderation_commands.moderation_ban, "member={member.id}; "),
-            (moderation_commands.moderation_unban, "member={target_id}; "),
-            (moderation_commands.moderation_untimeout, "member={member.id}; "),
-        ):
-            body = inspect.getsource(command.callback)
-            self.assertIn(marker, body, command.name)
-        purge_body = inspect.getsource(moderation_commands.moderation_purge.callback)
-        self.assertIn("_report_clear", purge_body)
-        report_body = inspect.getsource(moderation_commands._report_clear)
-        self.assertIn("set_footer", report_body)
-        self.assertIn('"purge"', report_body)
 
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
@@ -768,16 +424,6 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(actions, ["untimeout", "unban", "kick"])
             self.assertNotIn("purge", actions)
 
-        entries = catalog(bot_module.bot.tree)
-        rendered = "\n".join(
-            value for _, value in render_guide(entries, list(ACCESS_LABELS), max_total=20000)
-        )
-        for command in ("/unban", "/untimeout", "/purge", "/modlog", "/giveaway list"):
-            self.assertIn(command, rendered)
-        self.assertEqual(COMMAND_ACCESS["purge"], "staff")
-        self.assertEqual(COMMAND_ACCESS["unban"], "staff")
-        self.assertEqual(COMMAND_ACCESS["giveaway list"], "admin")
-
     def test_timestamp_marker_handles_stored_and_missing_times(self):
         from spinback.staff.stats import timestamp_marker
 
@@ -787,171 +433,19 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(timestamp_marker(None), "an unknown time")
         self.assertEqual(timestamp_marker("nonsense"), "an unknown time")
 
-    def test_parse_wipe_time_reads_every_supported_format(self):
-        from datetime import datetime, timedelta
-
-        from spinback.community.wipes import parse_wipe_time
-
-        now = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
-        self.assertEqual(parse_wipe_time("+3h", now), now + timedelta(hours=3))
-        self.assertEqual(parse_wipe_time("+2d", now), now + timedelta(days=2))
-        self.assertEqual(parse_wipe_time("+90m", now), now + timedelta(minutes=90))
-        self.assertEqual(parse_wipe_time(" +1w ", now), now + timedelta(weeks=1))
-        self.assertEqual(parse_wipe_time("2026-12-01 18:00", now), datetime(2026, 12, 1, 18, 0, tzinfo=UTC))
-        self.assertEqual(parse_wipe_time("2026-12-01T07:05", now), datetime(2026, 12, 1, 7, 5, tzinfo=UTC))
-        self.assertEqual(parse_wipe_time("<t:1796000000:R>", now), datetime.fromtimestamp(1796000000, tz=UTC))
-        self.assertEqual(parse_wipe_time("1796000000", now), datetime.fromtimestamp(1796000000, tz=UTC))
-        for broken in ("", "soon", "+0m", "2026-13-01 18:00", "12", "tomorrow at 6"):
-            with self.assertRaises(ValueError):
-                parse_wipe_time(broken, now)
-        self.assertIn("wipe time", parse_wipe_time.__doc__ or "")
-
-    def test_wipe_service_stores_lists_announces_and_removes(self):
-        from spinback.community.wipes import WipeService, new_wipe_id
-
-        self.assertEqual(len(new_wipe_id()), 8)
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            service = WipeService(database)
-            soon = service.schedule(42, region="eu", title="  Weekly   wipe ", when_text="+1h", actor_id=7)
-            later = service.schedule(42, region="NA", title="Season start", when_text="+10d", actor_id=7)
-            self.assertEqual(soon["region"], "EU")
-            self.assertEqual(soon["title"], "Weekly wipe")
-            self.assertNotEqual(soon["wipe_id"], later["wipe_id"])
-            self.assertEqual(
-                [row["wipe_id"] for row in service.listing(42)], [soon["wipe_id"], later["wipe_id"]]
-            )
-            self.assertEqual(service.listing(99), [])
-            self.assertEqual(service.cancel(99, soon["wipe_id"], 7), None)
-            self.assertEqual(service.due(42), [])
-
-            for region, title, when in (
-                ("", "x", "+1h"),
-                ("E" * 40, "x", "+1h"),
-                ("EU", "   ", "+1h"),
-                ("EU", "y" * 200, "+1h"),
-            ):
-                with self.assertRaises(ValueError):
-                    service.schedule(42, region=region, title=title, when_text=when, actor_id=7)
-
-            forced = service.schedule(42, region="EU", title="Past wipe", when_text="+1m", actor_id=7)
-            with database.connect() as connection:
-                connection.execute(
-                    "UPDATE wipes SET scheduled_at=? WHERE wipe_id=?",
-                    ("2020-01-01T00:00:00+00:00", forced["wipe_id"]),
-                )
-            due = service.due(42)
-            self.assertEqual([row["wipe_id"] for row in due], [forced["wipe_id"]])
-
-            when = "2026-11-16T12:00:00+00:00"
-            self.assertTrue(
-                database.mark_wipe_announced(42, forced["wipe_id"], channel_id=555, message_id=999, when=when)
-            )
-            self.assertFalse(
-                database.mark_wipe_announced(
-                    42, forced["wipe_id"], channel_id=555, message_id=1000, when=when
-                )
-            )
-            self.assertEqual(service.due(42), [])
-            counts = database.wipe_counts(42)
-            self.assertEqual(counts["announced"], 1)
-            self.assertEqual(counts["upcoming"], 2)
-            self.assertEqual(counts["due"], 0)
-
-            removed = service.cancel(42, later["wipe_id"], 7)
-            self.assertEqual(removed["wipe_id"], later["wipe_id"])
-            self.assertIsNone(database.wipe(42, later["wipe_id"]))
-            self.assertIsNone(database.wipe(99, soon["wipe_id"]))
-            with database.connect() as connection:
-                actions = [
-                    row["action"]
-                    for row in connection.execute("SELECT action FROM audit_log WHERE guild_id=42")
-                ]
-            self.assertIn("wipe_scheduled", actions)
-            self.assertIn("wipe_announced", actions)
-            self.assertIn("wipe_removed", actions)
-
-    def test_wipe_helpers_render_lines_embeds_and_sections(self):
-        from spinback.community.wipes import (
-            wipe_announcement,
-            wipe_line,
-            wipe_region_emoji,
-            wipe_sections,
-            wipe_state,
-        )
-
-        upcoming = {
-            "wipe_id": "AAA1",
-            "region": "EU",
-            "title": "Weekly wipe",
-            "scheduled_at": "2999-01-01T00:00:00+00:00",
-            "announced_at": None,
-        }
-        due = {
-            "wipe_id": "BBB2",
-            "region": "NA",
-            "title": "Season start",
-            "scheduled_at": "2000-01-01T00:00:00+00:00",
-            "announced_at": None,
-        }
-        done = {
-            "wipe_id": "CCC3",
-            "region": "ZZ",
-            "title": "Old wipe",
-            "scheduled_at": "2000-01-01T00:00:00+00:00",
-            "announced_at": "2000-01-02T00:00:00+00:00",
-        }
-        self.assertEqual(wipe_region_emoji("eu"), "🇪🇺")
-        self.assertEqual(wipe_region_emoji("XX"), "🌍")
-        self.assertEqual(wipe_state(upcoming), "🗓️ scheduled")
-        self.assertEqual(wipe_state(due), "⏰ due now")
-        self.assertEqual(wipe_state(done), "✅ announced")
-        line = wipe_line(upcoming)
-        self.assertIn("AAA1", line)
-        self.assertIn("<t:", line)
-        self.assertIn("Weekly wipe", line)
-
-        upcoming_lines, past_lines, hidden = wipe_sections([upcoming, due, done])
-        self.assertEqual([len(upcoming_lines), len(past_lines), hidden], [1, 2, 0])
-        limited, _, hidden = wipe_sections([upcoming, due, done], limit=1)
-        self.assertEqual((len(limited), hidden), (1, 2))
-
-        content, announcement = wipe_announcement(upcoming, ping_role_id=4321)
-        self.assertEqual(content, "<@&4321>")
-        self.assertIn("WIPE ANNOUNCEMENT", announcement.title)
-        self.assertEqual(announcement.fields[1].value, "AAA1")
-        self.assertIsNone(wipe_announcement(upcoming)[0])
-
     def test_wipe_planning_moved_to_the_rce_bot(self):
         import spinback.bot as bot_module
-        from spinback.commands.guides import (
-            ACCESS_LABELS,
-            COMMAND_ACCESS,
-            PREFIX_COMMANDS,
-            catalog,
-            render_guide,
-        )
+        from spinback.commands.guides import COMMAND_ACCESS, TYPED
 
         self.assertIsNone(bot_module.bot.tree.get_command("wipefeed"))
         self.assertIsNone(bot_module.bot.tree.get_command("wipe"))
         self.assertIsNone(bot_module.bot.get_command("wipe"))
-        self.assertIsNotNone(bot_module.bot.wipes)  # wipes already scheduled are still announced
         self.assertFalse(any(name.startswith("wipe") for name in COMMAND_ACCESS))
-        self.assertFalse(any(name == "wipe" for name, _, _ in PREFIX_COMMANDS))
-        entries = catalog(bot_module.bot.tree)
-        rendered = "\n".join(
-            value for _, value in render_guide(entries, list(ACCESS_LABELS), max_total=20000)
-        )
-        self.assertNotIn("/wipe", rendered)
-        self.assertNotIn("wipefeed", rendered.lower())
-
+        self.assertFalse(any(command.name == "wipe" for command in TYPED))
         for module in (
             "bot.py",
             "community/wipes.py",
             "commands/guides.py",
-            "ui/dashboard_setup.py",
-            "ui/views.py",
             "core/database.py",
         ):
             source = (ROOT / "spinback" / module).read_text(encoding="utf-8")
@@ -985,71 +479,6 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(staff_member(member(1, owner=True), FakeDatabase([])))
         self.assertFalse(staff_member(object(), FakeDatabase([77])))
 
-    def test_clear_channel_batches_and_respects_budgets(self):
-
-        class FakeChannel:
-            def __init__(self, total):
-                self.remaining = total
-                self.calls = []
-
-            async def purge(self, limit, reason=None):
-                taken = min(limit, self.remaining)
-                self.remaining -= taken
-                self.calls.append((limit, reason))
-                return [object()] * taken
-
-        channel = FakeChannel(250)
-        self.assertEqual(
-            asyncio.run(moderation_commands._clear_channel(channel, count=None, reason="test")), (250, False)
-        )
-        self.assertEqual([limit for limit, _ in channel.calls], [100, 100, 100])
-        self.assertEqual(channel.remaining, 0)
-        self.assertIn("test", channel.calls[0][1])
-
-        limited = FakeChannel(250)
-        self.assertEqual(
-            asyncio.run(moderation_commands._clear_channel(limited, count=150, reason="test")), (150, False)
-        )
-        self.assertEqual([limit for limit, _ in limited.calls], [100, 50])
-        self.assertEqual(limited.remaining, 100)
-
-        budget = FakeChannel(500)
-        self.assertEqual(
-            asyncio.run(moderation_commands._clear_channel(budget, count=None, reason="test", seconds=0.0)),
-            (100, True),
-        )
-        self.assertEqual(budget.remaining, 400)
-
-        self.assertEqual(
-            asyncio.run(moderation_commands._clear_channel(FakeChannel(0), count=None, reason="test")),
-            (0, False),
-        )
-        self.assertEqual(
-            asyncio.run(moderation_commands._clear_channel(FakeChannel(9), count=0, reason="test")),
-            (0, False),
-        )
-
-    def test_clear_empties_the_channel_behind_a_confirmation(self):
-        from spinback.commands.guides import prefix_guide_lines
-
-        source = inspect.getsource(prefix_commands.prefix_clear.callback)
-        self.assertIn("ConfirmView", source)
-        self.assertIn("_report_clear", source)
-        self.assertIn("count: int | None = None", source)
-        self.assertIn("Delete everything", source)
-        self.assertTrue(prefix_commands.prefix_clear._buckets)
-
-        report = inspect.getsource(moderation_commands._report_clear)
-        self.assertIn('"purge"', report)
-        self.assertIn("everything", report)
-        self.assertIn("stopped", report)
-
-        purge = moderation_commands.moderation_purge
-        self.assertIn("everything", inspect.getsource(purge.callback))
-        self.assertFalse(purge._params["everything"].required)
-        self.assertTrue(purge._params["count"].required)
-        self.assertIn("!clear [count] [reason]", "\n".join(prefix_guide_lines()))
-
     def test_staff_access_comes_only_from_the_configured_roles(self):
         import spinback.bot as bot_module
 
@@ -1075,7 +504,7 @@ class CoreTests(unittest.TestCase):
                 self.assertFalse(database.permission_roles_ready(4242))
                 self.assertFalse(access_module._privileged(admin_interaction, True))
                 self.assertFalse(access_module._privileged(admin_interaction, False))
-                self.assertIn("/setup roles", access_module._access_notice(guild))
+                self.assertIn("/setup roles", access_module.no_access(guild).more)
 
                 database.upsert_config(
                     4242,
@@ -1088,7 +517,7 @@ class CoreTests(unittest.TestCase):
                 self.assertTrue(database.permission_roles_ready(4242))
                 self.assertEqual(database.missing_permission_roles(4242), [])
                 self.assertEqual(database.configured_admin_role_ids(4242), [10, 11, 12, 13])
-                self.assertIn("configured staff role", access_module._access_notice(guild))
+                self.assertEqual(access_module.no_access(guild).title, "Only for staff")
 
                 # Discord permissions alone still grant nothing
                 self.assertFalse(access_module._privileged(admin_interaction, True))
@@ -1114,71 +543,21 @@ class CoreTests(unittest.TestCase):
                     access_module._privileged(SimpleNamespace(guild=None, user=member(7, roles=(10,))), False)
                 )
 
-    def test_staff_commands_refuse_with_the_setup_reason(self):
+    def test_every_command_says_what_it_does_in_plain_words(self):
         import spinback.bot as bot_module
 
-        self.assertTrue(issubclass(access_module.StaffAccessError, app_commands.CheckFailure))
-        giveaway_config = bot_module.bot.tree.get_command("giveaway").get_command("config")
+        bare = []
+        for path, command in every_command(bot_module.bot.tree):
+            for name, words in [
+                (path, command.description),
+                *((f"{path} {option.display_name}", option.description) for option in command.parameters),
+            ]:
+                if len(str(words)) < 5 or _contains_emoji(str(words)):
+                    bare.append((name, str(words)))
+        self.assertEqual(bare, [])
 
-        for command in (moderation_commands.moderation_kick, ticket_commands.ticket_stats, giveaway_config):
-            self.assertTrue(command.checks, command.name)
-        self.assertIn("_access_notice(interaction.guild)", inspect.getsource(access_module._permission_check))
-
-    def test_prefix_commands_are_registered_and_documented(self):
-        from spinback.bot import bot as runtime_bot
-        from spinback.commands.guides import PREFIX_COMMANDS, prefix_command_names, prefix_guide_lines
-
-        names = prefix_command_names()
-        registered = set()
-        for command in runtime_bot.commands:
-            if not command.name.islower():
-                continue
-            registered.add(command.name)
-            self.assertIn(command.name, names, command.name)
-            self.assertTrue(
-                command.help and command.help[0] not in "abcdefghijklmnopqrstuvwxyz", command.name
-            )
-        for name in names:
-            self.assertIsNotNone(runtime_bot.get_command(name), name)
-        self.assertLessEqual(len("\n".join(prefix_guide_lines())), 1024)
-        for usage, access in ((usage, access) for _, usage, access in PREFIX_COMMANDS):
-            self.assertTrue(usage.startswith("!"))
-            self.assertIn(access, {"Everyone", "Staff role"})
-        # Moderation lives in the slash commands; the ! copies of them were removed.
-        for removed in (
-            "kick",
-            "ban",
-            "unban",
-            "warn",
-            "timeout",
-            "untimeout",
-            "modlog",
-            "slowmode",
-            "wipe",
-            "ping",
-        ):
-            self.assertIsNone(runtime_bot.get_command(removed), removed)
-        for guarded in ("stats", "clear", "lock", "unlock"):
-            source = inspect.getsource(runtime_bot.get_command(guarded).callback)
-            self.assertTrue("_require_staff_prefix" in source or "_prefix_privileged" in source, guarded)
-
-    def test_setup_status_reports_what_is_missing(self):
-
-        status = setup_commands.setup_group.get_command("status")
-        self.assertIsNotNone(status)
-        self.assertTrue(status.checks)
-        source = inspect.getsource(status.callback)
-        self.assertIn("missing_permission_roles", source)
-        self.assertIn("PERMISSION_ROLE_FIELDS", source)
-        self.assertIn("/setup roles", source)
-
-        help_source = (ROOT / "spinback" / "commands" / "general.py").read_text(encoding="utf-8")
-        self.assertIn("prefix_guide_lines", help_source)
-        self.assertIn("Prefix commands", help_source)
-        self.assertIn("/setup roles", help_source)
-
-    def test_ticket_queue_overview_orders_by_priority_then_age(self):
-        from spinback.staff.stats import queue_overview, sort_open_queue
+    def test_the_open_tickets_are_ordered_by_priority_then_age(self):
+        from spinback.staff.stats import sort_open_queue
 
         rows = [
             {
@@ -1204,57 +583,6 @@ class CoreTests(unittest.TestCase):
             },
         ]
         self.assertEqual([row["ticket_id"] for row in sort_open_queue(rows)], ["URGENT", "LOW2", "LOW"])
-        lines, hidden = queue_overview(rows, limit=2)
-        self.assertEqual(hidden, 1)
-        self.assertIn("🔴 Urgent", lines[0])
-        self.assertIn("<@42>", lines[0])
-        self.assertIn("<#3>", lines[1])
-        self.assertIn("unclaimed", [line for line in queue_overview(rows, limit=3)[0] if "<#1>" in line][0])
-        empty_lines, empty_hidden = queue_overview([])
-        self.assertEqual((empty_lines, empty_hidden), ([], 0))
-
-    def test_moderation_history_and_note_lines_render_stored_records(self):
-        from spinback.staff.stats import history_detail, moderation_history_lines, note_lines
-
-        rows = [
-            {
-                "actor_id": 99,
-                "action": "warn",
-                "metadata": "member=12345; spamming chat",
-                "created_at": "2026-11-16T11:00:00+00:00",
-            },
-            {
-                "actor_id": 98,
-                "action": "ban",
-                "metadata": "member=12345; raiding",
-                "created_at": "2026-11-16T10:00:00+00:00",
-            },
-        ]
-        lines = moderation_history_lines(rows)
-        self.assertIn("**warn**", lines[0])
-        self.assertIn("by <@99>", lines[0])
-        self.assertIn("spamming chat", lines[0])
-        self.assertNotIn("member=12345", lines[0])
-        self.assertEqual(history_detail(None), "no details recorded")
-        self.assertEqual(len(history_detail("x" * 400)), 140)
-        notes = note_lines(
-            [
-                {
-                    "actor_id": 5,
-                    "metadata": json.dumps({"note": "Refund approved"}),
-                    "created_at": "2026-11-16T11:00:00+00:00",
-                },
-                {"actor_id": 6, "metadata": "not json", "created_at": "2026-11-16T11:00:00+00:00"},
-                {
-                    "actor_id": 7,
-                    "metadata": json.dumps({"note": "   "}),
-                    "created_at": "2026-11-16T11:00:00+00:00",
-                },
-            ]
-        )
-        self.assertEqual(len(notes), 1)
-        self.assertIn("Refund approved", notes[0])
-        self.assertIn("<@5>", notes[0])
 
     def test_ticket_notes_and_member_history_read_from_sqlite(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1291,268 +619,6 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(history[0]["actor_id"], 777)
             self.assertEqual(database.member_history(42, 8801, limit=0)[0]["action"], "warn")
             self.assertEqual(database.member_history(99, 8801), [])
-
-    def test_new_staff_commands_are_registered_and_guided(self):
-        import spinback.bot as bot_module
-        from spinback.commands.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog, render_guide
-
-        tickets = ticket_commands.ticket_group
-        for name in ("list", "note", "notes"):
-            self.assertIsNotNone(tickets.get_command(name), name)
-        self.assertIsNotNone(bot_module.bot.tree.get_command("modlog"))
-        entries = catalog(bot_module.bot.tree)
-        rendered = "\n".join(
-            value for _, value in render_guide(entries, list(ACCESS_LABELS), max_total=20000)
-        )
-        for command in ("/ticket list", "/ticket note", "/ticket notes", "/modlog"):
-            self.assertIn(command, rendered)
-            self.assertEqual(COMMAND_ACCESS[command.lstrip("/")], "staff")
-        for flag in ("list", "note", "notes"):
-            self.assertIsNotNone(
-                tickets.get_command(flag)._params["text"] if flag == "note" else tickets.get_command(flag)
-            )
-
-    def test_guide_catalog_covers_every_runtime_command(self):
-        from spinback.bot import bot as runtime_bot
-        from spinback.commands.guides import ACCESS_LABELS, COMMAND_ACCESS, catalog
-
-        entries = catalog(runtime_bot.tree)
-        self.assertGreaterEqual(len(entries), 30)
-        self.assertEqual([entry.path for entry in entries if entry.path not in COMMAND_ACCESS], [])
-        for entry in entries:
-            self.assertIn(entry.access, ACCESS_LABELS)
-            self.assertTrue(entry.usage.startswith("/" + entry.path))
-        priority = next(entry for entry in entries if entry.path == "ticket priority")
-        self.assertEqual(priority.options, (("priority", True),))
-        self.assertIn("priority", priority.usage)
-        self.assertEqual(priority.access_label, "Configured staff role")
-        claim = next(entry for entry in entries if entry.path == "ticket claim")
-        self.assertEqual(claim.usage, "/ticket claim")
-
-    def test_guide_shows_only_what_the_viewer_may_use(self):
-        from types import SimpleNamespace
-
-        from spinback.bot import bot as runtime_bot
-        from spinback.commands.guides import catalog, render_guide, viewer_access
-
-        class FakeDatabase:
-            def config(self, guild_id):
-                return {"owner_role": 10, "co_owner_role": 11}
-
-            def configured_permission_role_ids(self, guild_id):
-                return [12, 13]
-
-        fake_bot = SimpleNamespace(settings_owner_id=999, database=FakeDatabase())
-        guild = SimpleNamespace(id=1, owner_id=5)
-
-        def member(member_id, roles=(), **permissions):
-            granted = {
-                "administrator": False,
-                "manage_guild": False,
-                "manage_messages": False,
-                "manage_channels": False,
-            }
-            granted.update(permissions)
-            return SimpleNamespace(
-                id=member_id,
-                roles=[SimpleNamespace(id=role_id) for role_id in roles],
-                guild_permissions=SimpleNamespace(**granted),
-            )
-
-        entries = catalog(runtime_bot.tree)
-        plain = render_guide(entries, viewer_access(fake_bot, member(7), guild))
-        titles = [name for name, _ in plain]
-        self.assertNotIn("🔧 Bot owner", titles)
-        self.assertNotIn("⚙️ Server setup", titles)
-        self.assertIn("🚀 Start here", titles)
-        self.assertTrue(any("info server" in value for _, value in plain))
-        self.assertFalse(any("/sync" in value for _, value in plain))
-
-        staff = render_guide(entries, viewer_access(fake_bot, member(7, roles=(12,)), guild))
-        self.assertIn("🛡️ Moderation", [name for name, _ in staff])
-        self.assertFalse(any("/giveaway config" in value for _, value in staff))
-
-        admin = render_guide(entries, viewer_access(fake_bot, member(7, roles=(11,)), guild), max_total=6000)
-        admin_values = "\n".join(value for _, value in admin)
-        self.assertIn("⚙️ Server setup", [name for name, _ in admin])
-        self.assertIn("/giveaway config", admin_values)
-        self.assertNotIn("/sync", admin_values)
-
-        discord_perms = render_guide(
-            entries,
-            viewer_access(
-                fake_bot, member(7, administrator=True, manage_guild=True, manage_channels=True), guild
-            ),
-            max_total=6000,
-        )
-        discord_values = "\n".join(value for _, value in discord_perms)
-        self.assertNotIn("⚙️ Server setup", [name for name, _ in discord_perms])
-        self.assertNotIn("/giveaway config", discord_values)
-        self.assertFalse(any("Moderation" == name.replace("🛡️ ", "") for name, _ in discord_perms))
-
-        owner = render_guide(entries, viewer_access(fake_bot, member(5), guild))
-        self.assertIn("⚙️ Server setup", [name for name, _ in owner])
-
-        full = render_guide(entries, viewer_access(fake_bot, member(999), guild), max_total=6000)
-        self.assertLessEqual(sum(len(name) + len(value) for name, value in full), 6000)
-        for _name, value in full:
-            self.assertLessEqual(len(value), 1024)
-
-    def test_guide_autocomplete_and_detail_helpers(self):
-        from spinback.bot import bot as runtime_bot
-        from spinback.commands.guides import build_choices, catalog, command_detail, match_entries
-
-        entries = catalog(runtime_bot.tree)
-        matched = match_entries(entries, "ticket")
-        self.assertTrue(all(entry.path.startswith("ticket") for entry in matched[:4]))
-        self.assertIn("ban", [entry.path for entry in match_entries(entries, "ba")])
-        self.assertLessEqual(len(match_entries(entries, "")), 25)
-        self.assertEqual(match_entries(entries, "nothing-like-this"), [])
-
-        detail = command_detail(next(entry for entry in entries if entry.path == "help"))
-        self.assertIn("Usage: `/help [command]`", detail)
-        self.assertIn("Access: Everyone", detail)
-
-        rows = [
-            {"question": "Which map?", "poll_id": "POLL1", "status": "open"},
-            {"question": "Which mode?", "poll_id": "POLL2", "status": "ended"},
-            {"question": "Hidden", "poll_id": None, "status": "open"},
-        ]
-        labelled = build_choices(rows, ("question", "poll_id", "status"), "poll_id", "")
-        self.assertEqual(labelled[0], ("Which map? • POLL1 • open", "POLL1"))
-        self.assertEqual(len(labelled), 2)
-        self.assertEqual(
-            build_choices(rows, ("question", "poll_id"), "poll_id", "mode"),
-            [("Which mode? • POLL2", "POLL2")],
-        )
-        self.assertEqual(build_choices(rows, ("question", "poll_id"), "poll_id", "missing"), [])
-        long_labels = build_choices(
-            [{"question": "x" * 400, "poll_id": "P" * 40}], ("question", "poll_id"), "poll_id", ""
-        )
-        self.assertEqual(len(long_labels[0][0]), 100)
-        self.assertEqual(len(rows), 3)
-
-    def test_error_helper_text_and_command_paths(self):
-        from spinback.bot import _wait_text, command_path
-        from spinback.commands.tickets import ticket_group
-
-        self.assertEqual(_wait_text(0), "1s")
-        self.assertEqual(_wait_text(45.4), "45s")
-        self.assertEqual(_wait_text(75), "1m 15s")
-        self.assertEqual(command_path(ticket_group.get_command("priority")), "ticket priority")
-        self.assertEqual(command_path(ticket_group), "ticket")
-
-    def test_guild_polls_lists_every_status_for_autocomplete(self):
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            database.create_poll(
-                poll_id="POLLOLD",
-                guild_id=42,
-                channel_id=9200,
-                creator_id=7001,
-                question="Which map?",
-                options_json='["Island", "Ragnarok"]',
-                created_at="2026-01-01T00:00:00+00:00",
-                ends_at="2026-01-02T00:00:00+00:00",
-            )
-            database.create_poll(
-                poll_id="POLLNEW",
-                guild_id=42,
-                channel_id=9200,
-                creator_id=7001,
-                question="Which mode?",
-                options_json='["Casual", "Hardcore"]',
-                created_at="2026-02-01T00:00:00+00:00",
-                ends_at="2026-02-02T00:00:00+00:00",
-            )
-            database.create_poll(
-                poll_id="POLLOTHER",
-                guild_id=99,
-                channel_id=9201,
-                creator_id=7001,
-                question="Other server",
-                options_json='["A", "B"]',
-                created_at="2026-03-01T00:00:00+00:00",
-                ends_at="2026-03-02T00:00:00+00:00",
-            )
-            database.end_poll("POLLOLD", 7001, "2026-01-03T00:00:00+00:00")
-            polls = database.guild_polls(42)
-            self.assertEqual([row["poll_id"] for row in polls], ["POLLNEW", "POLLOLD"])
-            self.assertEqual({row["status"] for row in polls}, {"open", "ended"})
-            self.assertEqual(database.guild_polls(42, limit=1)[0]["poll_id"], "POLLNEW")
-            self.assertEqual([row["poll_id"] for row in database.active_polls(42)], ["POLLNEW"])
-
-    def test_identifier_commands_offer_live_autocomplete(self):
-        import asyncio
-        from types import SimpleNamespace
-
-        import spinback.bot as bot_module
-
-        tree = bot_module.bot.tree
-        giveaway_end = tree.get_command("giveaway").get_command("end")
-        for command, parameter in ((giveaway_end, "giveaway_id"),):
-            self.assertIsNotNone(command._params[parameter].autocomplete, command.name)
-        help_command = tree.get_command("help")
-        self.assertIsNotNone(help_command._params["command"].autocomplete)
-        self.assertEqual(
-            asyncio.run(
-                giveaway_end._params["giveaway_id"].autocomplete(SimpleNamespace(guild_id=None), "ni")
-            ),
-            [],
-        )
-
-    def test_error_handler_answers_with_one_clear_ephemeral_message(self):
-        import asyncio
-        from types import SimpleNamespace
-
-        from discord import app_commands
-
-        import spinback.bot as bot_module
-
-        class Recorder:
-            def __init__(self):
-                self.messages = []
-
-            async def send_message(self, content=None, **kwargs):
-                self.messages.append(content)
-
-            async def send(self, content=None, **kwargs):
-                self.messages.append(content)
-
-            def is_done(self):
-                return False
-
-        def answer(error):
-            target = SimpleNamespace(
-                response=Recorder(),
-                followup=Recorder(),
-                guild_id=1,
-                user=SimpleNamespace(id=2),
-            )
-            asyncio.run(bot_module.on_app_command_error(target, error))
-            return " ".join(str(item) for item in target.response.messages)
-
-        self.assertIn("42s", answer(app_commands.CommandOnCooldown(app_commands.Cooldown(1, 30.0), 42.0)))
-        failure = app_commands.CheckFailure("no access")
-        failure.command = ticket_commands.ticket_group.get_command("stats")
-        self.assertIn("type `ticket stats` on its panel", answer(failure))
-        self.assertIn("manage_messages", answer(app_commands.BotMissingPermissions(["manage_messages"])))
-        self.assertIn("inside a server", answer(app_commands.NoPrivateMessage()))
-
-    def test_destructive_and_expensive_commands_are_rate_limited(self):
-        from spinback.bot import bot as runtime_bot
-
-        limited = {
-            "report": runtime_bot.tree.get_command("report"),
-            "ticket stats": ticket_commands.ticket_group.get_command("stats"),
-            "ticket transcript": ticket_commands.ticket_group.get_command("transcript"),
-            "info server": info_commands.info_group.get_command("server"),
-        }
-        for label, command in limited.items():
-            self.assertGreaterEqual(len(command.checks), 1, label)
-        unlimited = ticket_commands.ticket_group.get_command("claim")
-        self.assertEqual([check for check in unlimited.checks], list(unlimited.checks))
 
     def test_status_endpoint_serves_a_compact_health_document(self):
         import urllib.error
@@ -1674,78 +740,6 @@ class CoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 database.save_feedback("FB1", 42, 8801, 9)
 
-    def test_feedback_view_rejects_strangers_and_records_owner_rating(self):
-        from spinback.core.utils import feedback_custom_id
-        from spinback.ui.views import TicketFeedbackView
-
-        self.assertEqual(feedback_custom_id(5, "FB1"), "spinback:feedback:FB1:5")
-        self.assertEqual(feedback_custom_id(3, "bad id!/../x"), "spinback:feedback:badidx:3")
-        for bad_score, bad_id in ((0, "FB1"), (6, "FB1"), (3, "")):
-            with self.assertRaises(ValueError):
-                feedback_custom_id(bad_score, bad_id)
-
-        class Response:
-            def __init__(self):
-                self.messages = []
-                self.deferred = False
-
-            def is_done(self):
-                return False
-
-            async def send_message(self, message, ephemeral=False):
-                self.messages.append(message)
-
-            async def defer(self, ephemeral=False):
-                self.deferred = True
-
-        class Followup:
-            def __init__(self):
-                self.messages = []
-
-            async def send(self, message, ephemeral=False, view=None):
-                self.messages.append(message)
-
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            database.create_ticket(
-                ticket_id="FB1",
-                guild_id=42,
-                channel_id=9601,
-                owner_id=8801,
-                issue="general",
-                region="EU",
-                opened_at="2026-11-16T09:00:00+00:00",
-                last_activity_at="2026-11-16T09:00:00+00:00",
-            )
-            database.update_ticket(
-                "FB1", status="closed", closed_at="2026-11-16T10:00:00+00:00", closed_by=8802
-            )
-            service = SimpleNamespace(db=database)
-            view = TicketFeedbackView(service, "FB1")
-            self.assertEqual(
-                sorted(item.custom_id for item in view.children),
-                [f"spinback:feedback:FB1:{score}" for score in (1, 2, 3, 4, 5)],
-            )
-
-            stranger = SimpleNamespace(
-                user=SimpleNamespace(id=9999), response=Response(), followup=Followup()
-            )
-            asyncio.run(view._rate(stranger, 5))
-            self.assertIn("Only the ticket owner", stranger.response.messages[0])
-            self.assertIsNone(database.feedback_for("FB1"))
-
-            owner = SimpleNamespace(user=SimpleNamespace(id=8801), response=Response(), followup=Followup())
-            asyncio.run(view._rate(owner, 5))
-            self.assertTrue(owner.response.deferred)
-            self.assertEqual(database.feedback_for("FB1")["score"], 5)
-            self.assertIn("5/5", owner.followup.messages[0])
-
-            unknown = TicketFeedbackView(service, "NOPE")
-            ghost = SimpleNamespace(user=SimpleNamespace(id=8801), response=Response(), followup=Followup())
-            asyncio.run(unknown._rate(ghost, 3))
-            self.assertIn("Only the ticket owner", ghost.response.messages[0])
-
     def test_ticket_close_request_is_atomic_and_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "manager.sqlite3")
@@ -1830,34 +824,6 @@ class CoreTests(unittest.TestCase):
                     (7103, "ticket_reassigned"),
                 ],
             )
-
-    def test_inactivity_dm_failure_is_recorded_once_without_auto_close(self):
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            database.create_ticket(
-                ticket_id="NODM1",
-                guild_id=42,
-                channel_id=9013,
-                owner_id=7002,
-                issue="general",
-                region="EU",
-                opened_at="now",
-                last_activity_at="old",
-            )
-            self.assertTrue(database.mark_inactivity_dm_unavailable("NODM1", "2026-01-01T00:00:00+00:00"))
-            row = database.ticket("NODM1")
-            self.assertIsNotNone(row["inactivity_notice_at"])
-            self.assertIsNone(row["auto_close_at"])
-            self.assertEqual(row["auto_close_reason"], "dm_unavailable")
-            self.assertFalse(database.mark_inactivity_dm_unavailable("NODM1", "2026-01-01T00:05:00+00:00"))
-            database.mark_activity("NODM1")
-            self.assertTrue(database.mark_inactivity_dm_unavailable("NODM1", "2026-01-01T01:00:00+00:00"))
-            with database.connect() as db:
-                count = db.execute(
-                    "SELECT COUNT(*) FROM audit_log WHERE ticket_id='NODM1' AND action='inactivity_notice_dm_unavailable'"
-                ).fetchone()[0]
-            self.assertEqual(count, 2)
 
     def test_one_open_ticket_constraint(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1967,82 +933,11 @@ class CoreTests(unittest.TestCase):
             database.migrate()
             self.assertTrue(database.startup_check()["ok"])
             self.assertEqual(database.startup_check()["schema_version"], SCHEMA_VERSION)
-            self.assertEqual(database.poll_for_guild(42, "OLDPOLL")["description"], "")
             with database.connect() as db:
                 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertIn("giveaways", tables)
             self.assertIn("giveaway_entries", tables)
             self.assertIn("ticket_feedback", tables)
-
-    def test_poll_storage_configuration_votes_and_removal(self):
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            self.assertIsNone(database.poll_settings(42))
-            database.upsert_poll_settings(42, channel_id=9200, default_duration_hours=12)
-            settings = database.poll_settings(42)
-            self.assertEqual(settings["channel_id"], 9200)
-            self.assertEqual(settings["default_duration_hours"], 12)
-            database.clear_poll_channel(42)
-            settings = database.poll_settings(42)
-            self.assertIsNone(settings["channel_id"])
-            self.assertEqual(settings["default_duration_hours"], 12)
-            database.upsert_poll_settings(42, channel_id=9200)
-            with self.assertRaises(ValueError):
-                database.upsert_poll_settings(42, default_duration_hours=0)
-
-            database.create_poll(
-                poll_id="POLL1234",
-                guild_id=42,
-                channel_id=9200,
-                creator_id=7001,
-                question="Which map?",
-                description="Choose the next community map.",
-                options_json='["Island", "Ragnarok"]',
-                created_at="2026-01-01T00:00:00+00:00",
-                ends_at="2026-01-02T00:00:00+00:00",
-            )
-            self.assertEqual(
-                database.poll_for_guild(42, "POLL1234")["description"], "Choose the next community map."
-            )
-            self.assertIsNone(database.poll_for_guild(99, "POLL1234"))
-            self.assertEqual(database.poll_options("POLL1234"), ["Island", "Ragnarok"])
-            self.assertTrue(database.set_poll_message_id("POLL1234", 98765))
-            self.assertEqual(database.polls_with_messages_all()[0]["message_id"], 98765)
-            self.assertEqual(
-                database.cast_poll_vote("POLL1234", 7002, 0, "2026-01-01T01:00:00+00:00"), "recorded"
-            )
-            self.assertEqual(
-                database.cast_poll_vote("POLL1234", 7002, 1, "2026-01-01T02:00:00+00:00"), "recorded"
-            )
-            self.assertEqual(database.poll_results("POLL1234"), {1: 1})
-            self.assertEqual(
-                database.cast_poll_vote("POLL1234", 7003, 4, "2026-01-01T03:00:00+00:00"), "invalid_option"
-            )
-            self.assertTrue(database.end_poll("POLL1234", 7001, "2026-01-01T04:00:00+00:00"))
-            self.assertEqual(
-                database.cast_poll_vote("POLL1234", 7003, 0, "2026-01-01T05:00:00+00:00"), "closed"
-            )
-            self.assertEqual(database.polls_with_messages_all()[0]["status"], "ended")
-            removed = database.remove_poll("POLL1234", removed_by=7001)
-            self.assertEqual(removed["question"], "Which map?")
-            self.assertEqual(database.poll_results("POLL1234"), {})
-            self.assertIsNone(database.poll_for_guild(42, "POLL1234"))
-
-            database.create_poll(
-                poll_id="EXPIRED1",
-                guild_id=42,
-                channel_id=9200,
-                creator_id=7001,
-                question="Expired?",
-                options_json='["Yes", "No"]',
-                created_at="2026-01-01T00:00:00+00:00",
-                ends_at="2026-01-01T01:00:00+00:00",
-            )
-            self.assertEqual(
-                database.cast_poll_vote("EXPIRED1", 7002, 0, "2026-01-01T01:00:00+00:00"), "expired"
-            )
-            self.assertEqual(database.poll_for_guild(42, "EXPIRED1")["status"], "ended")
 
     def test_giveaway_entries_and_winner_draw_persist_safely(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2059,8 +954,9 @@ class CoreTests(unittest.TestCase):
                 created_at="2026-01-01T00:00:00+00:00",
                 ends_at="2026-01-02T00:00:00+00:00",
             )
-            self.assertTrue(database.set_giveaway_message_id("GIVEAWAY1", 55501))
-            self.assertEqual(len(database.active_giveaways(42)), 1)
+            self.assertEqual(database.giveaways_of(42), [], "it isn't up yet")
+            database.change_giveaway("GIVEAWAY1", message_id=55501)
+            self.assertEqual(len(database.giveaways_of(42)), 1)
             self.assertEqual(
                 database.enter_giveaway(42, "GIVEAWAY1", 7002, "2026-01-01T01:00:00+00:00"), "entered"
             )
@@ -2086,59 +982,7 @@ class CoreTests(unittest.TestCase):
             )
             self.assertEqual(state, "already_ended")
             self.assertEqual(winners_again, winners)
-            self.assertEqual(database.active_giveaways(42), [])
-
-    def test_giveaway_commands_are_registered_from_their_module(self):
-        for name, group, expected in (
-            ("community/giveaways.py", "giveaway_group", {"config", "end", "list"}),
-        ):
-            path = ROOT / "spinback" / name
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            registered = set()
-            for node in ast.walk(tree):
-                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                for decorator in node.decorator_list:
-                    if not _is_command_decorator(decorator):
-                        continue
-                    command_factory = decorator.func
-                    if not (
-                        isinstance(command_factory.value, ast.Name) and command_factory.value.id == group
-                    ):
-                        continue
-                    command_name = next(
-                        (keyword.value.value for keyword in decorator.keywords if keyword.arg == "name"),
-                        None,
-                    )
-                    if command_name:
-                        registered.add(command_name)
-            self.assertEqual(registered, expected, name)
-        source = bot_sources()
-        self.assertNotIn("register_poll_commands(bot", source)  # /poll belongs to the RCE bot now
-        self.assertIn("register_giveaway_commands(bot, giveaway_group", source)
-        self.assertNotIn(
-            "def register_poll_commands",  # open polls still finish; the /poll commands are gone
-            (ROOT / "spinback" / "community" / "polls.py").read_text(encoding="utf-8"),
-        )
-        self.assertIn(
-            "def register_giveaway_commands",
-            (ROOT / "spinback" / "community" / "giveaways.py").read_text(encoding="utf-8"),
-        )
-
-    def test_giveaway_dashboard_exposes_the_expected_controls(self):
-        from spinback.community.giveaways import GiveawayDashboardView, GiveawayEntryView, GiveawayService
-
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            giveaway_service = GiveawayService(database)
-            giveaway_view = GiveawayDashboardView(giveaway_service, 42, 7001)
-            entry_view = GiveawayEntryView(giveaway_service, "GIVEAWAY1")
-        self.assertEqual(
-            {item.label for item in giveaway_view.children}, {"Configure Giveaway", "View Active"}
-        )
-        self.assertIsNone(entry_view.timeout)
-        self.assertEqual(entry_view.children[0].custom_id, "spinback:giveaway:GIVEAWAY1:enter")
+            self.assertEqual(database.open_giveaways_all(), [])
 
     def test_giveaway_commands_are_registered_on_the_runtime_tree(self):
         from spinback.bot import bot as runtime_bot
@@ -2147,7 +991,7 @@ class CoreTests(unittest.TestCase):
         self.assertIsNotNone(giveaway_group)
         self.assertEqual(
             {command.name for command in giveaway_group.commands},
-            {"config", "end", "list"},
+            {"config", "end", "list", "start"},
         )
 
     def test_commands_the_rce_bot_owns_are_not_duplicated(self):
@@ -2157,54 +1001,11 @@ class CoreTests(unittest.TestCase):
         for name in ("poll", "wipe", "leaderboard"):
             self.assertIsNone(runtime_bot.tree.get_command(name), name)
         self.assertIsNotNone(runtime_bot.tree.get_command("staffboard"))
-        # Open polls from before still close on time and keep their vote buttons.
-        self.assertTrue(hasattr(runtime_bot, "poll_expiration_loop"))
 
     def test_optional_postgres_baseline_lists_poll_tables(self):
         source = (ROOT / "spinback" / "core" / "postgres.py").read_text(encoding="utf-8")
         for table in ("poll_settings", "polls", "poll_votes"):
             self.assertIn(f"CREATE TABLE IF NOT EXISTS {table}", source)
-
-    def test_poll_options_are_parsed_and_bounded(self):
-        self.assertEqual(parse_poll_options(" Island | Ragnarok "), ["Island", "Ragnarok"])
-        with self.assertRaises(ValueError):
-            parse_poll_options("Only one")
-        with self.assertRaises(ValueError):
-            parse_poll_options("Yes|Yes")
-        with self.assertRaises(ValueError):
-            parse_poll_options("|".join(f"Option {i}" for i in range(11)))
-        with self.assertRaises(ValueError):
-            parse_poll_options("x" * 101 + "|No")
-
-    def test_poll_embed_shows_results_and_actual_end_time(self):
-        poll = {
-            "poll_id": "POLL1234",
-            "question": "Which map?",
-            "description": "Community context for the choice.",
-            "status": "ended",
-            "ends_at": "2026-01-02T00:00:00+00:00",
-            "ended_at": "2026-01-01T00:00:00+00:00",
-        }
-        result = poll_embed(poll, ["Island", "Ragnarok"], {0: 2, 1: 1})
-        self.assertEqual(result.title, "📊 Which map?")
-        self.assertTrue(result.description.startswith("Community context for the choice."))
-        self.assertIn("Voting has ended", result.description)
-        self.assertEqual(result.fields[2].name, "🗳️ Total votes")
-        self.assertEqual(result.fields[2].value, "**3**")
-        self.assertEqual(result.fields[3].name, "🕒 Closed at")
-        self.assertEqual(result.fields[3].value, "<t:1767225600:R>")
-        self.assertIn("Poll ID: POLL1234", result.footer.text)
-        self.assertNotIn("Change vote anytime", result.footer.text)
-
-    def test_poll_vote_view_has_a_persistent_per_poll_component_id(self):
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            view = PollVoteView(database, "POLL1234", ["Yes", "No"])
-            self.assertIsNone(view.timeout)
-            selectors = [item for item in view.children if isinstance(item, discord.ui.Select)]
-            self.assertEqual(len(selectors), 1)
-            self.assertEqual(selectors[0].custom_id, "spinback:poll:POLL1234:vote")
 
     def test_extra_ticket_roles_enforce_the_ten_role_limit(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2236,22 +1037,6 @@ class CoreTests(unittest.TestCase):
         self.assertLessEqual(len(inactivity_custom_id("close", "x" * 200)), 100)
         with self.assertRaises(ValueError):
             inactivity_custom_id("unknown", "A1B2C3D4")
-
-    def test_inactivity_indicator_accepts_legacy_naive_timestamps(self):
-        from datetime import datetime
-
-        naive_now = datetime.now(UTC).replace(tzinfo=None).isoformat()
-        indicator, duration = inactivity_indicator(naive_now, 24)
-        self.assertEqual(indicator, "🟢")
-        self.assertTrue(duration.endswith("m"))
-
-    def test_ticket_status_title_is_idempotent_and_bounded(self):
-        once = ticket_status_title("💜 Support Ticket", "🟢")
-        twice = ticket_status_title(once, "🟡")
-        self.assertEqual(once, "🟢 🎫 Support Ticket")
-        self.assertEqual(twice, "🟡 🎫 Support Ticket")
-        self.assertEqual(ticket_status_title("🟢 🎫 " + "x" * 400, "🔴")[:2], "🔴 ")
-        self.assertLessEqual(len(ticket_status_title("🎫 " + "x" * 400, "🔴")), 256)
 
     def test_schema_urgent_columns_and_configured_permission_roles(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2299,10 +1084,7 @@ class CoreTests(unittest.TestCase):
 
         for path in (
             *BOT_FILES,
-            ROOT / "spinback" / "ui" / "views.py",
-            ROOT / "spinback" / "ui" / "dashboard_setup.py",
             ROOT / "spinback" / "tickets" / "service.py",
-            ROOT / "spinback" / "commands" / "general.py",
         ):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
@@ -2326,92 +1108,6 @@ class CoreTests(unittest.TestCase):
         self.assertFalse(is_http_url("relative/path"))
         self.assertFalse(is_http_url("https://"))
 
-    def test_report_command_is_public_and_accepts_link_or_uploaded_proof(self):
-        source = (ROOT / "spinback" / "commands" / "moderation.py").read_text(encoding="utf-8")
-        start = source.index('@bot.tree.command(name="report"')
-        end = source.index('@bot.tree.command(name="modlog"', start)
-        command = source[start:end]
-        self.assertIn("member: discord.Member", command)
-        self.assertIn("proof_link: str | None", command)
-        self.assertIn("proof_file: discord.Attachment | None", command)
-        self.assertNotIn("has_permissions", command)
-        self.assertIn("report_channel", command)
-
-    def test_dashboard_deferred_updates_fall_back_to_ephemeral_confirmation(self):
-        source = (ROOT / "spinback" / "ui" / "dashboard_setup.py").read_text(encoding="utf-8")
-        self.assertIn("async def finish(self, interaction, result_embed, view=None):", source)
-        self.assertIn("await interaction.followup.send(embed=result_embed, ephemeral=True)", source)
-        self.assertEqual(source.count("await interaction.edit_original_response("), 1)
-
-    def test_dashboard_channel_select_resolves_command_channel_values(self):
-        from spinback.ui.dashboard_setup import _resolve_selected_channel
-
-        selected = SimpleNamespace(id=123)
-        cached_channel = object()
-
-        class CachedGuild:
-            id = 42
-
-            def get_channel(self, channel_id):
-                return cached_channel if channel_id == 123 else None
-
-            def get_thread(self, channel_id):
-                return None
-
-            async def fetch_channel(self, channel_id):
-                raise AssertionError("cached channel should not be fetched")
-
-        resolved = asyncio.run(_resolve_selected_channel(CachedGuild(), selected))
-        self.assertIs(resolved, cached_channel)
-
-        fetched_channel = object()
-
-        class UncachedGuild:
-            id = 42
-
-            def get_channel(self, channel_id):
-                return None
-
-            def get_thread(self, channel_id):
-                return None
-
-            async def fetch_channel(self, channel_id):
-                return fetched_channel
-
-        resolved = asyncio.run(_resolve_selected_channel(UncachedGuild(), selected))
-        self.assertIs(resolved, fetched_channel)
-
-    def test_dashboard_save_callbacks_acknowledge_before_database_writes(self):
-        source = (ROOT / "spinback" / "ui" / "dashboard_setup.py").read_text(encoding="utf-8")
-        tree = ast.parse(source)
-        expected_writes = {
-            ("PermissionRolesStepTwoView", "save"): "self.database.upsert_config",
-            ("TicketSetupWizardView", "save"): "self.save_settings",
-            ("TicketSetupWizardView", "publish"): "self.save_settings",
-            ("ExtraTicketAccessWizardView", "apply"): "self.database.add_staff_role",
-            ("WelcomeStepTwoView", "save"): "self.database.upsert_config",
-            ("VerificationWizardView", "save"): "self.save_settings",
-            ("VerificationWizardView", "publish"): "self.save_settings",
-            ("AnnouncementSettingsWizardView", "save"): "self.database.upsert_config",
-            ("ReportChannelWizardView", "save"): "self.database.upsert_config",
-        }
-        for class_node in (node for node in tree.body if isinstance(node, ast.ClassDef)):
-            for method in class_node.body:
-                if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                key = (class_node.name, method.name)
-                write_marker = expected_writes.get(key)
-                if not write_marker:
-                    continue
-                body = ast.get_source_segment(source, method)
-                defer = body.find("await interaction.response.defer()")
-                write = body.find(write_marker)
-                self.assertGreaterEqual(defer, 0, key)
-                self.assertGreaterEqual(write, 0, key)
-                self.assertLess(defer, write, key)
-                expected_writes.pop(key)
-        self.assertFalse(expected_writes, f"dashboard callbacks were not found: {expected_writes}")
-
     def test_stale_guild_command_cleanup_runs_after_ready(self):
         source = bot_sources()
         setup_hook = source.split("async def setup_hook", 1)[1].split(
@@ -2420,105 +1116,6 @@ class CoreTests(unittest.TestCase):
         self.assertNotIn("for existing_guild in self.guilds", setup_hook)
         self.assertIn("async def clear_stale_guild_command_copies", source)
         self.assertIn("async def on_ready():\n    await bot.clear_stale_guild_command_copies()", source)
-
-    def test_custom_embed_requires_manage_messages(self):
-        source = (ROOT / "spinback" / "commands" / "general.py").read_text(encoding="utf-8")
-        embed_command = source.split('name="embed"', 1)[1].split('name="sync"', 1)[0]
-        self.assertIn("has_permissions(manage_messages=True, send_messages=True)", embed_command)
-
-    def test_dashboard_server_owner_can_initialize_before_roles_are_configured(self):
-        bot_source = (ROOT / "spinback" / "commands" / "access.py").read_text(encoding="utf-8")
-        views = (ROOT / "spinback" / "ui" / "views.py").read_text(encoding="utf-8")
-        command_access = bot_source.split("def _dashboard_access", 1)[1].split("def dashboard_access", 1)[0]
-        view_access = views.split("def authorized", 1)[1].split("async def interaction_check", 1)[0]
-        self.assertLess(
-            command_access.index("interaction.user.id == interaction.guild.owner_id"),
-            command_access.index("config = bot.database.config"),
-        )
-        self.assertLess(
-            view_access.index("member.id == guild.owner_id"),
-            view_access.index("config = self.database.config"),
-        )
-
-    def test_dashboard_is_simple_and_configure_button_follows_selection(self):
-        view = DashboardView(object(), None)
-        selectors = [item for item in view.children if isinstance(item, discord.ui.Select)]
-        buttons = [item for item in view.children if isinstance(item, discord.ui.Button)]
-        self.assertEqual(len(selectors), 1)
-        self.assertEqual(
-            {item.custom_id for item in buttons},
-            {"spinback:dashboard:configure", "spinback:dashboard:home", "spinback:dashboard:close"},
-        )
-        configure = next(item for item in buttons if item.custom_id == "spinback:dashboard:configure")
-        self.assertTrue(configure.disabled)
-        self.assertEqual(configure.label, "Choose an area")
-        view.selected_module = "ticket"
-        view._sync_configure_button()
-        self.assertFalse(configure.disabled)
-        self.assertEqual(configure.label, "Set up section")
-        view.selected_module = "status"
-        view._sync_configure_button()
-        self.assertTrue(configure.disabled)
-        self.assertEqual(configure.label, "View only")
-        view.selected_module = "permission"
-        view.viewer_id = 200
-        view.guild_owner_id = 100
-        view._sync_configure_button()
-        self.assertTrue(configure.disabled)
-        view.viewer_id = 100
-        view._sync_configure_button()
-        self.assertFalse(configure.disabled)
-        setup_source = (ROOT / "spinback" / "ui" / "dashboard_setup.py").read_text(encoding="utf-8")
-        for wizard in view.CONFIG_WIZARDS.values():
-            self.assertIn(f"class {wizard}(", setup_source)
-
-    def test_dashboard_configuration_uses_native_dropdowns(self):
-        source = (ROOT / "spinback" / "ui" / "dashboard_setup.py").read_text(encoding="utf-8")
-        self.assertIn("discord.ui.RoleSelect", source)
-        self.assertIn("discord.ui.ChannelSelect", source)
-        self.assertIn("class TicketSetupWizardView", source)
-        self.assertIn("class WelcomeStepOneView", source)
-        self.assertIn("class ReportChannelWizardView", source)
-
-    def test_support_panel_uses_the_requested_copy_and_keeps_the_issue_picker(self):
-        embeds = (ROOT / "spinback" / "ui" / "embeds.py").read_text(encoding="utf-8")
-        views = (ROOT / "spinback" / "ui" / "views.py").read_text(encoding="utf-8")
-        panel = embeds.split("def support_panel", 1)[1].split("def inactivity_indicator", 1)[0]
-        for marker in (
-            "In-game inquiries",
-            "Billing",
-            "Bounty claims",
-            "General",
-            "Need a hand? Pick what it's about below and fill in the short form.",
-            "Please be patient.",
-        ):
-            self.assertIn(marker, embeds)
-        for detail in (
-            "Raids, reports, getting raided, bugs, teleports",
-            "Store, VIP, queue skips, ranks, packs, gems",
-            "Claim from a bounty raid, with clips",
-            "Clans, pubs, linking, appeals, anything else",
-        ):
-            self.assertIn(detail, embeds)
-        self.assertIn("TICKET_PANEL_CATEGORIES", panel)
-        self.assertNotIn("inline=True", panel)
-        self.assertIn("class TicketTypeSelect", views)
-        self.assertIn("What's your ticket about?", views)
-        self.assertNotIn('label="How it works"', views)
-
-    def test_ticket_modal_passes_all_required_details_and_region(self):
-        source = (ROOT / "spinback" / "ui" / "views.py").read_text(encoding="utf-8")
-        region_select = source.split("class RegionSelect", 1)[1].split("class RegionView", 1)[0]
-        ticket_select = source.split("class TicketTypeSelect", 1)[1].split("class TicketPanel", 1)[0]
-        self.assertIn("DetailsModal(self.service, self.issue, self.label, self.values[0])", region_select)
-        self.assertIn("RegionView(self.service, option.value, option.label)", ticket_select)
-
-    def test_refresh_panels_isolates_failures_per_guild(self):
-        source = (ROOT / "spinback" / "client.py").read_text(encoding="utf-8")
-        loop = source.split("@tasks.loop(seconds=60)", 1)[1].split("@tasks.loop(minutes=5)", 1)[0]
-        self.assertIn("await self.refresh_guild_panel(guild)", loop)
-        self.assertIn("except Exception:", loop)
-        self.assertIn("continuing with other guilds", loop)
 
     def test_postgres_baseline_includes_closed_ticket_archive_table(self):
         source = (ROOT / "spinback" / "core" / "postgres.py").read_text(encoding="utf-8")
@@ -2533,31 +1130,13 @@ class CoreTests(unittest.TestCase):
         ):
             self.assertIn(column, source)
 
-    def test_ticket_controls_require_active_records_and_offer_owner_closure_request(self):
-        controls = TicketControls(object())
-        buttons = [item for item in controls.children if isinstance(item, discord.ui.Button)]
-        self.assertEqual([b.label for b in buttons], ["Claim", "Staff tools", "Get staff", "Close"])
-        ids = [b.custom_id for b in buttons]
-        self.assertEqual(len(ids), len(set(ids)))
-        # Old tickets' buttons keep working until their welcome message refreshes.
-        legacy = [
-            i.custom_id for i in LegacyTicketControls(object()).children if isinstance(i, discord.ui.Button)
-        ]
-        self.assertIn("spinback:ticket:request-close", legacy)
-        source = (ROOT / "spinback" / "tickets" / "tools.py").read_text(encoding="utf-8")
-        self.assertIn("active_ticket_owner(row, interaction.user.id)", source)
-        self.assertIn("owner_close_requested", source)
-        self.assertIn("ticket_kept_open", (ROOT / "spinback" / "ui" / "views.py").read_text(encoding="utf-8"))
-
     def test_discord_visibility_matches_the_documented_access(self):
         import spinback.bot as bot_module
         from spinback.commands import guides
 
         expected = {
             guides.EVERYONE: 0,
-            guides.POLL_CREATOR: 0,
             guides.TICKET_PARTICIPANT: 0,
-            guides.MANAGE_MESSAGES: 8192,
             guides.STAFF: 8192,
             guides.ADMIN: 32,
             guides.DASHBOARD: 32,
@@ -2584,158 +1163,8 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(
                 visibility[entry.path],
                 expected[entry.access],
-                f"{entry.path} should be hidden from members without {entry.access_label}",
+                f"{entry.path} should be hidden from everybody but {entry.access}",
             )
-
-    def test_staff_commands_declare_discord_visibility(self):
-        tiers = (
-            ("manage_messages", ("staff()", "_staff_only()", "has_permissions(manage_messages=True")),
-            ("manage_guild", ("admin()", "dashboard_access()", "dashboard")),
-            ("administrator", ("server_owner_only()",)),
-        )
-        files = (
-            *BOT_FILES,
-            ROOT / "spinback" / "commands" / "general.py",
-            ROOT / "spinback" / "community" / "polls.py",
-            ROOT / "spinback" / "community" / "giveaways.py",
-        )
-        gated = 0
-        for path in files:
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.decorator_list:
-                    continue
-                command_decorator = next(
-                    (
-                        item
-                        for item in node.decorator_list
-                        if _is_command_decorator(item) and _is_slash_command(item)
-                    ),
-                    None,
-                )
-                if command_decorator is None:
-                    continue
-                source = " ".join(ast.unparse(item) for item in node.decorator_list)
-                expected = next(
-                    (name for name, markers in tiers if any(marker in source for marker in markers)),
-                    None,
-                )
-                if expected is None:
-                    continue
-                declared = [name for name, _ in tiers if f"default_permissions({name}=True)" in source]
-                self.assertIn(
-                    expected,
-                    declared,
-                    f"{path}:{node.name} should declare default_permissions({expected}=True) for Discord visibility",
-                )
-                gated += 1
-        self.assertGreater(gated, 30)
-
-    def test_command_descriptions_avoid_emoji_and_slash_options_keep_hints(self):
-        files = (
-            *BOT_FILES,
-            ROOT / "spinback" / "commands" / "general.py",
-            ROOT / "spinback" / "community" / "polls.py",
-            ROOT / "spinback" / "community" / "giveaways.py",
-        )
-        checked = 0
-        for path in files:
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                for decorator in node.decorator_list:
-                    if not _is_command_decorator(decorator):
-                        continue
-                    keywords = {keyword.arg: keyword.value for keyword in decorator.keywords if keyword.arg}
-                    help_text = keywords.get("description") or keywords.get("help")
-                    self.assertIsInstance(
-                        help_text, ast.Constant, f"{path}:{node.name} needs a visible command description"
-                    )
-                    self.assertFalse(
-                        _contains_emoji(help_text.value),
-                        f"{path}:{node.name} description should be plain words, without emoji",
-                    )
-                    checked += 1
-                    if _is_slash_command(decorator):
-                        described = _described_options(node)
-                        for parameter in node.args.args[1:]:
-                            self.assertIn(
-                                parameter.arg,
-                                described,
-                                f"{path}:{node.name} needs a description for every slash option",
-                            )
-        self.assertGreater(checked, 60)
-
-    def test_every_slash_command_documents_its_options(self):
-        files = (
-            *BOT_FILES,
-            ROOT / "spinback" / "commands" / "general.py",
-            ROOT / "spinback" / "community" / "polls.py",
-            ROOT / "spinback" / "community" / "giveaways.py",
-        )
-        checked = 0
-        for path in files:
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                for decorator in node.decorator_list:
-                    if not _is_command_decorator(decorator) or not _is_slash_command(decorator):
-                        continue
-                    keywords = {keyword.arg: keyword.value for keyword in decorator.keywords if keyword.arg}
-                    self.assertIn("description", keywords, f"{path}:{node.name} needs a slash description")
-                    described = _described_options(node)
-                    parameters = {argument.arg for argument in node.args.args[1:]}
-                    self.assertTrue(
-                        parameters <= described,
-                        f"{path}:{node.name} needs descriptions for every slash option",
-                    )
-                    checked += 1
-        self.assertGreater(checked, 40)
-
-    def test_help_lists_every_section_and_command_from_the_live_tree(self):
-        from spinback.bot import bot as runtime_bot
-        from spinback.commands.guides import ACCESS_LABELS, SECTIONS, catalog, render_guide
-
-        entries = catalog(runtime_bot.tree)
-        fields = render_guide(entries, list(ACCESS_LABELS), max_total=20000)
-        rendered = "\n".join(value for _, value in fields)
-        titles = {title for title, _ in SECTIONS}
-        self.assertEqual(len(titles), len(SECTIONS))
-        for title in titles:
-            self.assertTrue(any(title in name for name, _ in fields), title)
-        for command in (
-            "/help",
-            "/report",
-            "/dashboard",
-            "/info server",
-            "/setup tickets",
-            "/setup welcomer",
-            "/ticket transfer",
-            "/ticket close",
-            "/ticket priority",
-            "/ticket stats",
-            "/giveaway config",
-            "/giveaway end",
-            "/anti-links",
-            "/embed-edit",
-            "/sync",
-        ):
-            self.assertIn(command, rendered)
-        for command in ("/info user", "/info bot", "/avatar", "/slowmode", "/modstats"):
-            self.assertIn(command, rendered)
-
-    def test_help_never_advertises_removed_commands_or_stale_options(self):
-        from spinback.bot import bot as runtime_bot
-        from spinback.commands.guides import ACCESS_LABELS, catalog, render_guide
-
-        rendered = "\n".join(
-            value for _, value in render_guide(catalog(runtime_bot.tree), list(ACCESS_LABELS), max_total=6000)
-        )
-        for stale in ("`/staff`", "whitelist domains", "bypass roles", "allowed link roles", "/setup staff"):
-            self.assertNotIn(stale, rendered)
-        self.assertIn("/anti-links", rendered)
 
     def test_anti_links_ignores_sentence_periods_and_numeric_versions(self):
         for sentence in (

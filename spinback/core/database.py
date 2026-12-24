@@ -1,8 +1,7 @@
-"""The SQLite database: schema and migrations, tickets, configs, polls, giveaways, audit records and backups."""
+"""The SQLite database: schema and migrations, tickets, settings, giveaways, audit records and backups."""
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -15,7 +14,6 @@ from spinback.core.db.constants import (
     PERMISSION_ROLE_FIELDS,
 )
 from spinback.core.db.giveaways import GiveawaysMixin
-from spinback.core.db.polls import PollsMixin
 from spinback.core.db.rules import RulesMixin
 from spinback.core.db.staff_roles import StaffRolesMixin
 from spinback.core.db.suggestions import SuggestionsMixin
@@ -39,7 +37,6 @@ class Database(
     TicketsMixin,
     StaffRolesMixin,
     AIMixin,
-    PollsMixin,
     GiveawaysMixin,
     WipesMixin,
     RulesMixin,
@@ -132,6 +129,14 @@ class Database(
             db.execute(
                 """CREATE TABLE IF NOT EXISTS guild_rules (guild_id INTEGER NOT NULL, section TEXT NOT NULL, body TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (guild_id, section))"""
             )
+            existing = {r[1] for r in db.execute("PRAGMA table_info(suggestions)")}
+            for n, d in {
+                "answer": "TEXT NOT NULL DEFAULT ''",
+                "answered_by": "INTEGER",
+                "look": "TEXT NOT NULL DEFAULT ''",
+            }.items():
+                if n not in existing:
+                    db.execute(f"ALTER TABLE suggestions ADD COLUMN {n} {d}")
             existing = {r[1] for r in db.execute("PRAGMA table_info(tickets)")}
             for n, d in {
                 "claimed_by": "INTEGER",
@@ -240,6 +245,13 @@ class Database(
                     PRIMARY KEY (giveaway_id, user_id)
                 )
             """)
+            existing = {row[1] for row in db.execute("PRAGMA table_info(giveaways)")}
+            for n, d in {
+                "look": "TEXT NOT NULL DEFAULT ''",
+                "passed_json": "TEXT NOT NULL DEFAULT '[]'",
+            }.items():
+                if n not in existing:
+                    db.execute(f"ALTER TABLE giveaways ADD COLUMN {n} {d}")
             db.execute("CREATE INDEX IF NOT EXISTS idx_giveaways_guild_status ON giveaways(guild_id, status)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_giveaways_due ON giveaways(status, ends_at)")
             db.execute(
@@ -317,36 +329,6 @@ class Database(
                 "schema_version": version,
                 "expected_version": SCHEMA_VERSION,
             }
-
-    def panel_picks(self, guild_id: int, user_id: int, command: str) -> dict[str, Any]:
-        """The picks someone saved on a command's panel, or {} when they saved none."""
-        with self.connect() as db:
-            row = db.execute(
-                "SELECT picks FROM panel_saves WHERE guild_id=? AND user_id=? AND command=?",
-                (guild_id, user_id, command),
-            ).fetchone()
-        if not row:
-            return {}
-        try:
-            picks = json.loads(row["picks"])
-        except (TypeError, ValueError):
-            return {}
-        return picks if isinstance(picks, dict) else {}
-
-    def save_panel_picks(self, guild_id: int, user_id: int, command: str, picks: dict[str, Any]) -> None:
-        """Remember someone's picks on a command's panel; an empty dict forgets them."""
-        with self.connect() as db:
-            if not picks:
-                db.execute(
-                    "DELETE FROM panel_saves WHERE guild_id=? AND user_id=? AND command=?",
-                    (guild_id, user_id, command),
-                )
-                return
-            db.execute(
-                "INSERT INTO panel_saves (guild_id, user_id, command, picks, saved_at) VALUES (?,?,?,?,?) "
-                "ON CONFLICT(guild_id, user_id, command) DO UPDATE SET picks=excluded.picks, saved_at=excluded.saved_at",
-                (guild_id, user_id, command, json.dumps(picks)[:8000], utcnow().isoformat()),
-            )
 
     def config(self, guild_id: int) -> sqlite3.Row | None:
         """Fetch one guild's persisted configuration, if it has been initialized."""

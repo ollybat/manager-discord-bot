@@ -1,4 +1,5 @@
-"""Player memory: a player's earlier tickets, for the AI helper and for staff.
+"""Player memory: a player's earlier tickets. The AI helper reads them here, staff see them on a page of their own
+(tickets/cards.py).
 
 Nothing new is stored for this. It reads what the bot already keeps: closed tickets with their close
 reason, the AI's hand-over note for staff, staff notes and the player's rating.
@@ -111,26 +112,5 @@ def for_ai(history: PlayerHistory, now: datetime | None = None) -> str:
             parts.append(f"AI note at the time: {ticket.ai_summary[:200]}")
         if ticket.score:
             parts.append(f"player rated support {ticket.score}/5")
-        lines.append("- " + " · ".join(parts))
-    return "\n".join(lines)
-
-
-def for_staff(history: PlayerHistory, now: datetime | None = None) -> str:
-    """The player's earlier tickets for staff, with staff notes and who handled each one."""
-    if not history:
-        return "First ticket from this player. 🎉"
-    lines = [f"**{_counts(history)}**", ""]
-    for ticket in history.tickets:
-        head = f"**{_label(ticket.issue)}** ({ticket.region}) · {when(ticket.opened_at, now)} · `{ticket.ticket_id}`"
-        lines.append(head)
-        details = [_outcome(ticket).capitalize()]
-        if ticket.claimed_by:
-            details.append(f"handled by <@{ticket.claimed_by}>")
-        if ticket.score:
-            details.append("⭐" * int(ticket.score))
-        lines.append("> " + " · ".join(details))
-        if ticket.ai_summary:
-            lines.append(f"> 🤖 {ticket.ai_summary[:200]}")
-        if ticket.staff_note:
-            lines.append(f"> 🗒️ {ticket.staff_note[:200]}")
+        lines.append("- " + "; ".join(parts))
     return "\n".join(lines)

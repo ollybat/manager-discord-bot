@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import timedelta
+
+from spinback.core.utils import utcnow
 
 
 class SuggestionsMixin:
@@ -18,26 +21,47 @@ class SuggestionsMixin:
     def create_suggestion(
         self, *, suggestion_id: str, guild_id: int, author_id: int, body: str, created_at: str
     ) -> None:
-        """Store a member suggestion before it is published."""
-        text = " ".join((body or "").split())
-        if len(text) < 3:
-            raise ValueError("Write a little more so staff know what you are suggesting.")
-        if len(text) > 1000:
-            raise ValueError("Suggestions are limited to 1000 characters.")
+        """Store a member's suggestion before it is published."""
         with self.connect() as db:
             db.execute(
                 "INSERT INTO suggestions(suggestion_id, guild_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)",
-                (suggestion_id, guild_id, author_id, text, created_at),
+                (suggestion_id, guild_id, author_id, body.strip(), created_at),
             )
 
-    def attach_suggestion_message(self, suggestion_id: str, channel_id: int, message_id: int) -> bool:
-        """Remember where a suggestion was published so its votes survive restarts."""
+    def update_suggestion(self, suggestion_id: str, **changes: object) -> None:
+        """Change a suggestion: where it is, what staff answered, or how it looked when it was drawn last."""
+        wrong = set(changes) - {"channel_id", "message_id", "status", "answer", "answered_by", "look"}
+        if wrong:
+            raise ValueError(f"unknown suggestion field: {', '.join(sorted(wrong))}")
         with self.connect() as db:
-            cursor = db.execute(
-                "UPDATE suggestions SET channel_id=?, message_id=? WHERE suggestion_id=?",
-                (int(channel_id), int(message_id), suggestion_id),
+            db.execute(
+                f"UPDATE suggestions SET {', '.join(f'{name}=?' for name in changes)} WHERE suggestion_id=?",
+                (*changes.values(), suggestion_id),
             )
-            return bool(cursor.rowcount)
+
+    def forget_suggestion(self, suggestion_id: str) -> None:
+        """Delete a suggestion and its votes."""
+        with self.connect() as db:
+            db.execute("DELETE FROM suggestion_votes WHERE suggestion_id=?", (suggestion_id,))
+            db.execute("DELETE FROM suggestions WHERE suggestion_id=?", (suggestion_id,))
+
+    def suggestions_since(self, guild_id: int, author_id: int, when: str) -> int:
+        """How many suggestions a member sent since then."""
+        with self.connect() as db:
+            return db.execute(
+                "SELECT COUNT(*) FROM suggestions WHERE guild_id=? AND author_id=? AND created_at>=?",
+                (guild_id, author_id, when),
+            ).fetchone()[0]
+
+    def suggestions_to_draw(self, days: int, limit: int = 100) -> list[sqlite3.Row]:
+        """The newest published suggestions, of every server, that still follow a new look."""
+        since = (utcnow() - timedelta(days=days)).isoformat()
+        with self.connect() as db:
+            return db.execute(
+                "SELECT * FROM suggestions WHERE message_id IS NOT NULL AND created_at>=? "
+                "ORDER BY created_at DESC LIMIT ?",
+                (since, limit),
+            ).fetchall()
 
     def suggestion(self, guild_id: int, suggestion_id: str) -> sqlite3.Row | None:
         with self.connect() as db:
@@ -47,11 +71,12 @@ class SuggestionsMixin:
             ).fetchone()
 
     def guild_suggestions(self, guild_id: int, limit: int = 25) -> list[sqlite3.Row]:
-        """Newest suggestions first."""
+        """The newest published suggestions of a server, newest first."""
         with self.connect() as db:
             return db.execute(
-                "SELECT * FROM suggestions WHERE guild_id=? ORDER BY created_at DESC LIMIT ?",
-                (guild_id, max(1, min(int(limit), 100))),
+                "SELECT * FROM suggestions WHERE guild_id=? AND message_id IS NOT NULL "
+                "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (guild_id, limit),
             ).fetchall()
 
     def record_suggestion_vote(self, suggestion_id: str, user_id: int, value: int, when: str) -> int:
@@ -120,12 +145,3 @@ class SuggestionsMixin:
             else:
                 bucket["down"] = int(row["total"])
         return totals
-
-    def suggestion_vote_of(self, suggestion_id: str, user_id: int) -> int:
-        """What one member voted on one suggestion (0 when they have not voted)."""
-        with self.connect() as db:
-            row = db.execute(
-                "SELECT value FROM suggestion_votes WHERE suggestion_id=? AND user_id=?",
-                (suggestion_id, user_id),
-            ).fetchone()
-        return int(row["value"]) if row else 0

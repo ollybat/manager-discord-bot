@@ -1,18 +1,19 @@
 import asyncio
 import tempfile
 import unittest
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from aiohttp import web
 
 from spinback.ai.assistant import AssistantSettings, TicketAssistant, TicketHistory
-from spinback.core.rce import PlayerProfile, RceLink
+from spinback.core.rce import GameServer, PlayerProfile, RceLink
 from test_ai import make_db, open_ticket
 
 KEY = "k" * 32
 LINKED = {
     "linked": True,
-    "gamerTag": "Olly Raider",
+    "gamerTag": "Kestrel Raider",
     "platform": "xbox",
     "linkedAt": "2026-12-01T00:00:00.000Z",
     "clan": {"name": "Alpha", "tag": "ALP", "rank": "Leader"},
@@ -20,9 +21,9 @@ LINKED = {
 }
 
 
-async def run_with_server(handler, body):
+async def run_with_server(handler, body, path="/internal/player"):
     app = web.Application()
-    app.router.add_get("/internal/player", handler)
+    app.router.add_get(path, handler)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -34,15 +35,75 @@ async def run_with_server(handler, body):
         await runner.cleanup()
 
 
+class GameServerTests(unittest.TestCase):
+    """Is the game server up, and what does the game bot know about it?"""
+
+    ANSWER = {
+        "reachable": True,
+        "playersOnline": 37,
+        "slots": 100,
+        "queued": 4,
+        "name": "SpinBack 6X",
+        "nextWipe": "2026-12-25T20:00:00.000Z",
+    }
+
+    def test_everything_it_says(self):
+        server = GameServer.from_json(self.ANSWER)
+        self.assertTrue(server.up)
+        self.assertEqual((server.players, server.slots, server.queued), (37, 100, 4))
+        self.assertEqual(server.name, "SpinBack 6X")
+        self.assertEqual(server.next_wipe, datetime(2026, 12, 25, 20, tzinfo=UTC))
+
+    def test_an_older_game_bot_says_less(self):
+        server = GameServer.from_json({"reachable": False, "playersOnline": None})
+        self.assertFalse(server.up)
+        self.assertEqual(
+            (server.players, server.slots, server.name, server.next_wipe), (None, None, "", None)
+        )
+
+    def test_no_game_server(self):
+        self.assertIsNone(GameServer.from_json({"reachable": None}))
+        self.assertIsNone(GameServer.from_json("junk"))
+
+    def test_it_is_asked_at_most_once_a_minute(self):
+        asked = []
+
+        async def handler(request):
+            asked.append(dict(request.query))
+            return web.json_response(self.ANSWER)
+
+        async def body(url):
+            link = RceLink(url, KEY)
+            server = await link.server(1)
+            line = await link.ensure_status(1)
+            await link.close()
+            return server, line, link.status_text(1), await RceLink("", "").server(1)
+
+        server, line, kept, missing = asyncio.run(run_with_server(handler, body, "/internal/server"))
+        self.assertEqual(server.players, 37)
+        self.assertIn("37 players on", line)
+        self.assertEqual(kept, line)
+        self.assertIsNone(missing)
+        self.assertEqual(asked, [{"guild": "1"}])
+
+
 class RceLinkTests(unittest.TestCase):
     def test_profile_reads_the_rce_answer(self):
         profile = PlayerProfile.from_json(LINKED)
-        self.assertEqual(profile.line(), "🎮 **Olly Raider** (Xbox) · ⚔️ Alpha [ALP] Leader · 🟢 online now")
-        self.assertIn("Linked gamer tag: Olly Raider", profile.for_ai())
+        self.assertEqual(
+            profile.line(), "**Kestrel Raider** (Xbox), Leader of Alpha [ALP], 🟢 on the server now"
+        )
+        self.assertIn("Linked gamer tag: Kestrel Raider", profile.for_ai())
         self.assertIn("On the server right now: yes", profile.for_ai())
         unlinked = PlayerProfile.from_json({"linked": False})
         self.assertFalse(unlinked.linked)
-        self.assertIn("Not linked", unlinked.line())
+        self.assertEqual(unlinked.line(), "no gamer tag linked yet")
+        self.assertEqual(
+            PlayerProfile.from_json(
+                {**LINKED, "gamerTag": "x_Kes_x", "online": False, "clan": {"name": "Void", "rank": "Member"}}
+            ).line(),
+            "**x\\_Kes\\_x** (Xbox), Member of Void, not on the server",
+        )
         self.assertIn("not linked a gamer tag", unlinked.for_ai())
         self.assertIsNone(PlayerProfile.from_json({**LINKED, "online": None}).online)
 
@@ -61,7 +122,7 @@ class RceLinkTests(unittest.TestCase):
             return first, second
 
         first, second = asyncio.run(run_with_server(handler, body))
-        self.assertEqual(first.gamer_tag, "Olly Raider")
+        self.assertEqual(first.gamer_tag, "Kestrel Raider")
         self.assertEqual(second, first)
         self.assertEqual(len(seen), 1)
         self.assertEqual(seen[0][0], f"Bearer {KEY}")
@@ -75,7 +136,7 @@ class RceLinkTests(unittest.TestCase):
 
         async def unlink(request):
             seen.append((request.method, request.headers.get("Authorization"), dict(request.query)))
-            return web.json_response({"unlinked": True, "gamerTag": "Olly Raider"})
+            return web.json_response({"unlinked": True, "gamerTag": "Kestrel Raider"})
 
         async def body(url):
             link = RceLink(url, KEY)
@@ -101,7 +162,7 @@ class RceLinkTests(unittest.TestCase):
                 await runner.cleanup()
 
         result, cached, missing = asyncio.run(serve())
-        self.assertEqual(result, {"unlinked": True, "gamerTag": "Olly Raider"})
+        self.assertEqual(result, {"unlinked": True, "gamerTag": "Kestrel Raider"})
         self.assertFalse(cached)
         self.assertIsNone(missing)
         self.assertEqual(seen, [("POST", f"Bearer {KEY}", {"guild": "1", "user": "2"})])
@@ -136,7 +197,7 @@ class RceLinkTests(unittest.TestCase):
             history = TicketHistory("Player: help", profile=PlayerProfile.from_json(LINKED).for_ai())
             prompt = assistant._prompt(SimpleNamespace(id=1, name="SpinBack EU"), row, history, "Reply.")
             self.assertIn('<player_profile source="RCE bot">', prompt)
-            self.assertIn("Linked gamer tag: Olly Raider", prompt)
+            self.assertIn("Linked gamer tag: Kestrel Raider", prompt)
 
 
 if __name__ == "__main__":
@@ -146,7 +207,7 @@ if __name__ == "__main__":
 class StoreProfileTests(unittest.TestCase):
     SAMPLE = {
         "linked": True,
-        "gamerTag": "Olly Raider",
+        "gamerTag": "Kestrel Raider",
         "platform": "xbox",
         "store": {
             "orders": [
@@ -172,13 +233,11 @@ class StoreProfileTests(unittest.TestCase):
 
         profile = PlayerProfile.from_json(self.SAMPLE)
         self.assertEqual(len(profile.store.orders), 2)
-        line = profile.store.line()
-        self.assertIn("2× Raid Kit", line)
-        self.assertIn("£10.00", line)
-        self.assertIn("1 paid order not delivered", line)
-        self.assertIn("1 checkout(s) not paid yet", line)
-        self.assertIn("VIP until 2027-01-14", line)
-        self.assertIn("1,250 gems", line)
+        self.assertEqual(
+            profile.store.line(),
+            "last order 2× Raid Kit for £10.00 on 14 Dec 2026, paid, not delivered yet. "
+            "⚠️ 1 paid order not delivered. 1 checkout not paid yet. VIP until 14 Jan 2027. 1,250 Gems.",
+        )
 
     def test_ai_gets_every_order_with_its_state(self):
         from spinback.core.rce import PlayerProfile
@@ -194,7 +253,7 @@ class StoreProfileTests(unittest.TestCase):
 
         profile = PlayerProfile.from_json({"linked": False, "store": {"orders": [], "gems": 0}})
         self.assertFalse(profile.linked)
-        self.assertEqual(profile.store.line(), "🛒 No store orders")
+        self.assertEqual(profile.store.line(), "no orders.")
         self.assertIn("No paid or refunded store orders", profile.for_ai())
 
     def test_bad_store_data_is_ignored(self):

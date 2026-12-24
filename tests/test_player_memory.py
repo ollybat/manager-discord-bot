@@ -4,8 +4,9 @@ import unittest
 from datetime import timedelta
 
 from spinback.ai.assistant import TicketAssistant, TicketHistory
-from spinback.ai.player_memory import PlayerHistory, PlayerTicket, for_ai, for_staff, when
+from spinback.ai.player_memory import PlayerHistory, PlayerTicket, for_ai, when
 from spinback.core.utils import utcnow
+from spinback.tickets.cards import history_lines
 from test_ai import make_db, open_ticket, settings
 
 
@@ -45,14 +46,14 @@ class PlayerMemoryTests(unittest.TestCase):
             self.assertIn("Raid at G12", ai_text)
             self.assertNotIn("do not reimburse", ai_text)  # staff notes stay private
 
-            staff_text = for_staff(past)
+            staff_text = history_lines(past)
             self.assertIn("do not reimburse again", staff_text)
             self.assertIn("<@42>", staff_text)
             self.assertIn("⭐⭐⭐⭐⭐", staff_text)
 
     def test_first_ticket(self):
         self.assertEqual(for_ai(PlayerHistory()), "")
-        self.assertIn("First ticket", for_staff(PlayerHistory()))
+        self.assertIn("first ticket", history_lines(PlayerHistory()))
 
     def test_when_reads_like_a_person(self):
         now = utcnow()

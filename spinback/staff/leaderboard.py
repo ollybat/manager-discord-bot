@@ -12,11 +12,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import discord
-
-from spinback.brand.identity import BRAND_FOOTER, BRAND_NAME
-from spinback.brand.theme import BLUE
 from spinback.staff import duty
+from spinback.ui import kit
 
 WEEK = timedelta(days=7)
 MAX_ROWS = 10
@@ -136,49 +133,22 @@ def collect(
     return sorted(rows.values(), key=lambda row: (-row.score, -row.closed, row.user_id))
 
 
-def _pickup(minutes: float | None) -> str:
-    if minutes is None:
-        return ""
-    if minutes < 60:
-        return f"⏱️ {max(1, round(minutes))}m"
-    return f"⏱️ {minutes / 60:.1f}h"
+def _line(place: int, row: StaffWeek) -> str:
+    did = [
+        f"{row.closed} closed" if row.closed else "",
+        f"{row.claimed} taken" if row.claimed else "",
+        f"rated {row.rating:.1f} by {kit.plural(len(row.ratings), 'player')}"
+        if row.rating is not None
+        else "",
+        f"takes one after {kit.lasting(row.pickup)}" if row.pickup is not None else "",
+        f"{kit.lasting(row.duty_minutes)} on duty" if row.duty_minutes else "",
+    ]
+    badge = MEDALS[place] if place < len(MEDALS) else f"{place + 1}."
+    return f"{badge} <@{row.user_id}>: {', '.join(filter(None, did))}"
 
 
-def line(rank: int, row: StaffWeek) -> str:
-    badge = MEDALS[rank] if rank < len(MEDALS) else f"`{rank + 1}.`"
-    parts = [f"**{row.closed}** closed", f"**{row.claimed}** claimed"]
-    if row.rating is not None:
-        parts.append(f"⭐ {row.rating:.1f} ({len(row.ratings)})")
-    if row.pickup is not None:
-        parts.append(_pickup(row.pickup))
-    if row.duty_minutes:
-        parts.append(f"🟢 {duty.hours(row.duty_minutes)}")
-    return f"{badge} <@{row.user_id}>\n-# " + " · ".join(parts)
-
-
-def leaderboard_embed(guild: Any, rows: list[StaffWeek], viewer_id: int | None = None) -> discord.Embed:
-    box = discord.Embed(
-        title="🏆 Staff leaderboard · last 7 days",
-        colour=BLUE,
-        timestamp=datetime.now(UTC),
-    )
-    icon = getattr(getattr(guild, "icon", None), "url", None)
-    box.set_author(name=f"{BRAND_NAME} · {getattr(guild, 'name', '')}".strip(" ·"), icon_url=icon)
-    if not rows:
-        box.description = (
-            "No staff activity in the last 7 days yet. Claim and close tickets to get on the board!"
-        )
-    else:
-        box.description = "\n".join(line(rank, row) for rank, row in enumerate(rows[:MAX_ROWS]))
-        if viewer_id is not None:
-            place = next((rank for rank, row in enumerate(rows) if row.user_id == int(viewer_id)), None)
-            if place is not None and place >= MAX_ROWS:
-                box.add_field(name="You", value=line(place, rows[place]), inline=False)
-        team = sum(row.closed for row in rows)
-        box.add_field(
-            name="Team total", value=f"**{team}** tickets closed by {len(rows)} staff", inline=False
-        )
-    box.set_footer(
-        text=f"{BRAND_FOOTER} · score = closes ×3, claims ×2, good ratings and duty time count too"
-    )
-    return box
+def lines(rows: list[StaffWeek], viewer_id: int | None = None) -> list[str]:
+    """The first ten, and whoever looks at it when they are further down."""
+    found = [_line(place, row) for place, row in enumerate(rows[:MAX_ROWS])]
+    mine = next((place for place, row in enumerate(rows) if row.user_id == viewer_id), 0)
+    return [*found, _line(mine, rows[mine])] if mine >= MAX_ROWS else found

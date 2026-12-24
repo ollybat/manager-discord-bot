@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import discord
 
+import cards
 from spinback.ai import ai_log
 from test_ai import make_db
 
@@ -98,11 +99,9 @@ class AiLogTests(unittest.TestCase):
             with database.connect() as db:
                 db.execute("INSERT OR IGNORE INTO guild_config(guild_id) VALUES (1)")
                 db.execute("UPDATE guild_config SET logs_channel=42 WHERE guild_id=1")
-            self.assertTrue(asyncio.run(ai_log.post(guild, database, "ai_warning", title="Warning 1/3")))
+            self.assertTrue(asyncio.run(ai_log.post(guild, database, "ai_warning", title="Warning 1 of 3")))
             self.assertEqual(len(logs.sent), 1)
-            card = logs.sent[0]["embed"]
-            self.assertIn("Warning 1/3", card.title)
-            self.assertIn("AI-", card.footer.text)
+            self.assertRegex(cards.words(logs.sent[0]), r"### ⚠️ Warning 1 of 3\n-# AI-[0-9A-F]{6}")
 
     def test_post_swallows_discord_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -123,9 +122,7 @@ class AiLogTests(unittest.TestCase):
             member=member,
             channel=channel,
         )
-        self.assertIn("<@7>", card.description)
-        self.assertIn("`AB12`", card.description)
-        self.assertIn("ai_timeout", card.footer.text)
+        self.assertIn("**Why:** mocking\n**Player:** <@7>\n**Ticket:** <#55> `AB12`", cards.words(card))
 
 
 if __name__ == "__main__":

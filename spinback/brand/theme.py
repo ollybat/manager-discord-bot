@@ -1,4 +1,4 @@
-"""SpinBack's blue theme: every embed colour in the bot comes from here.
+"""SpinBack's blue theme: every colour of a card comes from here.
 
 The shades match the RCE bot's palette (src/ui/kit.js BLUE: main #2f7cf6, light #5aa9ff,
 sky #38bdf8, deep #1d4ed8, navy #1e3a8a), so both bots look like one product. Shades are picked

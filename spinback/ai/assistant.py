@@ -7,11 +7,11 @@ Groq or Google Gemini key (GROQ_API_KEY / GEMINI_API_KEY) or a paid ANTHROPIC_AP
   assistant while no staff member has claimed the ticket;
 - it reads the screenshots players attach, answers in the player's own language, and waits a
   moment so several quick messages get one reply;
-- every reply carries "That fixed it" and "Talk to staff" buttons, so players never have to
-  guess what to do next;
+- every answer has the buttons "That fixed it" and "Get staff" (spinback/ai/actions.py), so players
+  never have to guess what to do next;
 - it raises the ticket priority when a player reports something urgent, and hands over to staff
   with a ping and a short summary when a human is needed;
-- staff get /ticket summary and /ticket draft (a suggested reply they can edit and send).
+- staff get a summary and a draft for an answer in their Staff tools.
 
 It never grants refunds, items, unbans or anything else only staff can do.
 """
@@ -36,8 +36,10 @@ from spinback.ai import learning as ai_learning
 from spinback.ai import providers as ai_providers
 from spinback.ai.channel_knowledge import ChannelKnowledge
 from spinback.brand.identity import BRAND_NAME, RULES_SECTIONS
-from spinback.brand.theme import CYAN, SKY, STEEL
-from spinback.core.utils import staff_member
+from spinback.core.reading import said, staff_words, uploads
+from spinback.core.utils import PRIORITY_LABELS, staff_member
+from spinback.tickets import cards
+from spinback.ui import kit
 
 log = logging.getLogger("spinback-ai")
 
@@ -52,6 +54,7 @@ FALLBACK_MODELS = {
 }
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 ASSISTANT_NAME = "SpinBack Assistant"
+NOBODY = discord.AllowedMentions.none()
 HISTORY_LIMIT = 40
 MAX_MESSAGE_CHARS = 1500
 REPLY_LIMIT_CHARS = 1800
@@ -66,9 +69,6 @@ DEFAULT_FOLLOWUP_MINUTES = 30
 DEFAULT_MOCK_TIMEOUT_MINUTES = 10
 DEFAULT_MOCK_WARNINGS = 3
 DEFAULT_STRIKE_HOURS = 24
-SOLVED_ID = "spinback:ai:solved"
-STAFF_ID = "spinback:ai:staff"
-PRIORITY_EMOJI = {"low": "🟢", "normal": "🔵", "high": "🟠", "urgent": "🔴"}
 # Sign-offs that add nothing; removed from the end of a reply.
 FILLER_ENDING = re.compile(
     r"\s*(?:i hope (?:this|that) helps[^\n]*|hope (?:this|that) helps[^\n]*|"
@@ -76,6 +76,10 @@ FILLER_ENDING = re.compile(
     r"feel free to (?:ask|reach out)[^\n]*)$",
     re.IGNORECASE,
 )
+
+_SMALL_PRINT = re.compile(r"^-# .*\n?", re.MULTILINE)
+_LIST_DASH = re.compile(r"^(\s*(?:[-*]|\d+[.)])\s+[^\n—–]{1,60}?) +[—–] +", re.MULTILINE)  # "- **EU** — 6x"
+_DASH = re.compile(r" +[—–] +| *— *")
 
 SYSTEM_PROMPT = f"""You are {ASSISTANT_NAME}, the support helper inside private Discord ticket channels for \
 {BRAND_NAME}, a community that runs Rust Console Edition servers (PlayStation and Xbox). Players open a ticket \
@@ -106,7 +110,7 @@ name the order you can see instead of asking for it, and do not ask for an order
 - If the player attached screenshots, look at them and use what they show (grid letters, names, times, error \
 messages). Say what you can see. Do not guess at what is unclear.
 - If the player has already given something, do not ask for it again. Read the whole ticket first, \
-including the form answers in the opening message.
+including what the player filled in on the form when they opened it.
 - When a <player_profile> from the RCE bot is given, it is verified: use the gamer tag, platform and clan \
 from it and never ask the player for them. If it says they are online now, you can mention it when relevant \
 (for example a raid in progress). If it says they are not linked, ask for the gamer tag when needed.
@@ -143,7 +147,8 @@ and steady with an upset one.
 greetings after the first message, no "Great question!", no "As an AI", no "I hope this helps".
 - Keep it short: usually 40 to 120 words. A fix with several steps is a numbered list (at most 5 steps); \
 questions you need answered are a bullet list (at most 3). Otherwise plain sentences, no headings.
-- Bold only the single most important thing: the next action or the key fact. No other formatting.
+- Bold only the single most important thing: the next action or the key fact. No other formatting, no emoji.
+- Write plain, short sentences. Use commas and full stops, never dashes between words.
 - Be specific to Rust Console: name the actual menu, item, monument or setting when you know it. If you \
 are not sure a detail is right on console, say so in a few words instead of guessing.
 - Speak to the player as "you"; never call them "the player" or "the user".
@@ -222,13 +227,13 @@ get rid of the ticket. Say a short goodbye; the ticket is closed for them (or th
 Do not pick it when they only say thanks but may still have a question, or when someone other than the \
 player asks.
 - unlink_account when the player asks to unlink, remove or change the gamer tag linked to their Discord \
-account. Tell them to press the Unlink button under your message to confirm, and that they can link a new \
-gamer tag afterwards the same way they linked before. Only when <available_actions> lists it; otherwise hand \
+account. Tell them to press **Unlink my gamer tag** under your message, and that they can link a new one \
+afterwards with /link. Only when <available_actions> lists it; otherwise hand \
 over to staff.
 - add_teammate when the player wants a friend, teammate or clan mate added to this ticket (for example a \
-witness to a raid). Tell them to press Add a teammate and pick the person.
-- send_transcript when the player asks for a copy, log or record of this ticket. Tell them to press the button \
-to get it by DM.
+witness to a raid). Tell them to press **Add a teammate** and pick the person.
+- send_transcript when the player asks for a copy, log or record of this ticket. Tell them to press \
+**Send me a copy**: it comes as a private message.
 - none otherwise. Never pick an action the player did not ask for, and never say it is already done: the \
 player still has to press the button.
 </actions>
@@ -240,6 +245,13 @@ general questions; normal otherwise.
 </priority>"""
 
 ACTIONS = ("none", "close_ticket", "unlink_account", "add_teammate", "send_transcript")
+OFFERED = {
+    "close_ticket": "to close the ticket",
+    "unlink_account": "to unlink the gamer tag",
+    "add_teammate": "to add a teammate",
+    "send_transcript": "a copy of the chat",
+}
+"""What each action is called in the log."""
 
 REPLY_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -457,45 +469,34 @@ def is_readable_image(attachment: Any) -> bool:
     )
 
 
-def embed_text(item: Any) -> str:
-    """The readable text of a bot embed: title, description and fields (the ticket form answers live here)."""
-    parts = [getattr(item, "title", None) or "", getattr(item, "description", None) or ""]
-    for embed_field in getattr(item, "fields", []) or []:
-        parts.append(f"{getattr(embed_field, 'name', '')}: {getattr(embed_field, 'value', '')}")
-    return "\n".join(part for part in parts if part).strip()
-
-
-def format_history(messages: list[Any], owner_id: int, bot_id: int | None) -> TicketHistory:
-    """Turn channel messages (oldest first) into a transcript the model can read."""
-    lines: list[str] = []
+def format_history(
+    messages: list[Any], owner_id: int, bot_id: int | None, form: str | None = ""
+) -> TicketHistory:
+    """The chat of a ticket (oldest first) as the AI reads it. `form` is what the player filled in: it comes first, on
+    one line, so that it is still there when a long chat is shortened."""
+    asked = " | ".join(line.strip() for line in (form or "").splitlines() if line.strip())
+    lines = [f"Player (the form): {asked}"[:MAX_MESSAGE_CHARS]] if asked else []
     images: list[str] = []
     for message in messages:
         author = getattr(message, "author", None)
         author_id = getattr(author, "id", None)
-        is_bot = bot_id is not None and author_id == bot_id
-        text = (getattr(message, "content", "") or "").strip()
-        if is_bot:
-            for item in getattr(message, "embeds", []) or []:
-                text = (text + "\n" + embed_text(item)).strip()
-        attachments = getattr(message, "attachments", []) or []
-        if attachments:
-            text = (
-                text
-                + f"\n[{len(attachments)} attachment(s): "
-                + ", ".join(getattr(a, "filename", "file") for a in attachments)
-                + "]"
-            ).strip()
-            if author_id == owner_id:
-                images.extend(a.url for a in attachments if is_readable_image(a))
-        if not text:
-            continue
-        if author_id == owner_id:
-            who = "Player"
-        elif is_bot:
-            who = "Bot"
-        else:
-            who = f"Staff ({getattr(author, 'display_name', 'staff')})"
-        lines.append(f"{who}: {text[:MAX_MESSAGE_CHARS]}")
+        text, theirs = str(getattr(message, "content", "") or "").strip(), author_id == owner_id
+        who = "Player" if theirs else f"Staff ({getattr(author, 'display_name', 'staff')})"
+        if bot_id is not None and author_id == bot_id:
+            sent = staff_words(message)
+            who, text = (f"Staff ({sent[0]})", sent[1]) if sent else ("Bot", said(message))
+            if cards.WELCOME in text:
+                continue  # the ticket's own card: the form is on it, and nothing else that helps
+            theirs = cards.FROM_THE_FORM in text
+            text = _SMALL_PRINT.sub("", text).removeprefix(cards.AI_NAME).strip()
+        files = uploads(message)
+        if files:
+            names = ", ".join(getattr(one, "filename", "file") for one in files)
+            text = f"{text}\n[{len(files)} attachment(s): {names}]".strip()
+            if theirs:
+                images.extend(one.url for one in files if is_readable_image(one))
+        if text:
+            lines.append(f"{who}: {text[:MAX_MESSAGE_CHARS]}")
     return TicketHistory("\n".join(lines), images[-MAX_IMAGES:])
 
 
@@ -541,7 +542,11 @@ def server_context(
             if body:
                 parts.extend(rule_blocks(label, body))
     try:
-        wipes = [row for row in database.wipes(guild_id, limit=10) if row["status"] == "scheduled"]
+        wipes = [
+            row
+            for row in database.wipes(guild_id)
+            if row["status"] == "scheduled" and row["scheduled_at"] > now.isoformat()
+        ]
     except Exception:  # wipes are a nice-to-have; never block a reply on them
         wipes = []
     if wipes:
@@ -625,11 +630,13 @@ def strip_mentions(text: str) -> str:
 
 
 def polish_reply(text: str, limit: int = REPLY_LIMIT_CHARS) -> str:
-    """Tidy a model reply for Discord: no filler sign-off, no stacked blank lines, and if it is too long
-    it is cut at the end of a line or sentence rather than mid-word."""
+    """Tidy a model reply for Discord: no filler sign-off, no stacked blank lines, commas in place of dashes, and if
+    it is too long it is cut at the end of a line or sentence rather than mid-word."""
     text = (text or "").replace("\r\n", "\n").strip()
     text = re.sub(r"\n{3,}", "\n\n", text)
     text = re.sub(r"[ \t]+\n", "\n", text)
+    text = _LIST_DASH.sub(r"\1: ", text)
+    text = _DASH.sub(", ", text)
     text = FILLER_ENDING.sub("", text).rstrip()
     if len(text) <= limit:
         return text
@@ -640,36 +647,7 @@ def polish_reply(text: str, limit: int = REPLY_LIMIT_CHARS) -> str:
     return cut.rstrip() + " …"
 
 
-def assistant_embed(text: str, *, handed_off: bool = False, icon_url: str | None = None) -> discord.Embed:
-    """The AI's reply as a clean card: who is talking, the answer, and one line saying what happens next."""
-    box = discord.Embed(
-        description=polish_reply(text),
-        colour=SKY if handed_off else CYAN,
-        timestamp=discord.utils.utcnow(),
-    )
-    box.set_author(name=ASSISTANT_NAME, icon_url=icon_url or None)
-    if handed_off:
-        box.set_footer(text="📣 Staff have been notified · they'll reply in this ticket")
-    else:
-        box.set_footer(text="🤖 AI helper · tap a button below, or just keep typing")
-    return box
-
-
-def handover_embed(summary: str, priority: str = "normal") -> discord.Embed:
-    """The AI's hand-over note for staff, as its own card so it stands out from the chat."""
-    box = discord.Embed(title="📝 Handover for staff", description=polish_reply(summary, 1500), colour=STEEL)
-    box.add_field(name="Priority", value=PRIORITY_EMOJI.get(priority, "🔵") + " " + priority.title())
-    box.set_footer(text="Written by the AI helper · claim the ticket to take over")
-    return box
-
-
-def bot_icon(guild: Any) -> str | None:
-    """The bot's avatar, for the AI card's author line (None in tests and when it is unknown)."""
-    avatar = getattr(getattr(guild, "me", None), "display_avatar", None)
-    return str(getattr(avatar, "url", "") or "") or None
-
-
-AUTO_CLOSE_REASON = "Closed by the AI helper because the player asked"
+AUTO_CLOSE_REASON = "The player was done with it"
 
 
 _CLOSE_VERB = r"(?:close|delete|remove|end|shut|finish|cancel|get\s+rid\s+of|bin|lock)"
@@ -740,105 +718,6 @@ def player_can_close() -> bool:
     return os.getenv("AI_PLAYER_CLOSE", "1").strip().lower() not in {"0", "false", "no", "off"}
 
 
-class AssistantReplyView(discord.ui.View):
-    """Buttons under each assistant reply: the player says it is solved, or asks for a person."""
-
-    def __init__(self, tickets: Any) -> None:
-        super().__init__(timeout=None)
-        self.tickets = tickets
-
-    async def _owner_row(self, interaction: discord.Interaction):
-        row = self.tickets.db.ticket_by_channel(getattr(interaction.channel, "id", 0))
-        if not row or row["status"] not in {"open", "close_requested"}:
-            await interaction.response.send_message(
-                "⚠️ This ticket is already closed or unavailable.", ephemeral=True
-            )
-            return None
-        if int(row["owner_id"]) != interaction.user.id:
-            await interaction.response.send_message(
-                "🔒 Only the player who opened this ticket can use these buttons.", ephemeral=True
-            )
-            return None
-        return row
-
-    @discord.ui.button(
-        label="That fixed it", emoji="✅", style=discord.ButtonStyle.success, custom_id=SOLVED_ID
-    )
-    async def solved(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        row = await self._owner_row(interaction)
-        if row is None:
-            return
-        db = self.tickets.db
-        if player_can_close():
-            db.mark_ticket_ai_handed_off(row["ticket_id"])
-            db.audit(row["guild_id"], row["ticket_id"], interaction.user.id, "ai_solved")
-            try:
-                await interaction.message.edit(view=None)
-            except (AttributeError, discord.DiscordException):
-                pass
-            await self.tickets.close(
-                interaction, "Solved with the AI helper — closed by the player", allow_owner=True
-            )
-            return
-        await interaction.response.defer(ephemeral=True)
-        db.mark_ticket_ai_handed_off(row["ticket_id"])
-        if row["status"] == "open" and db.request_ticket_close(row["ticket_id"], interaction.user.id):
-            db.audit(row["guild_id"], row["ticket_id"], interaction.user.id, "ai_solved")
-            await self.tickets.notify_staff(
-                interaction.guild,
-                interaction.channel,
-                row["ticket_id"],
-                notice="The player says the AI helper solved it — this ticket is ready to close",
-            )
-        await interaction.followup.send(
-            "🎉 Glad that sorted it! Staff will close this ticket shortly.", ephemeral=True
-        )
-
-    @discord.ui.button(
-        label="Talk to staff", emoji="🙋", style=discord.ButtonStyle.secondary, custom_id=STAFF_ID
-    )
-    async def staff(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        row = await self._owner_row(interaction)
-        if row is None:
-            return
-        db = self.tickets.db
-        if db.ticket_ai(row["ticket_id"])["handed_off_at"]:
-            return await interaction.response.send_message(
-                "🙋 Staff already know you need them — they will reply here.", ephemeral=True
-            )
-        await interaction.response.defer(ephemeral=True)
-        db.mark_ticket_ai_handed_off(row["ticket_id"])
-        db.audit(row["guild_id"], row["ticket_id"], interaction.user.id, "ai_staff_requested")
-        summary = ""
-        assistant = getattr(self.tickets, "assistant", None)
-        if assistant is not None and assistant.available:
-            try:
-                summary = await assistant.summarise(interaction.channel, row)
-            except Exception:
-                log.warning("Could not summarise ticket %s for the staff hand-over", row["ticket_id"])
-        await self.tickets.notify_staff(
-            interaction.guild,
-            interaction.channel,
-            row["ticket_id"],
-            notice="The player asked to talk to staff",
-        )
-        if summary:
-            try:
-                await interaction.channel.send(
-                    embed=discord.Embed(title="📝 For staff", description=summary[:4000], colour=CYAN),
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
-            except discord.DiscordException:
-                log.warning("Could not post the hand-over summary in %s", interaction.channel.id)
-        post_queue = getattr(self.tickets, "post_queue_position", None)
-        if post_queue is not None:
-            await post_queue(interaction.channel, row)
-        await interaction.followup.send(
-            "🙋 Staff have been notified and will reply here. You can keep adding details meanwhile.",
-            ephemeral=True,
-        )
-
-
 class TicketAssistant:
     """Talks to Claude for ticket replies, staff summaries and staff drafts."""
 
@@ -853,12 +732,11 @@ class TicketAssistant:
         self._locks: dict[int, asyncio.Lock] = {}
         self._waiting: dict[int, asyncio.Task] = {}
         self._again: set[int] = set()
-        self.view_factory = None
+        self.buttons = None  # (kind) -> the buttons under an answer (actions.py); set by the bot
         self.close_ticket = None  # (channel, reason) -> closes the ticket; set by the bot
         self.is_closing = None  # (channel_id) -> True while a close countdown runs there; set by the bot
-        self.action_view_factory = None  # kind -> the confirm buttons for an AI action (ai_actions.py)
         self.channels = ChannelKnowledge()  # what the server's own info channels say
-        self._buttons: dict[int, Any] = {}  # channel id -> the AI reply that currently shows buttons
+        self._newest: dict[int, Any] = {}  # channel id -> the answer that has buttons under it now
         self._followups: dict[int, tuple[Any, Any, float]] = {}  # channel id -> (channel, reply id, when)
         self.model_override: str | None = None  # set when the configured model was retired by the provider
         self.problem: str | None = None  # why the last request failed, in plain words for /ai status
@@ -1149,7 +1027,7 @@ class TicketAssistant:
         messages = [message async for message in channel.history(limit=HISTORY_LIMIT)]
         messages.reverse()
         me = getattr(channel.guild, "me", None)
-        history = format_history(messages, int(row["owner_id"]), getattr(me, "id", None))
+        history = format_history(messages, int(row["owner_id"]), getattr(me, "id", None), row["details"])
         people = [m for m in messages if not getattr(getattr(m, "author", None), "bot", False)]
         if people:
             history.last_author_id = int(getattr(people[-1].author, "id", 0) or 0)
@@ -1220,9 +1098,7 @@ class TicketAssistant:
     def _closing(self, channel_id: int) -> bool:
         return bool(self.is_closing is not None and self.is_closing(channel_id))
 
-    async def respond(
-        self, channel: discord.TextChannel, row: Any, on_answer=None, view_factory=None
-    ) -> bool:
+    async def respond(self, channel: discord.TextChannel, row: Any, on_answer=None) -> bool:
         """Post one assistant reply in a ticket. Returns True when something was posted."""
         if not self.can_reply(row) or self._closing(channel.id):
             return False
@@ -1233,23 +1109,27 @@ class TicketAssistant:
             return False
         try:
             async with lock:
-                return await self._respond_locked(channel, row, on_answer, view_factory)
+                return await self._respond_locked(channel, row, on_answer)
         finally:
             if channel.id in self._again:
                 self._again.discard(channel.id)
                 self.schedule(channel, self.db.ticket_by_channel(channel.id), on_answer)
 
-    async def _clear_old_buttons(self, channel_id: int) -> None:
-        """Only the newest AI reply keeps its buttons, so the ticket does not fill up with old ones."""
-        old = self._buttons.pop(channel_id, None)
-        if old is None:
-            return
-        try:
-            await old.edit(view=None)
-        except discord.DiscordException:
-            log.debug("Could not clear old AI buttons in %s", channel_id)
+    def _under(self, kind: str) -> Any:
+        """The buttons for this kind of answer."""
+        return self.buttons(kind) if self.buttons is not None else None
 
-    async def _respond_locked(self, channel: discord.TextChannel, row: Any, on_answer, view_factory) -> bool:
+    async def _post(self, channel: Any, card: kit.Card, *, has_buttons: bool, pings: Any = NOBODY) -> Any:
+        """Only the newest answer keeps its buttons, so that a ticket doesn't fill up with them."""
+        old = self._newest.pop(channel.id, None)
+        if old is not None:
+            await kit.take_buttons_off(old)
+        message = await channel.send(view=card, allowed_mentions=pings)
+        if has_buttons and message is not None:
+            self._newest[channel.id] = message
+        return message
+
+    async def _respond_locked(self, channel: discord.TextChannel, row: Any, on_answer) -> bool:
         history: TicketHistory | None = None
         try:
             async with channel.typing():
@@ -1261,15 +1141,18 @@ class TicketAssistant:
                 channel.guild,
                 self.db,
                 "ai_unavailable",
-                title="The AI could not answer",
-                lines=[f"**Problem:** {ai_log.clip(error, 500)}", "**Done:** handed the ticket to staff"],
+                title="The AI helper couldn't answer",
+                lines=[
+                    f"**Problem:** {ai_log.clip(error, 500)}",
+                    "**Done:** Staff were called to the ticket.",
+                ],
                 ticket_id=row["ticket_id"],
                 channel=channel,
             )
             answer = AssistantReply(
                 reply=UNAVAILABLE_REPLY,
                 needs_staff=True,
-                staff_summary=f"The AI helper could not answer ({error}). Please take this ticket.",
+                staff_summary="The AI helper doesn't work right now. Its log says why.",
             )
         except Exception:
             log.exception("Ticket assistant failed in channel %s", channel.id)
@@ -1283,6 +1166,7 @@ class TicketAssistant:
         if answer.mocking_bot:
             owner = channel.guild.get_member(row["owner_id"])
             answer = await self._handle_mocking(channel, owner, row, answer)
+        first = not self.db.ticket_ai(row["ticket_id"])["replies"]
         self.db.count_ticket_ai_reply(row["ticket_id"])
         if answer.unknown_question:
             self.db.audit(
@@ -1312,28 +1196,17 @@ class TicketAssistant:
             and history.last_author_id == int(row["owner_id"])
             and not says_keep_open(history.last_owner_text)
         )
-        kwargs: dict[str, Any] = {
-            "embed": assistant_embed(
-                answer.reply, handed_off=answer.needs_staff, icon_url=bot_icon(channel.guild)
-            )
-        }
-        if auto_close:
-            kwargs["embed"].set_footer(text="🔒 Closing this ticket now, as you asked")
-        factory = view_factory or self.view_factory
-        if auto_close:
-            pass
-        elif answer.action != "none" and self.action_view_factory is not None:
-            kwargs["view"] = self.action_view_factory(answer.action)
-        elif factory is not None and not answer.needs_staff:
-            kwargs["view"] = factory()
-        await self._clear_old_buttons(channel.id)
+        under = None
+        if not auto_close and not answer.needs_staff:
+            under = self._under("answer" if answer.action == "none" else answer.action)
+        card = cards.ai_answer(
+            polish_reply(answer.reply), under, first=first, staff=answer.needs_staff, closing=auto_close
+        )
         try:
-            posted = await channel.send(**kwargs)
+            posted = await self._post(channel, card, has_buttons=under is not None)
         except discord.DiscordException:
             log.exception("Could not post the assistant reply in channel %s", channel.id)
             return False
-        if "view" in kwargs and posted is not None:
-            self._buttons[channel.id] = posted
         if posted is not None and not answer.needs_staff and answer.action == "none":
             self._followups[channel.id] = (channel, getattr(posted, "id", None), time.monotonic())
         else:
@@ -1403,28 +1276,20 @@ class TicketAssistant:
                 continue
             if reply_id is not None and getattr(channel, "last_message_id", reply_id) != reply_id:
                 continue  # someone wrote after the answer
-            owner = f"<@{row['owner_id']}>"
-            box = discord.Embed(
-                description="👋 Did that sort it? If it's fixed, close the ticket below. "
-                "If not, just tell me what's still wrong and I'll keep helping, or ask for staff.",
-                colour=CYAN,
+            under = self._under("check_in")
+            owner = discord.AllowedMentions(
+                everyone=False, roles=False, users=[discord.Object(id=int(row["owner_id"]))]
             )
-            box.set_author(name=ASSISTANT_NAME, icon_url=bot_icon(getattr(channel, "guild", None)))
-            kwargs: dict[str, Any] = {
-                "embed": box,
-                "allowed_mentions": discord.AllowedMentions(users=True, roles=False, everyone=False),
-                "content": owner,
-            }
-            if self.action_view_factory is not None:
-                kwargs["view"] = self.action_view_factory("close_ticket")
-            await self._clear_old_buttons(channel_id)
             try:
-                posted = await channel.send(**kwargs)
+                await self._post(
+                    channel,
+                    cards.ai_check_in(row["owner_id"], under),
+                    has_buttons=under is not None,
+                    pings=owner,
+                )
             except discord.DiscordException:
                 log.warning("Could not post the AI follow-up in %s", channel_id)
                 continue
-            if "view" in kwargs and posted is not None:
-                self._buttons[channel_id] = posted
             self.db.audit(row["guild_id"], row["ticket_id"], 0, "ai_followup")
             sent += 1
         return sent
@@ -1451,23 +1316,24 @@ class TicketAssistant:
         """Post what the AI just said to the AI log: a reply, a hand-over or a close."""
         guild = getattr(channel, "guild", None)
         if closing:
-            kind, title = "ai_closed", "The AI is closing a ticket, as the player asked"
+            kind, title = "ai_closed", "The AI helper closes a ticket"
         elif answer.needs_staff:
-            kind, title = "ai_handover", f"Handed to staff ({answer.suggested_priority} priority)"
+            kind, title = "ai_handover", "The AI helper called staff"
         else:
-            kind, title = "ai_reply", "The AI answered" + (" a tag" if tagged_by is not None else "")
+            kind, title = "ai_reply", "The AI helper answered"
         lines = []
         if question:
             lines.append(f"**Asked:** {ai_log.clip(question)}")
         lines.append(f"**Answered:** {ai_log.clip(answer.reply, 500)}")
         if answer.needs_staff and answer.staff_summary:
             lines.append(f"**For staff:** {ai_log.clip(answer.staff_summary, 400)}")
-        if answer.action != "none":
-            lines.append(f"**Offered:** {answer.action.replace('_', ' ')}")
+            lines.append(f"**Priority:** {PRIORITY_LABELS[answer.suggested_priority]}")
+        if answer.action in OFFERED and not closing:
+            lines.append(f"**Offered:** {OFFERED[answer.action]}")
         if answer.mocking_bot:
-            lines.append("**Mocking:** yes (see the warning card)")
+            lines.append("**Made fun of the AI:** yes, the card about the warning says more")
         if tagged_by is not None:
-            lines.append(f"**Tagged by:** {getattr(tagged_by, 'mention', tagged_by)}")
+            lines.append(f"**Asked by:** {getattr(tagged_by, 'mention', tagged_by)}, who tagged the bot")
         owner = (
             guild.get_member(int(row["owner_id"]))
             if guild is not None and hasattr(guild, "get_member")
@@ -1488,7 +1354,7 @@ class TicketAssistant:
                 guild,
                 self.db,
                 "ai_knowledge_gap",
-                title="The AI didn't know this: add it with /ai info",
+                title="The AI helper didn't know this",
                 lines=[f"**Question:** {ai_log.clip(answer.unknown_question)}"],
                 ticket_id=row["ticket_id"],
                 channel=channel,
@@ -1537,8 +1403,10 @@ class TicketAssistant:
                 guild,
                 self.db,
                 "ai_warning",
-                title=f"Warning {shown}/{warnings} for mocking the AI" if warnings else "Mocked the AI",
-                lines=[f"**Next:** {self._next_step(strike, warnings, minutes)}"],
+                title=f"Warning {shown} of {warnings} for making fun of the AI helper"
+                if warnings
+                else "Somebody makes fun of the AI helper",
+                lines=[f"**Next time:** {self._next_step(strike, warnings, minutes)}"],
                 ticket_id=ticket_id,
                 member=member,
                 channel=channel,
@@ -1546,10 +1414,10 @@ class TicketAssistant:
             if not warnings:
                 return ""
             if minutes <= 0:
-                return f"⚠️ **Warning {shown}/{warnings}**: please don't make fun of the helper."
+                return f"⚠️ **Warning {shown} of {warnings}:** Please don't make fun of the helper."
             return (
-                f"⚠️ **Warning {strike}/{warnings}**: please don't make fun of the helper. "
-                f"After {warnings} warnings you'll be timed out for {minutes} minutes."
+                f"⚠️ **Warning {strike} of {warnings}:** Please don't make fun of the helper. After "
+                f"{kit.plural(warnings, 'warning')} you get a timeout of {kit.plural(minutes, 'minute')}."
             )
         if not me.guild_permissions.moderate_members or member.top_role >= me.top_role:
             log.warning(
@@ -1559,10 +1427,11 @@ class TicketAssistant:
                 guild,
                 self.db,
                 "ai_timeout_failed",
-                title="Could not time out a player for mocking the AI",
+                title="A player couldn't get a timeout",
                 lines=[
-                    f"**Strikes:** {strike} (past {warnings} warnings)",
-                    "**Fix:** give the bot **Timeout Members** and put its role above players' roles.",
+                    f"**Why they should:** They made fun of the AI helper {kit.plural(strike, 'time')}.",
+                    "**To fix it:** Give the bot's role the permission **Timeout Members**, and move it above the "
+                    "players' roles.",
                 ],
                 ticket_id=ticket_id,
                 member=member,
@@ -1579,8 +1448,11 @@ class TicketAssistant:
                 guild,
                 self.db,
                 "ai_timeout_failed",
-                title="Could not time out a player for mocking the AI",
-                lines=["Discord refused the timeout."],
+                title="A player couldn't get a timeout",
+                lines=[
+                    f"**Why they should:** They made fun of the AI helper {kit.plural(strike, 'time')}.",
+                    "Discord refused it.",
+                ],
                 ticket_id=ticket_id,
                 member=member,
                 channel=channel,
@@ -1598,21 +1470,28 @@ class TicketAssistant:
             guild,
             self.db,
             "ai_timeout",
-            title=f"Timed out for {minutes} min for mocking the AI",
-            lines=[f"**Why:** kept going after {warnings} warning(s)", "**Strikes:** reset to 0"],
+            title=f"A player got a timeout of {kit.plural(minutes, 'minute')}",
+            lines=[
+                f"**Why:** They went on making fun of the AI helper after {kit.plural(warnings, 'warning')}."
+                if warnings
+                else "**Why:** They made fun of the AI helper.",
+                "Their warnings start at 0 again.",
+            ],
             ticket_id=ticket_id,
             member=member,
             channel=channel,
         )
-        return f"⏳ **{member.display_name}** has been timed out for {minutes} minutes for mocking the AI."
+        who = kit.escape(member.display_name)
+        return f"⏳ **{who}** got a timeout of {kit.plural(minutes, 'minute')} for making fun of the helper."
 
     @staticmethod
     def _next_step(strike: int, warnings: int, minutes: int) -> str:
         if minutes <= 0:
-            return "warnings only (AI_MOCK_TIMEOUT_MINUTES is 0)"
+            return "Another warning. Timeouts are turned off (AI_MOCK_TIMEOUT_MINUTES is 0)."
+        length = f"a timeout of {kit.plural(minutes, 'minute')}"
         if strike >= warnings:
-            return f"one more and they're timed out for {minutes} min"
-        return f"{warnings - strike} more warning(s), then a {minutes} min timeout"
+            return f"They get {length}."
+        return f"Another warning. After {kit.plural(warnings, 'warning')} they get {length}."
 
     async def _handle_mocking(
         self, channel: Any, member: Any, row: Any, answer: AssistantReply
@@ -1656,7 +1535,7 @@ class TicketAssistant:
                     else:
                         answer = await self.reply_for(channel.guild, row, history)
             except AssistantUnavailable as error:
-                reply = f"⚠️ The AI helper is offline: {error}" if from_staff else UNAVAILABLE_REPLY
+                reply = f"⚠️ I can't answer right now. {error}" if from_staff else UNAVAILABLE_REPLY
                 answer = AssistantReply(reply=reply, needs_staff=not from_staff)
             except Exception:
                 log.exception("Ticket assistant failed to answer a tag in channel %s", channel.id)
@@ -1665,22 +1544,12 @@ class TicketAssistant:
                 return False
             if not from_staff:
                 answer = await self._handle_mocking(channel, message.author, row, answer)
-            view = None
             if from_staff or answer.needs_staff or answer.action not in self.available_actions():
                 answer = replace(answer, action="none")
-            elif answer.action != "none" and self.action_view_factory is not None:
-                view = self.action_view_factory(answer.action)
+            under = self._under(answer.action) if answer.action != "none" else None
+            card = cards.ai_answer(polish_reply(answer.reply), under, staff=answer.needs_staff)
             try:
-                kwargs: dict[str, Any] = {
-                    "embed": assistant_embed(
-                        answer.reply, handed_off=answer.needs_staff, icon_url=bot_icon(channel.guild)
-                    ),
-                    "mention_author": False,
-                    "allowed_mentions": discord.AllowedMentions.none(),
-                }
-                if view is not None:
-                    kwargs["view"] = view
-                await message.reply(**kwargs)
+                await message.reply(view=card, mention_author=False, allowed_mentions=NOBODY)
             except discord.DiscordException:
                 log.exception("Could not post the tagged AI reply in channel %s", channel.id)
                 return False

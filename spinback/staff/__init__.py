@@ -1,1 +1,1 @@
-"""Staff tools: on-duty shifts, the staff leaderboard, the staff hub, workload stats and the weekly report."""
+"""For staff: the dashboard, the staff hub, duty, moderation, reports, numbers and posts in the bot's name."""

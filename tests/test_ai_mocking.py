@@ -7,6 +7,7 @@ from unittest import mock
 
 import discord
 
+import cards
 from spinback.ai.assistant import SYSTEM_PROMPT, TicketAssistant, parse_reply
 from test_ai import FakeChannel, make_db, msg, open_ticket, settings
 
@@ -63,7 +64,7 @@ class MockingTests(unittest.TestCase):
             channel.mention = "#ticket"
             with mock.patch.dict(os.environ, env or {}):
                 self.assertTrue(asyncio.run(assistant.respond(channel, row)))
-            return channel.sent[0][1]["embed"].description
+            return cards.words(channel.sent[0][1])
 
     def test_prompt_keeps_the_ai_on_rust(self):
         self.assertIn("Only talk about Rust", SYSTEM_PROMPT)
@@ -78,14 +79,14 @@ class MockingTests(unittest.TestCase):
         player = fake_member()
         text = self.run_respond(player)
         player.timeout.assert_not_awaited()
-        self.assertIn("Warning 1/3", text)
+        self.assertIn("Warning 1 of 3", text)
 
     def test_player_who_mocks_the_ai_is_timed_out(self):
         player = fake_member()
         text = self.run_respond(player, env={"AI_MOCK_WARNINGS": "0"})
         player.timeout.assert_awaited_once()
         self.assertEqual(player.timeout.await_args.args[0].total_seconds(), 600)
-        self.assertIn("timed out for 10 minutes", text)
+        self.assertIn("got a timeout of 10 minutes", text)
 
     def test_timeout_length_comes_from_railway_variable(self):
         player = fake_member()
@@ -96,13 +97,13 @@ class MockingTests(unittest.TestCase):
         player = fake_member()
         text = self.run_respond(player, env={"AI_MOCK_TIMEOUT_MINUTES": "0", "AI_MOCK_WARNINGS": "0"})
         player.timeout.assert_not_awaited()
-        self.assertNotIn("timed out", text)
+        self.assertNotIn("timeout", text)
 
     def test_admins_and_higher_roles_are_never_timed_out(self):
         for player in (fake_member(admin=True), fake_member(top=50)):
             text = self.run_respond(player, env={"AI_MOCK_WARNINGS": "0"})
             player.timeout.assert_not_awaited()
-            self.assertNotIn("timed out", text)
+            self.assertNotIn("timeout", text)
 
     def test_no_timeout_without_the_permission(self):
         player = fake_member()

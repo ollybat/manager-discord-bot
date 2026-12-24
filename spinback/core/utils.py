@@ -145,16 +145,6 @@ def ticket_channel_name(
     return f"{marker}-{body}"[:99]
 
 
-def ticket_status_title(title: str | None, indicator: str) -> str:
-    """Replace any existing status prefix without accumulating decorations."""
-    base_title = re.sub(
-        r"^(?:(?:🟢|🟡|🔴|🟣|💜|💙|🎫)\s*)+",
-        "",
-        title or "",
-    ).strip()
-    return f"{indicator} 🎫 {base_title}"[:256]
-
-
 def inactivity_custom_id(action: str, ticket_id: str) -> str:
     """Give inactivity controls unique, persistent IDs for their ticket."""
     if action not in {"keep", "staff", "close"}:

@@ -53,6 +53,14 @@ class RulesMixin:
                 ),
             )
 
+    def forget_rule_text(self, guild_id: int, section: str) -> None:
+        """The built-in text shows again."""
+        with self.connect() as db:
+            db.execute(
+                "DELETE FROM guild_rules WHERE guild_id=? AND section=?",
+                (guild_id, str(section).strip().lower()),
+            )
+
     def replace_rule_text_once(self, guild_id: int, section: str, update: str) -> bool:
         """Forget a server's own text for one section, so the newly written built-in text shows instead.
 
@@ -115,10 +123,6 @@ class RulesMixin:
             return False
         with self.connect() as db:
             return bool(db.execute("DELETE FROM guild_brand WHERE guild_id=?", (int(guild_id),)).rowcount)
-
-    def set_rules_panel(self, guild_id: int, channel_id: int, message_id: int) -> None:
-        """Remember where the rules panel was posted so edits can refresh it."""
-        self.upsert_config(guild_id, rules_channel=int(channel_id), rules_message=int(message_id))
 
     def rules_emojis(self, guild_id: int) -> dict[str, str]:
         """Emoji overrides for the rules panel: {"discord": ..., "game": ..., "emblem": ...}."""

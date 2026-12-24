@@ -44,7 +44,7 @@ def approved_answers(database: Any, guild_id: int) -> str:
     lines, used = [], 0
     for name, body in saved_replies.all_replies(database, guild_id):
         text = body.replace("{player}", "you").replace("{staff}", "the staff member")
-        line = f"- {_clean(name, 60)}: {_clean(text, REPLY_CHARS)}"
+        line = f"- {_clean(name, saved_replies.NAME_CHARS)}: {_clean(text, REPLY_CHARS)}"
         if used + len(line) > REPLIES_TOTAL:
             break
         lines.append(line)
@@ -123,5 +123,6 @@ def knowledge_gaps(database: Any, guild_id: int, days: int = 7, limit: int = 8) 
 
 def gap_lines(gaps: list[tuple[str, int]]) -> str:
     return "\n".join(
-        f"- {_clean(question, 150)}" + (f" ({count}×)" if count > 1 else "") for question, count in gaps
+        f"- {_clean(question, 150)}" + (f" (asked {count} times)" if count > 1 else "")
+        for question, count in gaps
     )

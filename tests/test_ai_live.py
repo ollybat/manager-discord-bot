@@ -37,6 +37,8 @@ class LiveContextTests(unittest.TestCase):
         )
         self.assertIn("1 player on", format_status({"reachable": True, "playersOnline": 1}))
         self.assertIn("could not reach", format_status({"reachable": False, "playersOnline": None}))
+        wipe = format_status({"reachable": False, "nextWipe": "2026-12-25T20:00:00.000Z"})
+        self.assertIn("The next wipe is on Friday 25 December at 20:00 UTC.", wipe)
         self.assertEqual(format_status({"reachable": None}), "")  # no game server set up
         self.assertEqual(format_status("junk"), "")
 
