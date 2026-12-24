@@ -1,7 +1,7 @@
 """The ticket bot often starts while the website is restarting too: it asks for the banners again soon."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -24,7 +24,7 @@ def test_the_next_try_is_soon_until_the_website_answers(monkeypatch, answered, m
         loop = Bot().banner_loop
         loop.start()
         await asyncio.sleep(0.05)
-        wait = loop.next_iteration - datetime.now(timezone.utc)
+        wait = loop.next_iteration - datetime.now(UTC)
         loop.cancel()
         return wait.total_seconds()
 
