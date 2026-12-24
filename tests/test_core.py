@@ -23,7 +23,6 @@ import spinback.commands.community as community_commands
 import spinback.commands.info as info_commands
 import spinback.commands.moderation as moderation_commands
 import spinback.commands.prefix as prefix_commands
-import spinback.commands.setup as setup_commands
 import spinback.commands.tickets as ticket_commands
 from spinback.commands.general import _validate_image
 from spinback.core.config import Settings, validate_runtime
@@ -37,7 +36,6 @@ from spinback.core.utils import (
     safe_json_list,
     sanitize_channel_name,
 )
-from spinback.ui.views import DashboardView
 
 ROOT = Path(__file__).resolve().parent.parent  # the repository root
 # The bot's own command layer: start-up and events, the bot class, and one module per command area.
@@ -275,17 +273,6 @@ class CoreTests(unittest.TestCase):
         thumb = embed("Title", "Body")
         logo.attach_logo(thumb, 0, None, thumbnail=True)
         self.assertEqual(thumb.thumbnail.url, "attachment://" + filename)
-
-    def test_setup_logo_command_is_plain_and_manage_server_only(self):
-        import spinback.bot as bot_module
-
-        group = bot_module.bot.tree.get_command("setup")
-        command = group.get_command("logo")
-        self.assertIsNotNone(command)
-        self.assertEqual(command.description, "Set the picture shown on panels and messages")
-        self.assertFalse(_contains_emoji(command.description))
-        self.assertTrue(command.default_permissions.manage_guild)
-        self.assertEqual(sorted(command._params), ["clear", "image"])
 
     def test_ticket_create_rolls_back_when_audit_insert_fails(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -605,7 +592,6 @@ class CoreTests(unittest.TestCase):
             "bot.py",
             "community/wipes.py",
             "commands/guides.py",
-            "ui/dashboard_setup.py",
             "ui/views.py",
             "core/database.py",
         ):
@@ -820,16 +806,7 @@ class CoreTests(unittest.TestCase):
             source = inspect.getsource(runtime_bot.get_command(guarded).callback)
             self.assertIn("only_staff(ctx)", source, guarded)
 
-    def test_setup_status_reports_what_is_missing(self):
-
-        status = setup_commands.setup_group.get_command("status")
-        self.assertIsNotNone(status)
-        self.assertTrue(status.checks)
-        source = inspect.getsource(status.callback)
-        self.assertIn("missing_permission_roles", source)
-        self.assertIn("PERMISSION_ROLE_FIELDS", source)
-        self.assertIn("/setup roles", source)
-
+    def test_the_help_names_the_prefix_commands(self):
         help_source = (ROOT / "spinback" / "commands" / "general.py").read_text(encoding="utf-8")
         self.assertIn("prefix_guide_lines", help_source)
         self.assertIn("Prefix commands", help_source)
@@ -1546,7 +1523,6 @@ class CoreTests(unittest.TestCase):
         for path in (
             *BOT_FILES,
             ROOT / "spinback" / "ui" / "views.py",
-            ROOT / "spinback" / "ui" / "dashboard_setup.py",
             ROOT / "spinback" / "tickets" / "service.py",
             ROOT / "spinback" / "commands" / "general.py",
         ):
@@ -1583,81 +1559,6 @@ class CoreTests(unittest.TestCase):
         self.assertNotIn("has_permissions", command)
         self.assertIn("report_channel", command)
 
-    def test_dashboard_deferred_updates_fall_back_to_ephemeral_confirmation(self):
-        source = (ROOT / "spinback" / "ui" / "dashboard_setup.py").read_text(encoding="utf-8")
-        self.assertIn("async def finish(self, interaction, result_embed, view=None):", source)
-        self.assertIn("await interaction.followup.send(embed=result_embed, ephemeral=True)", source)
-        self.assertEqual(source.count("await interaction.edit_original_response("), 1)
-
-    def test_dashboard_channel_select_resolves_command_channel_values(self):
-        from spinback.ui.dashboard_setup import _resolve_selected_channel
-
-        selected = SimpleNamespace(id=123)
-        cached_channel = object()
-
-        class CachedGuild:
-            id = 42
-
-            def get_channel(self, channel_id):
-                return cached_channel if channel_id == 123 else None
-
-            def get_thread(self, channel_id):
-                return None
-
-            async def fetch_channel(self, channel_id):
-                raise AssertionError("cached channel should not be fetched")
-
-        resolved = asyncio.run(_resolve_selected_channel(CachedGuild(), selected))
-        self.assertIs(resolved, cached_channel)
-
-        fetched_channel = object()
-
-        class UncachedGuild:
-            id = 42
-
-            def get_channel(self, channel_id):
-                return None
-
-            def get_thread(self, channel_id):
-                return None
-
-            async def fetch_channel(self, channel_id):
-                return fetched_channel
-
-        resolved = asyncio.run(_resolve_selected_channel(UncachedGuild(), selected))
-        self.assertIs(resolved, fetched_channel)
-
-    def test_dashboard_save_callbacks_acknowledge_before_database_writes(self):
-        source = (ROOT / "spinback" / "ui" / "dashboard_setup.py").read_text(encoding="utf-8")
-        tree = ast.parse(source)
-        expected_writes = {
-            ("PermissionRolesStepTwoView", "save"): "self.database.upsert_config",
-            ("TicketSetupWizardView", "save"): "self.save_settings",
-            ("TicketSetupWizardView", "publish"): "self.save_settings",
-            ("ExtraTicketAccessWizardView", "apply"): "self.database.add_staff_role",
-            ("WelcomeStepTwoView", "save"): "self.database.upsert_config",
-            ("VerificationWizardView", "save"): "self.save_settings",
-            ("VerificationWizardView", "publish"): "self.save_settings",
-            ("AnnouncementSettingsWizardView", "save"): "self.database.upsert_config",
-            ("ReportChannelWizardView", "save"): "self.database.upsert_config",
-        }
-        for class_node in (node for node in tree.body if isinstance(node, ast.ClassDef)):
-            for method in class_node.body:
-                if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                key = (class_node.name, method.name)
-                write_marker = expected_writes.get(key)
-                if not write_marker:
-                    continue
-                body = ast.get_source_segment(source, method)
-                defer = body.find("await interaction.response.defer()")
-                write = body.find(write_marker)
-                self.assertGreaterEqual(defer, 0, key)
-                self.assertGreaterEqual(write, 0, key)
-                self.assertLess(defer, write, key)
-                expected_writes.pop(key)
-        self.assertFalse(expected_writes, f"dashboard callbacks were not found: {expected_writes}")
-
     def test_stale_guild_command_cleanup_runs_after_ready(self):
         source = bot_sources()
         setup_hook = source.split("async def setup_hook", 1)[1].split(
@@ -1671,60 +1572,6 @@ class CoreTests(unittest.TestCase):
         source = (ROOT / "spinback" / "commands" / "general.py").read_text(encoding="utf-8")
         embed_command = source.split('name="embed"', 1)[1].split('name="sync"', 1)[0]
         self.assertIn("has_permissions(manage_messages=True, send_messages=True)", embed_command)
-
-    def test_dashboard_server_owner_can_initialize_before_roles_are_configured(self):
-        bot_source = (ROOT / "spinback" / "commands" / "access.py").read_text(encoding="utf-8")
-        views = (ROOT / "spinback" / "ui" / "views.py").read_text(encoding="utf-8")
-        command_access = bot_source.split("def _dashboard_access", 1)[1].split("def dashboard_access", 1)[0]
-        view_access = views.split("def authorized", 1)[1].split("async def interaction_check", 1)[0]
-        self.assertLess(
-            command_access.index("interaction.user.id == interaction.guild.owner_id"),
-            command_access.index("config = bot.database.config"),
-        )
-        self.assertLess(
-            view_access.index("member.id == guild.owner_id"),
-            view_access.index("config = self.database.config"),
-        )
-
-    def test_dashboard_is_simple_and_configure_button_follows_selection(self):
-        view = DashboardView(object(), None)
-        selectors = [item for item in view.children if isinstance(item, discord.ui.Select)]
-        buttons = [item for item in view.children if isinstance(item, discord.ui.Button)]
-        self.assertEqual(len(selectors), 1)
-        self.assertEqual(
-            {item.custom_id for item in buttons},
-            {"spinback:dashboard:configure", "spinback:dashboard:home", "spinback:dashboard:close"},
-        )
-        configure = next(item for item in buttons if item.custom_id == "spinback:dashboard:configure")
-        self.assertTrue(configure.disabled)
-        self.assertEqual(configure.label, "Choose an area")
-        view.selected_module = "ticket"
-        view._sync_configure_button()
-        self.assertFalse(configure.disabled)
-        self.assertEqual(configure.label, "Set up section")
-        view.selected_module = "status"
-        view._sync_configure_button()
-        self.assertTrue(configure.disabled)
-        self.assertEqual(configure.label, "View only")
-        view.selected_module = "permission"
-        view.viewer_id = 200
-        view.guild_owner_id = 100
-        view._sync_configure_button()
-        self.assertTrue(configure.disabled)
-        view.viewer_id = 100
-        view._sync_configure_button()
-        self.assertFalse(configure.disabled)
-        setup_source = (ROOT / "spinback" / "ui" / "dashboard_setup.py").read_text(encoding="utf-8")
-        for wizard in view.CONFIG_WIZARDS.values():
-            self.assertIn(f"class {wizard}(", setup_source)
-
-    def test_dashboard_configuration_uses_native_dropdowns(self):
-        source = (ROOT / "spinback" / "ui" / "dashboard_setup.py").read_text(encoding="utf-8")
-        self.assertIn("discord.ui.RoleSelect", source)
-        self.assertIn("discord.ui.ChannelSelect", source)
-        self.assertIn("class TicketSetupWizardView", source)
-        self.assertIn("class WelcomeStepOneView", source)
-        self.assertIn("class ReportChannelWizardView", source)
 
     def test_postgres_baseline_includes_closed_ticket_archive_table(self):
         source = (ROOT / "spinback" / "core" / "postgres.py").read_text(encoding="utf-8")

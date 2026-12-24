@@ -365,6 +365,20 @@ class Server(SimpleNamespace):
         self.channels.append(channel)
         return channel
 
+    async def create_category(self, name: str, *, overwrites: Any = None, reason: str | None = None) -> Any:
+        if self.refuse is not None:
+            raise self.refuse
+        category = Category(self, next(_ids), name)
+        self.channels.append(category)
+        return category
+
+    async def create_role(self, *, name: str, reason: str | None = None, **_more: Any) -> Any:
+        if self.refuse is not None:
+            raise self.refuse
+        role = Role(next(_ids), name, 1)
+        self.roles.append(role)
+        return role
+
     def client(self, **more: Any) -> Any:
         return SimpleNamespace(
             get_guild=lambda guild_id: self if guild_id == self.id else None,

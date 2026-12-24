@@ -39,6 +39,10 @@ class LinkGuard(Panel):
     def _list(self, name: str, kind: type) -> list[Any]:
         return safe_json_list(self._now(name) or "[]", kind)
 
+    def _fine_roles(self) -> list[int]:
+        """The roles that may post links; an old setting kept some of them in a second list."""
+        return list(dict.fromkeys(self._list("bypass_roles", int) + self._list("allowed_roles", int)))
+
     def _save(self, **changes: Any) -> None:
         self.bot.database.upsert_config(self.guild.id, **changes)
 
@@ -56,7 +60,7 @@ class LinkGuard(Panel):
         on, minutes = bool(self._now("enabled")), int(self._now("timeout_minutes") or 0)
         action = self._now("action") if self._now("action") in ACTIONS else "delete_warn"
         there = self.guild.get_channel(self._now("log_channel") or 0)
-        sites, roles = len(self._list("whitelist_domains", str)), len(self._list("bypass_roles", int))
+        sites, roles = len(self._list("whitelist_domains", str)), len(self._fine_roles())
         length = TIME_OUTS.get(minutes, kit.lasting(minutes))
         return self.card(
             "## 🔗 Link protection",
@@ -68,7 +72,9 @@ class LinkGuard(Panel):
             ),
             kit.setting(
                 "What is still allowed",
-                f"{kit.plural(sites, 'website')} and {kit.plural(roles, 'role')}",
+                f"{kit.plural(sites, 'website')} and {kit.plural(roles, 'role')}"
+                if sites or roles
+                else "Nothing yet.",
                 kit.button("Websites and roles", self.go(self.allowed)),
             ),
             kit.divider(),
@@ -115,7 +121,7 @@ class LinkGuard(Panel):
 
     def allowed(self) -> kit.Card:
         sites = self._list("whitelist_domains", str)
-        roles = [role for role in self._list("bypass_roles", int) if self.guild.get_role(role)]
+        roles = [role for role in self._fine_roles() if self.guild.get_role(role)]
         return self.card(
             "## 🔗 What is still allowed",
             kit.setting(
@@ -163,5 +169,7 @@ class LinkGuard(Panel):
         )
 
     async def _roles(self, _interaction: Any, picked: list[Any]) -> str:
-        self._save(anti_links_bypass_roles=json.dumps([role.id for role in picked]))
+        self._save(
+            anti_links_bypass_roles=json.dumps([role.id for role in picked]), anti_links_allowed_roles="[]"
+        )
         return kit.done("Saved")
