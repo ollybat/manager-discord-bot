@@ -7,7 +7,6 @@ import time
 
 import discord
 
-from spinback.brand.identity import BRAND_SHORT
 from spinback.brand.theme import BLUE
 from spinback.ui.embeds import embed
 
@@ -363,81 +362,6 @@ class DashboardView(discord.ui.View):
     )
     async def close(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.edit_message(content="💙 Dashboard closed.", embed=None, view=None)
-
-
-class VerifyPanel(discord.ui.View):
-    """Persistent neon-purple verification panel."""
-
-    def __init__(self, database):
-        super().__init__(timeout=None)
-        self.database = database
-
-    @discord.ui.button(
-        label="Start verification",
-        style=discord.ButtonStyle.primary,
-        emoji="💙",
-        custom_id="spinback:verify:start",
-    )
-    async def verify(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.defer(ephemeral=True)
-        if not interaction.guild or not isinstance(interaction.user, discord.Member):
-            return await interaction.followup.send(
-                "❌ Verification is only available inside the server.", ephemeral=True
-            )
-        config = self.database.config(interaction.guild.id)
-        role = interaction.guild.get_role(config["verify_role"]) if config and config["verify_role"] else None
-        me = interaction.guild.me
-        if not isinstance(role, discord.Role):
-            return await interaction.followup.send("⚠️ Verification is not configured yet.", ephemeral=True)
-        if not me or role.is_default() or role.managed or role >= me.top_role:
-            return await interaction.followup.send(
-                f"⚠️ {BRAND_SHORT} cannot manage this role. Move the bot role above it.", ephemeral=True
-            )
-        if role in interaction.user.roles:
-            return await interaction.followup.send("✅ You are already verified.", ephemeral=True)
-        age_days = max(0, (discord.utils.utcnow() - interaction.user.created_at).days)
-        if age_days < 7:
-            return await interaction.followup.send(
-                f"🛡️ Your Discord account is **{age_days} days old**. Accounts under 7 days require staff review. Please open a ticket.",
-                ephemeral=True,
-            )
-        text = f"Your Discord account is **{age_days} days old**.\n\n✅ Confirm you have read and will follow the server rules.\n✅ Confirm this account belongs to you.\n\nClick **Confirm rules** to receive {role.mention}."
-        await interaction.followup.send(
-            embed=embed("💙 Verification review", text),
-            view=VerificationConfirm(self.database, role.id),
-            ephemeral=True,
-        )
-
-
-class VerificationConfirm(discord.ui.View):
-    def __init__(self, database, role_id):
-        super().__init__(timeout=300)
-        self.database, self.role_id = database, role_id
-
-    @discord.ui.button(label="Confirm rules", style=discord.ButtonStyle.success, emoji="✅")
-    async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.defer(ephemeral=True)
-        if not interaction.guild or not isinstance(interaction.user, discord.Member):
-            return await interaction.followup.send("❌ Complete this in the server.", ephemeral=True)
-        role = interaction.guild.get_role(self.role_id)
-        me = interaction.guild.me
-        if not role or not me or role >= me.top_role:
-            return await interaction.followup.send(
-                "⚠️ The verification role is not currently manageable.", ephemeral=True
-            )
-        try:
-            await interaction.user.add_roles(role, reason="SpinBack verification completed")
-        except discord.Forbidden:
-            return await interaction.followup.send(
-                "❌ I cannot assign the role. Check Manage Roles and role order.", ephemeral=True
-            )
-        await interaction.edit_original_response(
-            embed=embed(
-                "💙 Verification complete",
-                f"🎉 Welcome, {interaction.user.mention}! You now have {role.mention}.",
-            ),
-            view=None,
-        )
 
 
 class ConfirmView(discord.ui.View):

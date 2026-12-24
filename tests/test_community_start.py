@@ -62,6 +62,7 @@ class StartTests(CommunityCase):
             "🛡️ Clan offers",
             "📜 SpinBack rules",
             "💡 Suggestions",
+            "✅ Verification",
         ):
             self.assertIn(f"## {heading}", said)
         self.assertNotIn("the old panel", said)

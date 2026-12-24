@@ -108,29 +108,6 @@ class SpinBackFeatureTests(unittest.TestCase):
             database.upsert_config(3, rules_emojis="not json")
             self.assertEqual(database.rules_emojis(3), {})
 
-    def test_the_welcome_message_carries_the_server_logo(self):
-        from spinback.brand import logo
-        from spinback.community.welcomer import welcome_embed
-
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            guild = SimpleNamespace(id=8, name="SpinBack 5X [EU]", emojis=[], member_count=3)
-            member = SimpleNamespace(mention="<@1>", display_name="Kestrel")
-            config = {
-                "welcome_channel": 1,
-                "link_channel": 2,
-                "bot_commands_channel": 3,
-                "shop_channel": 4,
-                "verify_channel": 5,
-            }
-            welcome = welcome_embed(SimpleNamespace(user=None, database=database), guild, member, config)
-            self.assertEqual(welcome.thumbnail.url, "attachment://spinback-logo.jpg")
-            database.set_guild_logo(
-                8, b"\x89PNG\r\n\x1a\n" + b"mine-picture", "spinback-logo.png", "image/png"
-            )
-            self.assertEqual(logo.logo_file(8, database).filename, "spinback-logo.png")
-
     def test_emblem_is_found_or_uploaded_once_and_never_raises(self):
         from spinback.brand import emblem
 

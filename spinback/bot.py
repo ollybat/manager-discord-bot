@@ -26,7 +26,7 @@ from spinback.commands import (
 )
 from spinback.commands.guides import PREFIX_COMMANDS
 from spinback.community import start as community_panels
-from spinback.community.welcomer import send_welcome
+from spinback.community import welcomer
 from spinback.core import snapshots
 from spinback.core.utils import (
     ANTI_LINK_STRIKE_WINDOW_SECONDS,
@@ -305,7 +305,7 @@ async def on_message_edit(before, after):
 
 @bot.event
 async def on_member_join(member):
-    await send_welcome(bot, bot.database, member)
+    await welcomer.welcome(bot, member)
 
 
 @bot.event

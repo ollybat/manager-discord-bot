@@ -636,7 +636,7 @@ class Bounties(posted.PostedPages):
             kit.setting(
                 "Your line on the board",
                 kit.quote(kit.escape(note)) if note else "None. For example: Record your raid.",
-                kit.button("Change", self.ask(self._note_form), emoji="✏️"),
+                kit.button("Change", self.write_line("bounty", self.where, "Record your raid"), emoji="✏️"),
             ),
             kit.divider(),
             kit.row(self.down_button("bounty", self.where), self.back_button()),
@@ -644,18 +644,4 @@ class Bounties(posted.PostedPages):
 
     async def _money(self, _interaction: Any, picked: list[str]) -> str:
         self.keep("bounty", currency=picked[0])
-        return kit.done("Saved")
-
-    def _note_form(self) -> kit.Form:
-        now = str(self.kept("bounty").settings.get("note") or "")
-        return kit.Form(
-            "Your line on the board",
-            self.do(self._write_note),
-            note=kit.field(
-                "Your line", "Record your raid from start to end", value=now, most=200, needed=False
-            ),
-        )
-
-    async def _write_note(self, _interaction: Any, given: dict[str, Any]) -> str:
-        self.keep("bounty", note=given["note"])
         return kit.done("Saved")

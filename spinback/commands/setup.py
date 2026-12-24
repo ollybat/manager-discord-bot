@@ -9,14 +9,16 @@ from discord import app_commands
 
 from spinback.brand import logo
 from spinback.brand.identity import BRAND_NAME, BRAND_SHORT
-from spinback.brand.theme import BLUE, DANGER
+from spinback.brand.theme import BLUE
 from spinback.client import bot, settings
 from spinback.commands.access import _dashboard_access, admin, guild, server_owner_only
-from spinback.community.welcomer import missing, welcome_embed
+from spinback.community import welcomer
+from spinback.community.verification import VerifyPages
+from spinback.community.welcomer import WelcomePages
 from spinback.tickets import panel
 from spinback.ui import kit
 from spinback.ui.embeds import embed
-from spinback.ui.views import DashboardView, VerifyPanel
+from spinback.ui.views import DashboardView
 
 log = logging.getLogger("spinback-manager")
 
@@ -213,48 +215,11 @@ async def setup_status(interaction: discord.Interaction) -> None:
     await interaction.response.send_message(embed=result, ephemeral=True)
 
 
-@bot.tree.command(name="verifypanel", description="Post the verification panel")
-@app_commands.default_permissions(manage_guild=True)
+@bot.tree.command(name="verifypanel", description="New members get a role once they say yes to the rules")
 @app_commands.guild_only()
 @admin()
-@app_commands.describe(
-    channel="Text channel where the public panel will appear",
-    role="Role granted after successful verification",
-)
-async def verifypanel(i: discord.Interaction, channel: discord.TextChannel, role: discord.Role):
-    if role.is_default():
-        return await i.response.send_message(
-            "❌ You cannot use @everyone as the verification role.", ephemeral=True
-        )
-    if not i.guild.me or role >= i.guild.me.top_role:
-        return await i.response.send_message(
-            f"❌ Move {BRAND_SHORT}'s bot role above the verification role first.", ephemeral=True
-        )
-    panel = embed(
-        f"💙 {BRAND_SHORT} • Secure Verification",
-        "✨ Complete the short verification check to unlock the server.\n\n📜 Rules confirmation\n✅ Verified role for eligible members\n\nDiscord-wide moderation history is private and unavailable to bots.",
-        BLUE,
-    )
-    panel.add_field(
-        name="🔐 Verification steps",
-        value="1️⃣ Start verification\n2️⃣ Review your result\n3️⃣ Confirm the rules\n4️⃣ Receive access",
-        inline=False,
-    )
-    panel.add_field(
-        name="💬 Need help?", value="If you need help, please open a support ticket.", inline=False
-    )
-    panel.set_footer(text=f"{BRAND_SHORT} • Secure, fair, Discord-only verification")
-    await i.response.defer(ephemeral=True)
-    message = await channel.send(embed=panel, view=VerifyPanel(bot.database))
-    bot.database.upsert_config(
-        i.guild.id, verify_panel_channel=channel.id, verify_panel_message=message.id, verify_role=role.id
-    )
-    await i.followup.send(
-        embed=embed(
-            "💙 Verification panel created", f"✅ Panel posted in {channel.mention}.\n🎭 Role: {role.mention}"
-        ),
-        ephemeral=True,
-    )
+async def verifypanel(i: discord.Interaction):
+    await VerifyPages(bot, i.guild).show(i)
 
 
 roles_group = app_commands.Group(name="roles", description="Post the role directory")
@@ -319,79 +284,20 @@ async def setup_tickets(
     )
 
 
-@setup_group.command(name="welcomer", description="Choose where new members are welcomed")
-@app_commands.default_permissions(manage_guild=True)
+@setup_group.command(name="welcomer", description="Where new members are welcomed and what they read")
 @admin()
-@app_commands.describe(
-    welcome_channel="Channel where the welcome card is posted",
-    link_channel="Optional: where players link their gamer tag",
-    bot_commands_channel="Optional: channel for bot commands",
-    shop_channel="Optional: channel with store information",
-    verify_channel="Optional: rules or verify channel, used if the rules panel isn't posted",
-)
-async def setup_welcomer(
-    i,
-    welcome_channel: discord.TextChannel,
-    link_channel: discord.TextChannel | None = None,
-    bot_commands_channel: discord.TextChannel | None = None,
-    shop_channel: discord.TextChannel | None = None,
-    verify_channel: discord.TextChannel | None = None,
-):
-    updates = {"welcome_channel": welcome_channel.id}
-    for key, channel in (
-        ("link_channel", link_channel),
-        ("bot_commands_channel", bot_commands_channel),
-        ("shop_channel", shop_channel),
-        ("verify_channel", verify_channel),
-    ):
-        if channel is not None:
-            updates[key] = channel.id
-    bot.database.upsert_config(guild(i).id, **updates)
-    await i.response.send_message(
-        f"✅ New members are welcomed in {welcome_channel.mention}. Run `/welcomer preview` to see the card.",
-        ephemeral=True,
-    )
+async def setup_welcomer(i: discord.Interaction):
+    await WelcomePages(bot, i.guild).show(i)
 
 
-@welcomer_group.command(name="preview", description="Preview the welcome message privately")
-@app_commands.default_permissions(manage_guild=True)
+@welcomer_group.command(name="preview", description="See the welcome card, only for you")
 @admin()
-async def welcomer_preview(i):
-    config = bot.database.config(guild(i).id)
-    problems = missing(guild(i), config)
-    if problems:
-        return await i.response.send_message(
-            embed=embed("⚠️ Welcomer is not set up", "\n".join(f"• {p}" for p in problems), DANGER),
-            ephemeral=True,
-        )
-    await i.response.send_message(
-        embed=welcome_embed(bot, guild(i), i.user, config),
-        file=logo.logo_file(guild(i).id, bot.database),
-        ephemeral=True,
-    )
+async def welcomer_preview(i: discord.Interaction):
+    await kit.answer(i, welcomer.card(bot, i.guild, i.user))
 
 
-@welcomer_group.command(name="test", description="Send a test welcome message to the configured channel")
-@app_commands.default_permissions(manage_guild=True)
+@welcomer_group.command(name="test", description="Post the welcome card in its channel, without a ping")
 @admin()
-async def welcomer_test(i):
-    config = bot.database.config(guild(i).id)
-    problems = missing(guild(i), config)
-    if problems:
-        return await i.response.send_message(
-            "⚠️ Welcomer is not configured correctly. Run `/dashboard` and choose Welcome system to review the channel selections.",
-            ephemeral=True,
-        )
-    channel = guild(i).get_channel(config["welcome_channel"])
-    if not isinstance(channel, discord.TextChannel):
-        return await i.response.send_message(
-            "❌ The configured welcome channel is missing. Update it in `/dashboard`.", ephemeral=True
-        )
-    await i.response.defer(ephemeral=True)
-    await channel.send(
-        content=i.user.mention,
-        embed=welcome_embed(bot, guild(i), i.user, config),
-        file=logo.logo_file(guild(i).id, bot.database),
-        allowed_mentions=discord.AllowedMentions.none(),
-    )
-    await i.followup.send(f"✅ Welcome test sent to {channel.mention}.", ephemeral=True)
+async def welcomer_test(i: discord.Interaction):
+    channel = await welcomer.try_out(bot, i.user)
+    await kit.answer(i, kit.notice("ok", "Posted", f"The welcome card is in <#{channel.id}>."))

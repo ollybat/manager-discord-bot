@@ -38,7 +38,6 @@ from spinback.tickets import panel, quiet, rating, tools
 from spinback.tickets.service import TicketService
 from spinback.ui import kit
 from spinback.ui.kit import Refused
-from spinback.ui.views import VerifyPanel
 
 # A harmless notice from inside discord.py (its own re.sub call) that Railway shows as a red "error".
 warnings.filterwarnings(
@@ -148,7 +147,6 @@ class SpinBackBot(commands.Bot):
                 )
             )
         community.listen(self)
-        self.add_persistent_view(lambda: VerifyPanel(database))
 
     async def setup_hook(self):
         log.info(

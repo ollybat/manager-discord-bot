@@ -28,6 +28,7 @@ NAMES = {
     "clanoffers": "the clan offers",
     "rules": "the rules panel",
     "ideas": "the suggestions panel",
+    "verify": "the verification panel",
 }
 
 
@@ -44,6 +45,19 @@ def ensure_table(database: Any) -> None:
                 PRIMARY KEY (guild_id, panel)
             )"""
         )
+
+
+def own_line(settings: dict[str, Any]) -> str | None:
+    """The line staff wrote for a panel, the way it stands on it."""
+    note = str(settings.get("note") or "")
+    return kit.quote(note) if note else None
+
+
+def link_to(guild: Any, panel: Posted) -> str | None:
+    """The address of a posted panel, for a button that leads to it."""
+    return (
+        f"https://discord.com/channels/{guild.id}/{panel.channel_id}/{panel.message_id}" if panel.up else None
+    )
 
 
 @dataclass(frozen=True)
@@ -178,6 +192,8 @@ class PostedPages(Panel):
 
     def fresh(self, name: str) -> None:
         """Draws the posted panel again without letting staff wait for it."""
+        if not self.kept(name).up:
+            return
         background.later(
             redraw(self.bot.database, self.guild, name, self.drawn(name)), f"drawing {NAMES.get(name, name)}"
         )
@@ -203,6 +219,30 @@ class PostedPages(Panel):
                 now=[now.channel_id] if now.up else (),
             ),
         ]
+
+    def write_line(self, name: str, page: Page, example: str, about: str = "") -> Any:
+        """For a button: the form for a line of staff's own on this panel."""
+
+        async def save(_interaction: Any, given: dict[str, Any]) -> str:
+            self.keep(name, note=given["note"])
+            return kit.done("Saved")
+
+        def form() -> kit.Form:
+            return kit.Form(
+                "A line of your own",
+                self.do(save, page),
+                note=kit.field(
+                    "Your line",
+                    f"For example: {example}",
+                    value=str(self.kept(name).settings.get("note") or ""),
+                    long=True,
+                    most=300,
+                    needed=False,
+                    about=about or "Players see it at the top of the panel.",
+                ),
+            )
+
+        return self.ask(form)
 
     def down_button(self, name: str, page: Page) -> kit.Button | None:
         """Takes the panel down, after a question. Nothing when it isn't posted."""

@@ -69,11 +69,6 @@ def address(typed: str) -> str:
     return typed[:512]
 
 
-def _own_words(settings: dict[str, Any]) -> str | None:
-    note = str(settings.get("note") or "")
-    return kit.quote(note) if note else None
-
-
 # ---------------------------------------------------------------- what players see
 
 
@@ -86,7 +81,7 @@ def links_card(settings: dict[str, Any]) -> kit.Card:
     return kit.Card(
         kit.banner("links", "## 🔗 Our links", plain=True),
         "Everything SpinBack in one place." if rows else "Staff haven't added any links yet.",
-        _own_words(settings),
+        posted.own_line(settings),
         kit.divider(),
         rows,
         timeout=None,
@@ -99,7 +94,7 @@ def gems_card(settings: dict[str, Any], account: bool = False) -> kit.Card:
     return kit.Card(
         kit.banner("gems", "## 💎 Gems", plain=True),
         "Gems are SpinBack's own money. You buy them on the website and spend them on things for the game.",
-        _own_words(settings),
+        posted.own_line(settings),
         kit.divider(),
         "**Get Gems**\n"
         "- Pick a pack and pay by card, Apple Pay or Google Pay.\n"
@@ -125,7 +120,7 @@ def store_card(settings: dict[str, Any], account: bool = False) -> kit.Card:
     return kit.Card(
         kit.banner("store", "## 🛒 Store", plain=True),
         "Support the server and get a head start.",
-        _own_words(settings),
+        posted.own_line(settings),
         kit.divider(),
         "**VIP and Queue Skip**\nSkip the wait and get your perks in game.",
         "**Ranks and packs**\nFor you or your whole clan. They go to your Inventory on the website: claim them when "
@@ -239,7 +234,7 @@ class LinkPanels(posted.PostedPages):
             kit.quote(kit.escape(note)) if note else None,
             kit.row(
                 more,
-                kit.button("Your line", self.ask(lambda: self._line_form(name, page)), emoji="✏️"),
+                kit.button("Your line", self.write_line(name, page, "25% off until Sunday"), emoji="✏️"),
                 self.down_button(name, page),
                 self.back_button(),
             ),
@@ -263,25 +258,6 @@ class LinkPanels(posted.PostedPages):
                 most=500,
                 needed=False,
                 about="Leave it empty and players don't see this link.",
-            ),
-        )
-
-    def _line_form(self, name: str, page: Any) -> kit.Form:
-        async def save(_interaction: Any, given: dict[str, Any]) -> str:
-            self.keep(name, note=given["note"])
-            return kit.done("Saved")
-
-        return kit.Form(
-            "A line of your own",
-            self.do(save, page),
-            note=kit.field(
-                "Your line",
-                "For example: 25% off until Sunday",
-                value=str(self.kept(name).settings.get("note") or ""),
-                long=True,
-                most=300,
-                needed=False,
-                about="Players see it at the top of the panel.",
             ),
         )
 

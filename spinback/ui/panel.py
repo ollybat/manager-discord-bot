@@ -3,6 +3,7 @@
 A page is a method that gives back a card (built with `self.card`). Its buttons say what they do:
 
     self.go(self.settings)                  opens another page
+    self.opens(Rules)                       opens another panel in the same message, with a way back to this one
     self.do(self.save)                      runs `save(interaction, …)`, then shows the page again with what it said
     self.ask(self.form)                     opens a form
     self.sure("Sure?", "…", "Delete", work) asks first, then runs `work`
@@ -39,6 +40,7 @@ class Panel:
         self.page: Page = self.home
         self.flash = ""
         self.shown = False
+        self.outer: Panel | None = None
 
     def home(self) -> Card | Awaitable[Card]:
         raise NotImplementedError
@@ -60,7 +62,7 @@ class Panel:
             card = self.page()
             card = await self._in_time(interaction, card) if inspect.isawaitable(card) else card
         except Refused as no:
-            card = no.card() if self.page == self.home else no.card(self.back())
+            card = no.card(kit.row(self.way_out()) if self.page == self.home else self.back())
         await self._draw_card(interaction, card)
 
     async def _in_time(self, interaction: Any, work: Awaitable[Any]) -> Any:
@@ -83,6 +85,16 @@ class Panel:
     def go(self, page: Page) -> Press:
         async def pressed(interaction: Any, *_values: Any) -> None:
             await self.show(interaction, page)
+
+        return pressed
+
+    def opens(self, build: Callable[[], Panel]) -> Press:
+        """Opens another panel in place of this one. Its home page needs `self.way_out()` in its last row."""
+
+        async def pressed(interaction: Any, *_values: Any) -> None:
+            inner = build()
+            inner.shown, inner.outer = self.shown, self
+            await inner.show(interaction)
 
         return pressed
 
@@ -168,6 +180,12 @@ class Panel:
 
     def back(self, page: Page | None = None) -> discord.ui.ActionRow:
         return kit.row(self.back_button(page))
+
+    def way_out(self) -> kit.Button | None:
+        """Back to the panel this one was opened from; nothing when it was opened on its own."""
+        if self.outer is None:
+            return None
+        return kit.button("Back", lambda interaction: self.outer.show(interaction), emoji="↩️")
 
     def back_button(self, page: Page | None = None) -> kit.Button:
         return kit.button("Back", self.go(page or self.home), emoji="↩️")

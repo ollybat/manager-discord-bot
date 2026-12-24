@@ -15,6 +15,7 @@ from spinback.community import (
     posted,
     rules,
     suggestions,
+    verification,
 )
 from spinback.ui import kit
 
@@ -28,6 +29,7 @@ DRAWN = {
     "clanoffers": clan_offers.card,
     "rules": lambda bot, guild: rules.panel(bot.rules, guild),
     "ideas": lambda bot, _guild: suggestions.invite(bot),
+    "verify": verification.panel,
 }
 """How each panel looks now on a server."""
 
@@ -37,9 +39,11 @@ def listen(bot: Any) -> None:
     for ensure in (posted.ensure_table, bounties.ensure_table, clan_offers.ensure_table):
         ensure(bot.database)
     rules.adopt(bot.database)
+    verification.adopt(bot.database)
     bot.add_view(kit.Card(kit.row(account.account_button()), timeout=None))
     bot.add_view(bounties.card(bot))
     bot.add_view(rules.panel(bot.rules))
+    bot.add_view(verification.panel(bot))
     for made in (clan_offers, suggestions, giveaways):
         for card in made.listeners(bot):
             bot.add_view(card)

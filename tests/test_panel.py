@@ -140,6 +140,52 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         await self.press("Back")
         self.assertIn("It is 1.", cards.words(self.card))
 
+    async def test_a_panel_opens_in_another_one_and_leads_back(self):
+        class Inner(Panel):
+            def home(self):
+                return self.card(
+                    "## Inner", kit.row(kit.button("Go on", self.go(self.closed)), self.way_out())
+                )
+
+            def closed(self):
+                raise kit.Refused("No answer")
+
+        class Outer(Counter):
+            def home(self):
+                return self.card("## Outer", kit.row(kit.button("Open", self.opens(Inner))))
+
+        press = cards.Press()
+        await Outer().show(press)
+        self.card = press.card
+        await self.press("Open")
+        self.assertIn("## Inner", cards.words(self.card))
+        self.assertEqual(cards.labels(self.card), ["Go on", "Back"])
+        await self.press("Go on")
+        await self.press("Back")
+        self.assertIn("## Inner", cards.words(self.card))
+        await self.press("Back")
+        self.assertIn("## Outer", cards.words(self.card))
+        press = cards.Press()
+        await Inner().show(press)
+        self.assertEqual(cards.labels(press.card), ["Go on"], "on its own there's nowhere to go back to")
+
+    async def test_an_inner_panel_that_cannot_be_shown_leads_back(self):
+        class Closed(Panel):
+            def home(self):
+                raise kit.Refused("Not set up yet")
+
+        class Outer(Counter):
+            def home(self):
+                return self.card("## Outer", kit.row(kit.button("Open", self.opens(Closed))))
+
+        press = cards.Press()
+        await Outer().show(press)
+        self.card = press.card
+        await self.press("Open")
+        self.assertIn("Not set up yet", cards.words(self.card))
+        await self.press("Back")
+        self.assertIn("## Outer", cards.words(self.card))
+
     async def test_discord_does_not_give_up_on_a_slow_page(self):
         class Slow(Counter):
             async def home(self):
