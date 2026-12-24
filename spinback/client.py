@@ -20,11 +20,9 @@ from spinback.commands.general import (
     register_commands,
 )
 from spinback.commands.panels import panelize
-from spinback.community import giveaways
+from spinback.community import giveaways, wipes
 from spinback.community import start as community
-from spinback.community.polls import PollService, PollVoteView
 from spinback.community.rules import RulesService
-from spinback.community.wipes import WipeService, announce_for_guilds
 from spinback.core import snapshots
 from spinback.core.bucket import Bucket
 from spinback.core.config import Settings, configure_logging, validate_runtime
@@ -73,8 +71,6 @@ class SpinBackBot(commands.Bot):
         super().__init__(command_prefix=settings.prefix, intents=intents, help_command=None)
         self.database = Database(settings.database_path)
         self.tickets = TicketService(self.database)
-        self.polls = PollService(self.database)
-        self.wipes = WipeService(self.database)
         self.rules = RulesService(self.database)
         self.rce = RceLink()
         self.assistant = TicketAssistant(self.database, rules_text=self.rules.text, rce=self.rce)
@@ -153,19 +149,6 @@ class SpinBackBot(commands.Bot):
             )
         community.listen(self)
         self.add_persistent_view(lambda: VerifyPanel(database))
-        for poll in database.polls_with_messages_all():
-            options = database.poll_options(poll["poll_id"])
-            if len(options) < 2:
-                log.warning("Skipping persistent view for malformed poll %s", poll["poll_id"])
-                continue
-            self.add_persistent_view(
-                lambda poll=poll, options=options: PollVoteView(
-                    database,
-                    poll["poll_id"],
-                    options,
-                    disabled=poll["status"] != "open",
-                )
-            )
 
     async def setup_hook(self):
         log.info(
@@ -195,7 +178,6 @@ class SpinBackBot(commands.Bot):
         self.banner_loop.start()
         self.refresh_panels.start()
         self.inactivity_loop.start()
-        self.poll_expiration_loop.start()
         self.giveaway_expiration_loop.start()
         self.wipe_announcer.start()
         self.community_loop.start()
@@ -350,14 +332,14 @@ class SpinBackBot(commands.Bot):
 
     @tasks.loop(minutes=5)
     async def wipe_announcer(self):
-        """Post every wipe that is due whenever the server enabled automatic posting."""
+        """Announces the wipes that were planned with this bot, once their time has come."""
         try:
-            posted = await announce_for_guilds(self)
+            posted = await wipes.announce(self)
         except Exception:
-            log.exception("Wipe announcer pass failed")
+            log.exception("The wipe announcements failed")
             return
         if posted:
-            log.info("Posted %s due wipe announcement(s)", posted)
+            log.info("Announced %s wipe(s)", posted)
 
     @tasks.loop(minutes=5)
     async def community_loop(self):
@@ -378,36 +360,12 @@ class SpinBackBot(commands.Bot):
         """Draws the winners of every giveaway whose time is up."""
         await giveaways.finish_due(self)
 
-    @tasks.loop(minutes=1)
-    async def poll_expiration_loop(self):
-        """Close expired polls and disable their persistent vote selectors."""
-        now = utcnow().isoformat()
-        try:
-            due_polls = self.database.polls_due(now)
-        except Exception:
-            log.exception("Could not load polls for expiration; retrying next cycle")
-            return
-
-        for poll in due_polls:
-            try:
-                ended = self.database.end_poll(poll["poll_id"], 0, now)
-                if not ended:
-                    continue
-                guild = self.get_guild(poll["guild_id"])
-                if guild is None:
-                    continue
-                updated = await self.polls.update_message(
-                    guild,
-                    poll["poll_id"],
-                    disabled=True,
-                )
-                if not updated:
-                    log.warning("Poll %s expired but its message could not be refreshed", poll["poll_id"])
-            except Exception:
-                log.exception("Poll expiration failed for %s", poll["poll_id"])
-
     @community_loop.before_loop
     async def before_community_loop(self):
+        await self.wait_until_ready()
+
+    @wipe_announcer.before_loop
+    async def before_wipe_announcer(self):
         await self.wait_until_ready()
 
     @inactivity_loop.before_loop
@@ -416,10 +374,6 @@ class SpinBackBot(commands.Bot):
 
     @giveaway_expiration_loop.before_loop
     async def before_giveaway_expiration_loop(self):
-        await self.wait_until_ready()
-
-    @poll_expiration_loop.before_loop
-    async def before_poll_expiration_loop(self):
         await self.wait_until_ready()
 
     @refresh_panels.before_loop

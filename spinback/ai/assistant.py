@@ -542,7 +542,11 @@ def server_context(
             if body:
                 parts.extend(rule_blocks(label, body))
     try:
-        wipes = [row for row in database.wipes(guild_id, limit=10) if row["status"] == "scheduled"]
+        wipes = [
+            row
+            for row in database.wipes(guild_id)
+            if row["status"] == "scheduled" and row["scheduled_at"] > now.isoformat()
+        ]
     except Exception:  # wipes are a nice-to-have; never block a reply on them
         wipes = []
     if wipes:

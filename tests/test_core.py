@@ -26,7 +26,6 @@ import spinback.commands.prefix as prefix_commands
 import spinback.commands.setup as setup_commands
 import spinback.commands.tickets as ticket_commands
 from spinback.commands.general import _validate_image
-from spinback.community.polls import PollVoteView, parse_poll_options, poll_embed
 from spinback.core.config import Settings, validate_runtime
 from spinback.core.database import SCHEMA_VERSION, Database
 from spinback.core.utils import (
@@ -580,142 +579,6 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(timestamp_marker(None), "an unknown time")
         self.assertEqual(timestamp_marker("nonsense"), "an unknown time")
 
-    def test_parse_wipe_time_reads_every_supported_format(self):
-        from datetime import datetime, timedelta
-
-        from spinback.community.wipes import parse_wipe_time
-
-        now = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
-        self.assertEqual(parse_wipe_time("+3h", now), now + timedelta(hours=3))
-        self.assertEqual(parse_wipe_time("+2d", now), now + timedelta(days=2))
-        self.assertEqual(parse_wipe_time("+90m", now), now + timedelta(minutes=90))
-        self.assertEqual(parse_wipe_time(" +1w ", now), now + timedelta(weeks=1))
-        self.assertEqual(parse_wipe_time("2026-12-01 18:00", now), datetime(2026, 12, 1, 18, 0, tzinfo=UTC))
-        self.assertEqual(parse_wipe_time("2026-12-01T07:05", now), datetime(2026, 12, 1, 7, 5, tzinfo=UTC))
-        self.assertEqual(parse_wipe_time("<t:1796000000:R>", now), datetime.fromtimestamp(1796000000, tz=UTC))
-        self.assertEqual(parse_wipe_time("1796000000", now), datetime.fromtimestamp(1796000000, tz=UTC))
-        for broken in ("", "soon", "+0m", "2026-13-01 18:00", "12", "tomorrow at 6"):
-            with self.assertRaises(ValueError):
-                parse_wipe_time(broken, now)
-        self.assertIn("wipe time", parse_wipe_time.__doc__ or "")
-
-    def test_wipe_service_stores_lists_announces_and_removes(self):
-        from spinback.community.wipes import WipeService, new_wipe_id
-
-        self.assertEqual(len(new_wipe_id()), 8)
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            service = WipeService(database)
-            soon = service.schedule(42, region="eu", title="  Weekly   wipe ", when_text="+1h", actor_id=7)
-            later = service.schedule(42, region="NA", title="Season start", when_text="+10d", actor_id=7)
-            self.assertEqual(soon["region"], "EU")
-            self.assertEqual(soon["title"], "Weekly wipe")
-            self.assertNotEqual(soon["wipe_id"], later["wipe_id"])
-            self.assertEqual(
-                [row["wipe_id"] for row in service.listing(42)], [soon["wipe_id"], later["wipe_id"]]
-            )
-            self.assertEqual(service.listing(99), [])
-            self.assertEqual(service.cancel(99, soon["wipe_id"], 7), None)
-            self.assertEqual(service.due(42), [])
-
-            for region, title, when in (
-                ("", "x", "+1h"),
-                ("E" * 40, "x", "+1h"),
-                ("EU", "   ", "+1h"),
-                ("EU", "y" * 200, "+1h"),
-            ):
-                with self.assertRaises(ValueError):
-                    service.schedule(42, region=region, title=title, when_text=when, actor_id=7)
-
-            forced = service.schedule(42, region="EU", title="Past wipe", when_text="+1m", actor_id=7)
-            with database.connect() as connection:
-                connection.execute(
-                    "UPDATE wipes SET scheduled_at=? WHERE wipe_id=?",
-                    ("2020-01-01T00:00:00+00:00", forced["wipe_id"]),
-                )
-            due = service.due(42)
-            self.assertEqual([row["wipe_id"] for row in due], [forced["wipe_id"]])
-
-            when = "2026-11-16T12:00:00+00:00"
-            self.assertTrue(
-                database.mark_wipe_announced(42, forced["wipe_id"], channel_id=555, message_id=999, when=when)
-            )
-            self.assertFalse(
-                database.mark_wipe_announced(
-                    42, forced["wipe_id"], channel_id=555, message_id=1000, when=when
-                )
-            )
-            self.assertEqual(service.due(42), [])
-            counts = database.wipe_counts(42)
-            self.assertEqual(counts["announced"], 1)
-            self.assertEqual(counts["upcoming"], 2)
-            self.assertEqual(counts["due"], 0)
-
-            removed = service.cancel(42, later["wipe_id"], 7)
-            self.assertEqual(removed["wipe_id"], later["wipe_id"])
-            self.assertIsNone(database.wipe(42, later["wipe_id"]))
-            self.assertIsNone(database.wipe(99, soon["wipe_id"]))
-            with database.connect() as connection:
-                actions = [
-                    row["action"]
-                    for row in connection.execute("SELECT action FROM audit_log WHERE guild_id=42")
-                ]
-            self.assertIn("wipe_scheduled", actions)
-            self.assertIn("wipe_announced", actions)
-            self.assertIn("wipe_removed", actions)
-
-    def test_wipe_helpers_render_lines_embeds_and_sections(self):
-        from spinback.community.wipes import (
-            wipe_announcement,
-            wipe_line,
-            wipe_region_emoji,
-            wipe_sections,
-            wipe_state,
-        )
-
-        upcoming = {
-            "wipe_id": "AAA1",
-            "region": "EU",
-            "title": "Weekly wipe",
-            "scheduled_at": "2999-01-01T00:00:00+00:00",
-            "announced_at": None,
-        }
-        due = {
-            "wipe_id": "BBB2",
-            "region": "NA",
-            "title": "Season start",
-            "scheduled_at": "2000-01-01T00:00:00+00:00",
-            "announced_at": None,
-        }
-        done = {
-            "wipe_id": "CCC3",
-            "region": "ZZ",
-            "title": "Old wipe",
-            "scheduled_at": "2000-01-01T00:00:00+00:00",
-            "announced_at": "2000-01-02T00:00:00+00:00",
-        }
-        self.assertEqual(wipe_region_emoji("eu"), "🇪🇺")
-        self.assertEqual(wipe_region_emoji("XX"), "🌍")
-        self.assertEqual(wipe_state(upcoming), "🗓️ scheduled")
-        self.assertEqual(wipe_state(due), "⏰ due now")
-        self.assertEqual(wipe_state(done), "✅ announced")
-        line = wipe_line(upcoming)
-        self.assertIn("AAA1", line)
-        self.assertIn("<t:", line)
-        self.assertIn("Weekly wipe", line)
-
-        upcoming_lines, past_lines, hidden = wipe_sections([upcoming, due, done])
-        self.assertEqual([len(upcoming_lines), len(past_lines), hidden], [1, 2, 0])
-        limited, _, hidden = wipe_sections([upcoming, due, done], limit=1)
-        self.assertEqual((len(limited), hidden), (1, 2))
-
-        content, announcement = wipe_announcement(upcoming, ping_role_id=4321)
-        self.assertEqual(content, "<@&4321>")
-        self.assertIn("WIPE ANNOUNCEMENT", announcement.title)
-        self.assertEqual(announcement.fields[1].value, "AAA1")
-        self.assertIsNone(wipe_announcement(upcoming)[0])
-
     def test_wipe_planning_moved_to_the_rce_bot(self):
         import spinback.bot as bot_module
         from spinback.commands.guides import (
@@ -729,7 +592,6 @@ class CoreTests(unittest.TestCase):
         self.assertIsNone(bot_module.bot.tree.get_command("wipefeed"))
         self.assertIsNone(bot_module.bot.tree.get_command("wipe"))
         self.assertIsNone(bot_module.bot.get_command("wipe"))
-        self.assertIsNotNone(bot_module.bot.wipes)  # wipes already scheduled are still announced
         self.assertFalse(any(name.startswith("wipe") for name in COMMAND_ACCESS))
         self.assertFalse(any(name == "wipe" for name, _, _ in PREFIX_COMMANDS))
         entries = catalog(bot_module.bot.tree)
@@ -1197,47 +1059,6 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(len(long_labels[0][0]), 100)
         self.assertEqual(len(rows), 3)
 
-    def test_guild_polls_lists_every_status_for_autocomplete(self):
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            database.create_poll(
-                poll_id="POLLOLD",
-                guild_id=42,
-                channel_id=9200,
-                creator_id=7001,
-                question="Which map?",
-                options_json='["Island", "Ragnarok"]',
-                created_at="2026-01-01T00:00:00+00:00",
-                ends_at="2026-01-02T00:00:00+00:00",
-            )
-            database.create_poll(
-                poll_id="POLLNEW",
-                guild_id=42,
-                channel_id=9200,
-                creator_id=7001,
-                question="Which mode?",
-                options_json='["Casual", "Hardcore"]',
-                created_at="2026-02-01T00:00:00+00:00",
-                ends_at="2026-02-02T00:00:00+00:00",
-            )
-            database.create_poll(
-                poll_id="POLLOTHER",
-                guild_id=99,
-                channel_id=9201,
-                creator_id=7001,
-                question="Other server",
-                options_json='["A", "B"]',
-                created_at="2026-03-01T00:00:00+00:00",
-                ends_at="2026-03-02T00:00:00+00:00",
-            )
-            database.end_poll("POLLOLD", 7001, "2026-01-03T00:00:00+00:00")
-            polls = database.guild_polls(42)
-            self.assertEqual([row["poll_id"] for row in polls], ["POLLNEW", "POLLOLD"])
-            self.assertEqual({row["status"] for row in polls}, {"open", "ended"})
-            self.assertEqual(database.guild_polls(42, limit=1)[0]["poll_id"], "POLLNEW")
-            self.assertEqual([row["poll_id"] for row in database.active_polls(42)], ["POLLNEW"])
-
     def test_identifier_commands_offer_live_autocomplete(self):
 
         import spinback.bot as bot_module
@@ -1573,82 +1394,11 @@ class CoreTests(unittest.TestCase):
             database.migrate()
             self.assertTrue(database.startup_check()["ok"])
             self.assertEqual(database.startup_check()["schema_version"], SCHEMA_VERSION)
-            self.assertEqual(database.poll_for_guild(42, "OLDPOLL")["description"], "")
             with database.connect() as db:
                 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertIn("giveaways", tables)
             self.assertIn("giveaway_entries", tables)
             self.assertIn("ticket_feedback", tables)
-
-    def test_poll_storage_configuration_votes_and_removal(self):
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            self.assertIsNone(database.poll_settings(42))
-            database.upsert_poll_settings(42, channel_id=9200, default_duration_hours=12)
-            settings = database.poll_settings(42)
-            self.assertEqual(settings["channel_id"], 9200)
-            self.assertEqual(settings["default_duration_hours"], 12)
-            database.clear_poll_channel(42)
-            settings = database.poll_settings(42)
-            self.assertIsNone(settings["channel_id"])
-            self.assertEqual(settings["default_duration_hours"], 12)
-            database.upsert_poll_settings(42, channel_id=9200)
-            with self.assertRaises(ValueError):
-                database.upsert_poll_settings(42, default_duration_hours=0)
-
-            database.create_poll(
-                poll_id="POLL1234",
-                guild_id=42,
-                channel_id=9200,
-                creator_id=7001,
-                question="Which map?",
-                description="Choose the next community map.",
-                options_json='["Island", "Ragnarok"]',
-                created_at="2026-01-01T00:00:00+00:00",
-                ends_at="2026-01-02T00:00:00+00:00",
-            )
-            self.assertEqual(
-                database.poll_for_guild(42, "POLL1234")["description"], "Choose the next community map."
-            )
-            self.assertIsNone(database.poll_for_guild(99, "POLL1234"))
-            self.assertEqual(database.poll_options("POLL1234"), ["Island", "Ragnarok"])
-            self.assertTrue(database.set_poll_message_id("POLL1234", 98765))
-            self.assertEqual(database.polls_with_messages_all()[0]["message_id"], 98765)
-            self.assertEqual(
-                database.cast_poll_vote("POLL1234", 7002, 0, "2026-01-01T01:00:00+00:00"), "recorded"
-            )
-            self.assertEqual(
-                database.cast_poll_vote("POLL1234", 7002, 1, "2026-01-01T02:00:00+00:00"), "recorded"
-            )
-            self.assertEqual(database.poll_results("POLL1234"), {1: 1})
-            self.assertEqual(
-                database.cast_poll_vote("POLL1234", 7003, 4, "2026-01-01T03:00:00+00:00"), "invalid_option"
-            )
-            self.assertTrue(database.end_poll("POLL1234", 7001, "2026-01-01T04:00:00+00:00"))
-            self.assertEqual(
-                database.cast_poll_vote("POLL1234", 7003, 0, "2026-01-01T05:00:00+00:00"), "closed"
-            )
-            self.assertEqual(database.polls_with_messages_all()[0]["status"], "ended")
-            removed = database.remove_poll("POLL1234", removed_by=7001)
-            self.assertEqual(removed["question"], "Which map?")
-            self.assertEqual(database.poll_results("POLL1234"), {})
-            self.assertIsNone(database.poll_for_guild(42, "POLL1234"))
-
-            database.create_poll(
-                poll_id="EXPIRED1",
-                guild_id=42,
-                channel_id=9200,
-                creator_id=7001,
-                question="Expired?",
-                options_json='["Yes", "No"]',
-                created_at="2026-01-01T00:00:00+00:00",
-                ends_at="2026-01-01T01:00:00+00:00",
-            )
-            self.assertEqual(
-                database.cast_poll_vote("EXPIRED1", 7002, 0, "2026-01-01T01:00:00+00:00"), "expired"
-            )
-            self.assertEqual(database.poll_for_guild(42, "EXPIRED1")["status"], "ended")
 
     def test_giveaway_entries_and_winner_draw_persist_safely(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1712,54 +1462,11 @@ class CoreTests(unittest.TestCase):
         for name in ("poll", "wipe", "leaderboard"):
             self.assertIsNone(runtime_bot.tree.get_command(name), name)
         self.assertIsNotNone(runtime_bot.tree.get_command("staffboard"))
-        # Open polls from before still close on time and keep their vote buttons.
-        self.assertTrue(hasattr(runtime_bot, "poll_expiration_loop"))
 
     def test_optional_postgres_baseline_lists_poll_tables(self):
         source = (ROOT / "spinback" / "core" / "postgres.py").read_text(encoding="utf-8")
         for table in ("poll_settings", "polls", "poll_votes"):
             self.assertIn(f"CREATE TABLE IF NOT EXISTS {table}", source)
-
-    def test_poll_options_are_parsed_and_bounded(self):
-        self.assertEqual(parse_poll_options(" Island | Ragnarok "), ["Island", "Ragnarok"])
-        with self.assertRaises(ValueError):
-            parse_poll_options("Only one")
-        with self.assertRaises(ValueError):
-            parse_poll_options("Yes|Yes")
-        with self.assertRaises(ValueError):
-            parse_poll_options("|".join(f"Option {i}" for i in range(11)))
-        with self.assertRaises(ValueError):
-            parse_poll_options("x" * 101 + "|No")
-
-    def test_poll_embed_shows_results_and_actual_end_time(self):
-        poll = {
-            "poll_id": "POLL1234",
-            "question": "Which map?",
-            "description": "Community context for the choice.",
-            "status": "ended",
-            "ends_at": "2026-01-02T00:00:00+00:00",
-            "ended_at": "2026-01-01T00:00:00+00:00",
-        }
-        result = poll_embed(poll, ["Island", "Ragnarok"], {0: 2, 1: 1})
-        self.assertEqual(result.title, "📊 Which map?")
-        self.assertTrue(result.description.startswith("Community context for the choice."))
-        self.assertIn("Voting has ended", result.description)
-        self.assertEqual(result.fields[2].name, "🗳️ Total votes")
-        self.assertEqual(result.fields[2].value, "**3**")
-        self.assertEqual(result.fields[3].name, "🕒 Closed at")
-        self.assertEqual(result.fields[3].value, "<t:1767225600:R>")
-        self.assertIn("Poll ID: POLL1234", result.footer.text)
-        self.assertNotIn("Change vote anytime", result.footer.text)
-
-    def test_poll_vote_view_has_a_persistent_per_poll_component_id(self):
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            view = PollVoteView(database, "POLL1234", ["Yes", "No"])
-            self.assertIsNone(view.timeout)
-            selectors = [item for item in view.children if isinstance(item, discord.ui.Select)]
-            self.assertEqual(len(selectors), 1)
-            self.assertEqual(selectors[0].custom_id, "spinback:poll:POLL1234:vote")
 
     def test_extra_ticket_roles_enforce_the_ten_role_limit(self):
         with tempfile.TemporaryDirectory() as directory:

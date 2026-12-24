@@ -32,6 +32,7 @@ class CommunityCase(TicketCase):
             rce=SimpleNamespace(configured=False),
             user=self.server.me,
             views=[],
+            guilds=[self.server],
             get_guild=lambda guild_id: self.server if guild_id == 1 else None,
         )
         self.bot.add_view = self.bot.views.append

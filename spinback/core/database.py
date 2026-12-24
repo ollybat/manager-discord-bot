@@ -15,7 +15,6 @@ from spinback.core.db.constants import (
     PERMISSION_ROLE_FIELDS,
 )
 from spinback.core.db.giveaways import GiveawaysMixin
-from spinback.core.db.polls import PollsMixin
 from spinback.core.db.rules import RulesMixin
 from spinback.core.db.staff_roles import StaffRolesMixin
 from spinback.core.db.suggestions import SuggestionsMixin
@@ -39,7 +38,6 @@ class Database(
     TicketsMixin,
     StaffRolesMixin,
     AIMixin,
-    PollsMixin,
     GiveawaysMixin,
     WipesMixin,
     RulesMixin,
