@@ -24,10 +24,6 @@ from spinback.community import start as community
 from spinback.community.giveaways import GiveawayEntryView, GiveawayService
 from spinback.community.polls import PollService, PollVoteView
 from spinback.community.rules import RulesService
-from spinback.community.suggestions import (
-    SuggestionService,
-    SuggestionVoteView,
-)
 from spinback.community.wipes import WipeService, announce_for_guilds
 from spinback.core import snapshots
 from spinback.core.bucket import Bucket
@@ -80,7 +76,6 @@ class SpinBackBot(commands.Bot):
         self.polls = PollService(self.database)
         self.giveaways = GiveawayService(self.database)
         self.wipes = WipeService(self.database)
-        self.suggestions = SuggestionService(self.database)
         self.rules = RulesService(self.database)
         self.rce = RceLink()
         self.assistant = TicketAssistant(self.database, rules_text=self.rules.text, rce=self.rce)
@@ -175,10 +170,6 @@ class SpinBackBot(commands.Bot):
         for giveaway in database.open_giveaways_all():
             self.add_persistent_view(
                 lambda giveaway=giveaway: GiveawayEntryView(self.giveaways, giveaway["giveaway_id"])
-            )
-        for row in database.published_suggestions_all():
-            self.add_persistent_view(
-                lambda row=row: SuggestionVoteView(self.suggestions, row["suggestion_id"])
             )
 
     async def setup_hook(self):

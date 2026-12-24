@@ -132,6 +132,14 @@ class Database(
             db.execute(
                 """CREATE TABLE IF NOT EXISTS guild_rules (guild_id INTEGER NOT NULL, section TEXT NOT NULL, body TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (guild_id, section))"""
             )
+            existing = {r[1] for r in db.execute("PRAGMA table_info(suggestions)")}
+            for n, d in {
+                "answer": "TEXT NOT NULL DEFAULT ''",
+                "answered_by": "INTEGER",
+                "look": "TEXT NOT NULL DEFAULT ''",
+            }.items():
+                if n not in existing:
+                    db.execute(f"ALTER TABLE suggestions ADD COLUMN {n} {d}")
             existing = {r[1] for r in db.execute("PRAGMA table_info(tickets)")}
             for n, d in {
                 "claimed_by": "INTEGER",

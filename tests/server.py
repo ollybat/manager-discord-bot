@@ -133,6 +133,7 @@ def _message(content: Any, more: dict, author: Any, channel: Any, **extra: Any) 
         sent={**({"content": content} if content else {}), **more},
         view=view,
         deleted=False,
+        threads=[],
         **extra,
     )
 
@@ -154,7 +155,10 @@ def _message(content: Any, more: dict, author: Any, channel: Any, **extra: Any) 
         if channel is not None and message in getattr(channel, "messages", ()):
             channel.messages.remove(message)
 
-    message.edit, message.delete = edit, delete
+    async def create_thread(*, name: str, **_more: Any) -> None:
+        message.threads.append(name)
+
+    message.edit, message.delete, message.create_thread = edit, delete, create_thread
     return message
 
 

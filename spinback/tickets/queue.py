@@ -49,20 +49,6 @@ class OpenTickets(Panel):
             f"{_mark(row)} <#{row['channel_id']}>: {f'<@{holder}>' if holder else '**nobody yet**'}, {state}"
         )
 
-    def _look(self, name: str, label: str) -> kit.Button:
-        async def pressed(interaction: Any) -> None:
-            self.filter, self.number = name, 0
-            await self.show(interaction)
-
-        return kit.button(label, pressed, style="blue" if self.filter == name else "grey")
-
-    def _turn(self, label: str, step: int, off: bool) -> kit.Button:
-        async def pressed(interaction: Any) -> None:
-            self.number += step
-            await self.show(interaction)
-
-        return kit.button(label, pressed, off=off, emoji="◀️" if step < 0 else "▶️")
-
     def home(self) -> kit.Card:
         rows = sort_open_queue(self.service.db.open_tickets(self.guild.id))
         free = [row for row in rows if not row["claimed_by"]]
@@ -72,9 +58,7 @@ class OpenTickets(Panel):
             "free": free,
             "mine": [row for row in rows if row["claimed_by"] == self.member.id],
         }[self.filter]
-        pages = max(1, -(-len(shown) // PAGE))
-        self.number = min(self.number, pages - 1)
-        here = shown[self.number * PAGE : (self.number + 1) * PAGE]
+        here, turning = self.paged(shown, PAGE)
         about = f"**{len(rows)} open.**"
         if free:
             about += f" Nobody has {'it' if len(rows) == 1 else f'{len(free)} of them'} yet."
@@ -91,22 +75,8 @@ class OpenTickets(Panel):
             kit.divider(),
             "\n".join(map(self.line, here)) or nothing[self.filter],
             kit.divider(),
-            kit.row(
-                self._look("all", "All"),
-                self._look("free", "Nobody has them"),
-                self._look("mine", "Mine"),
-            )
-            if rows
-            else None,
-            [
-                kit.row(
-                    self._turn("Previous", -1, self.number == 0),
-                    self._turn("Next", 1, self.number == pages - 1),
-                ),
-                f"-# Page {self.number + 1} of {pages}",
-            ]
-            if pages > 1
-            else None,
+            self.tabs("filter", all="All", free="Nobody has them", mine="Mine") if rows else None,
+            *turning,
         )
 
 

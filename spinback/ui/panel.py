@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 import discord
@@ -31,6 +31,9 @@ Press = Callable[..., Awaitable[None]]
 
 class Panel:
     """Starts on `home`. Show it with `await panel.show(interaction)`, as the answer to a command or a press."""
+
+    number = 0
+    """The page of a long list, counted from 0."""
 
     def __init__(self) -> None:
         self.page: Page = self.home
@@ -125,6 +128,43 @@ class Panel:
             await self.show(interaction, page)
 
         return pressed
+
+    # ---------------------------------------------------------------- lists
+
+    def tabs(self, field: str, **labels: str) -> discord.ui.ActionRow:
+        """Buttons that switch what a page shows: `self.<field>` becomes the pressed one's name. The present one is
+        blue."""
+
+        def tab(name: str, label: str) -> kit.Button:
+            async def pressed(interaction: Any) -> None:
+                setattr(self, field, name)
+                self.number = 0
+                await self.show(interaction)
+
+            return kit.button(label, pressed, style="blue" if getattr(self, field) == name else "grey")
+
+        return kit.row(*(tab(name, label) for name, label in labels.items()))
+
+    def paged(self, things: Sequence[Any], size: int) -> tuple[Sequence[Any], list[Any]]:
+        """What of a long list is on the present page, and the buttons to turn it; none when everything fits."""
+        pages = max(1, -(-len(things) // size))
+        self.number = max(0, min(self.number, pages - 1))
+        if pages == 1:
+            return things, []
+
+        def turn(label: str, step: int, off: bool) -> kit.Button:
+            async def pressed(interaction: Any) -> None:
+                self.number += step
+                await self.show(interaction)
+
+            return kit.button(label, pressed, off=off, emoji="◀️" if step < 0 else "▶️")
+
+        return things[self.number * size : (self.number + 1) * size], [
+            kit.row(turn("Previous", -1, self.number == 0), turn("Next", 1, self.number == pages - 1)),
+            f"-# Page {self.number + 1} of {pages}",
+        ]
+
+    # ---------------------------------------------------------------- the way back
 
     def back(self, page: Page | None = None) -> discord.ui.ActionRow:
         return kit.row(self.back_button(page))

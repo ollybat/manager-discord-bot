@@ -27,6 +27,7 @@ NAMES = {
     "bounty": "the bounty board",
     "clanoffers": "the clan offers",
     "rules": "the rules panel",
+    "ideas": "the suggestions panel",
 }
 
 

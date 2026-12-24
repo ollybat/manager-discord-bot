@@ -11,6 +11,7 @@ from discord import app_commands
 
 from spinback.client import bot
 from spinback.commands.access import admin, is_admin, staff
+from spinback.community import suggestions
 from spinback.community.account import show_account
 from spinback.community.bounties import Bounties
 from spinback.community.clan_offers import OfferPages
@@ -18,12 +19,7 @@ from spinback.community.giveaways import register_giveaway_commands
 from spinback.community.links import LinkPanels
 from spinback.community.rules import RulesPages
 from spinback.community.rules import panel as rules_panel
-from spinback.community.suggestions import (
-    SuggestionModal,
-    suggestion_line,
-)
 from spinback.ui import kit
-from spinback.ui.embeds import embed
 
 giveaway_group = app_commands.Group(name="giveaway", description="Run giveaways")
 bot.tree.add_command(giveaway_group)
@@ -155,69 +151,32 @@ async def account_command(i: discord.Interaction):
     await show_account(i, bot)
 
 
-# --- Suggestions and reimbursement -------------------------------------------
-suggestion_group = app_commands.Group(name="suggestion", description="Share and vote on ideas")
+# --- Suggestions -------------------------------------------------------------
+suggestion_group = app_commands.Group(
+    name="suggestion", description="Ideas for the server that everyone can vote on", guild_only=True
+)
 bot.tree.add_command(suggestion_group)
 
 
-@suggestion_group.command(name="send", description="Suggest an idea for the server to vote on")
-@app_commands.guild_only()
-@app_commands.checks.cooldown(3, 600.0, key=lambda i: (i.guild_id, i.user.id))
+@suggestion_group.command(
+    name="send", description="Suggest something for the server. Everyone can vote on it"
+)
+@app_commands.checks.cooldown(5, 60.0, key=lambda i: (i.guild_id, i.user.id))
 async def suggestion_send(i: discord.Interaction):
-    """Open the suggestion form; the result is posted for public voting."""
-    await i.response.send_modal(SuggestionModal(bot.suggestions))
+    await suggestions.start(i, bot)
 
 
-@suggestion_group.command(name="list", description="Show the newest suggestions and votes")
-@app_commands.default_permissions(manage_messages=True)
-@app_commands.guild_only()
-@app_commands.checks.cooldown(4, 60.0, key=lambda i: (i.guild_id, i.user.id))
+@suggestion_group.command(name="list", description="Every idea with its votes, and answering them")
+@staff()
 async def suggestion_list(i: discord.Interaction):
-    if not i.guild:
-        return await i.response.send_message("💡 Suggestions only exist inside a server.", ephemeral=True)
-    rows = bot.suggestions.listing(i.guild.id, limit=10)
-    if not rows:
-        return await i.response.send_message(
-            "💡 No suggestions yet. Use /suggestion send to add the first one.", ephemeral=True
-        )
-    counts = bot.database.suggestion_votes_many([row["suggestion_id"] for row in rows])
-    panel = embed(
-        f"💡 Suggestions — {i.guild.name}",
-        f"The **{len(rows)}** newest ideas, newest first, with the votes they have collected.",
-    )
-    blocks = [suggestion_line(row, counts[row["suggestion_id"]]) for row in rows]
-    fields: list[str] = []
-    current = ""
-    for item in blocks:
-        if current and len(current) + len(item) + 2 > 1000:
-            fields.append(current)
-            current = ""
-        current = f"{current}\n\n{item}".strip() if current else item
-    if current:
-        fields.append(current)
-    for index, value in enumerate(fields):
-        panel.add_field(
-            name="Newest first" if index == 0 else f"More suggestions ({index + 1})",
-            value=value[:1024],
-            inline=False,
-        )
-    panel.set_footer(text="Vote on a suggestion in the channel where it was posted")
-    await i.response.send_message(embed=panel)
+    await suggestions.Ideas(bot, i.guild, manages=is_admin(i)).show(i)
 
 
-@suggestion_group.command(name="config", description="Choose the suggestions channel")
-@app_commands.default_permissions(manage_guild=True)
+@suggestion_group.command(name="config", description="Where ideas go, and whether each gets a thread")
 @admin()
-@app_commands.guild_only()
-@app_commands.describe(channel="Text channel where new suggestions should be posted for voting")
-async def suggestion_config(i: discord.Interaction, channel: discord.TextChannel):
-    await i.response.defer(ephemeral=True)
-    bot.database.upsert_config(i.guild.id, suggestion_channel=channel.id)
-    await i.followup.send(
-        f"✅ Suggestions will be posted in {channel.mention}. Members submit them with the suggestion send "
-        "command and everyone can vote with the buttons on each post.",
-        ephemeral=True,
-    )
+async def suggestion_config(i: discord.Interaction):
+    pages = suggestions.Ideas(bot, i.guild, manages=True)
+    await pages.show(i, pages.settings)
 
 
 # --- The rules ---------------------------------------------------------------

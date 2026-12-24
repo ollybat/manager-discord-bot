@@ -11,7 +11,7 @@ from datetime import timedelta
 from typing import Any
 
 from spinback.brand.identity import RULES_SECTIONS, WEBSITE_URL
-from spinback.community import account, rules
+from spinback.community import account, rules, suggestions
 from spinback.core import rce
 from spinback.core.rce import GameServer, PlayerProfile
 from spinback.core.utils import utcnow
@@ -88,6 +88,11 @@ class PlayerHub(Panel):
             ]
         *names, last = (name for _key, name, _icon, _about in RULES_SECTIONS)
         rows.append(("📜 Rules", f"{', '.join(names)} and {last}", "Read", self.rules))
+
+        async def suggest(interaction: Any) -> None:
+            await suggestions.start(interaction, self.bot)
+
+        ideas = suggestions.channel_of(self.bot, self.guild)
         return self.card(
             "## 🧭 Player hub",
             kit.section(
@@ -96,6 +101,9 @@ class PlayerHub(Panel):
             ),
             kit.divider(),
             [kit.setting(name, now, kit.button(label, self.go(page))) for name, now, label, page in rows],
+            kit.setting("💡 Suggestions", f"Vote on ideas in <#{ideas.id}>", kit.button("Suggest", suggest))
+            if ideas
+            else None,
             kit.divider(),
             kit.row(
                 kit.link("Website", WEBSITE_URL, "🌐"),
