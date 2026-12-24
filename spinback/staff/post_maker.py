@@ -57,7 +57,7 @@ class Post:
         return [discord.File(io.BytesIO(self.data), filename=self.picture)] if self.data else []
 
     def card(self) -> kit.Card:
-        return kit.Card(*self.parts(), timeout=None, signed=False)
+        return kit.Card(*self.parts(), timeout=None)
 
 
 def ensure_table(database: Any) -> None:

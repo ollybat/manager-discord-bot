@@ -210,6 +210,6 @@ async def _to_the_log(bot: Any, guild: Any) -> None:
     row = rows[0]
     head, *why = line({**dict(row), "actor_id": None}, named=True).split("\n", 1)
     await channel.send(
-        view=kit.Card(head, *why, f"By <@{row['actor_id']}>", signed=False),
+        view=kit.Card(head, *why, f"By <@{row['actor_id']}>"),
         allowed_mentions=discord.AllowedMentions.none(),
     )

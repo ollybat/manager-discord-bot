@@ -15,6 +15,7 @@ change. It's the same look as the RCE bot's, whose `docs/LOOK.md` has the banner
 - **A setting is a row** with the button that changes it beside it.
 - **What just happened stands on top:** `kit.done("Saved")` or `kit.problem("Not saved", "Why, and what to do")`.
 - **What can't be taken back asks first.**
+- **Every card ends the same:** a line across it, the moving SpinBack logo and ***Powered by SpinBack***. `Card` adds it.
 - **Small print is rare.** `-# ` is for side notes, never for what somebody has to know.
 
 ## A private panel

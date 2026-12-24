@@ -144,7 +144,6 @@ def card(bot: Any, guild: Any, row: Any) -> kit.Card:
         ),
         colour=state.colour if state else BLUE,
         timeout=None,
-        signed=False,
     )
 
 

@@ -66,7 +66,7 @@ class AnswerTests(AnswerCase):
         words = cards.words(message.view)
         self.assertIn("🤖 **AI helper**\nTry a wired connection.", words)
         self.assertEqual(cards.labels(message.view), ["That fixed it", "Get staff"])
-        self.assertNotIn("Powered by", words)
+        self.assertTrue(words.endswith("***Powered by SpinBack***"), "like every card")
         self.assertEqual(message.sent["allowed_mentions"].to_dict(), {"parse": []})
 
     async def test_only_the_first_one_says_that_an_ai_wrote_it(self):

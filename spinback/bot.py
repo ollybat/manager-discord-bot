@@ -245,7 +245,6 @@ async def _anti_link_log(message, config, links, strikes: int, timed_out: int) -
         + (f"\n**Time-out:** {kit.lasting(timed_out)}" if timed_out else ""),
         text or None,
         f"-# {kit.escape(kit.clip(', '.join(links), 500))}",
-        signed=False,
     )
     try:
         await log_channel.send(view=card, allowed_mentions=discord.AllowedMentions.none())

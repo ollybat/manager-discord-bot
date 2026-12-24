@@ -17,7 +17,6 @@ from spinback.brand.identity import (
     RULES_DEFAULTS,
     RULES_EMBLEM_NAMES,
     RULES_EMOJI_NAMES,
-    RULES_FOOTER,
     RULES_INTRO,
     RULES_SECTIONS,
     RULES_UPDATES,
@@ -165,12 +164,9 @@ def panel(service: RulesService, guild: Any = None) -> kit.Card:
             kit.setting(f"{name} {icons[key]}", about, kit.button(name, opens(key), id=rules_custom_id(key)))
             for key, name, _usual, about in RULES_SECTIONS
         ],
-        kit.divider(),
-        # The small SpinBack mark sits inside the last line as an emoji, not as a big picture beside it.
-        f"***{icons['emblem']} {RULES_FOOTER}***".replace("*** ", "***", 1),
         colour=SKY,
         timeout=None,
-        signed=False,
+        logo=icons["emblem"],
     )
 
 

@@ -181,8 +181,8 @@ def ticket_card(
 
 
 def note(words: str, *parts: Any, colour: discord.Colour = BLUE, timeout: float | None = kit.STAY) -> Card:
-    """A small card in the chat of a ticket, without the brand under it."""
-    return Card(words, *parts, colour=colour, timeout=timeout, signed=False)
+    """A small card in the chat of a ticket."""
+    return Card(words, *parts, colour=colour, timeout=timeout)
 
 
 def staff_answer(member: Any, words: str, small: str = "") -> Card:

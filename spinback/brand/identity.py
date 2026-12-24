@@ -6,7 +6,6 @@ import os
 
 BRAND_NAME = "SpinBack Manager"
 BRAND_SHORT = "SpinBack"
-BRAND_FOOTER = "Powered by SpinBack"
 
 WEBSITE_URL = (os.getenv("SPINBACK_WEBSITE_URL", "").strip() or "https://spinback.up.railway.app").rstrip("/")
 """The SpinBack website (store, Terms, Privacy); set SPINBACK_WEBSITE_URL in Railway to change it."""
@@ -20,8 +19,6 @@ RULES_INTRO = (
     "They were established to provide the best gaming experience and were created with the aim of "
     "offering you the best competitive server."
 )
-
-RULES_FOOTER = "Powered by SpinBack"
 
 RULES_SECTIONS: tuple[tuple[str, str, str, str], ...] = (
     ("discord", "Discord", "💬", "All Discord related rules."),

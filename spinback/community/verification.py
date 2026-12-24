@@ -117,7 +117,6 @@ async def start(bot: Any, interaction: Any) -> None:
                 "### 🎉 You're in",
                 f"You have <@&{role.id}> now. `/hub` shows your tickets, your account and the game server.",
                 colour=SUCCESS,
-                signed=False,
             ),
         )
 
@@ -127,7 +126,6 @@ async def start(bot: Any, interaction: Any) -> None:
             "### ✅ Two things first",
             "- I've read the rules and I'll stick to them.\n- This is my own account.",
             kit.row(kit.button("I agree", agreed, style="blue", emoji="✅")),
-            signed=False,
         ),
     )
 

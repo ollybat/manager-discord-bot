@@ -326,7 +326,8 @@ def format_knowledge(data: Any) -> str:
             if event.get("prize"):
                 bits.append(f"prize: {event['prize']}")
             lines.append(f"- {event['name']}: " + ", ".join(b for b in bits if b))
-        blocks.append("Clan events (players join on the website's Clan Events page):\n" + "\n".join(lines))
+        how = "players join in Discord with /koth join, /nuketown join, /maze join or /shipment join"
+        blocks.append(f"Clan events ({how}):\n" + "\n".join(lines))
     text = "\n\n".join(blocks)
     return text if len(text) <= KNOWLEDGE_CHARS else text[:KNOWLEDGE_CHARS].rsplit("\n", 1)[0]
 

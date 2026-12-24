@@ -144,7 +144,7 @@ async def prefix_clear(ctx, count: int | None = None, *, reason: str = ""):
         return
 
     async def everything(interaction: discord.Interaction) -> None:
-        await kit.redraw(interaction, kit.Card("⏳ Deleting", signed=False))
+        await kit.redraw(interaction, kit.Card("⏳ Deleting"))
         said = await clear_and_tell(bot.database, ctx.channel, interaction.user, None, why=reason)
         await ctx.channel.send(view=cards.note(said))
 

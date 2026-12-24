@@ -129,7 +129,7 @@ class Panel:
 
         async def pressed(interaction: Any, *values: Any) -> None:
             if busy:
-                await self._draw_card(interaction, Card(f"⏳ {busy}", signed=False))
+                await self._draw_card(interaction, Card(f"⏳ {busy}"))
             page = then
             try:
                 self.flash = await self._in_time(interaction, work(interaction, *values)) or ""

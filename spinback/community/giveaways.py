@@ -155,7 +155,6 @@ def _you_are_in(bot: Any, guild: Any, row: Any, again: bool) -> kit.Card:
         f"### 🎟️ You're in{' already' if again else ''}",
         f"{who} drawn {kit.when(ends(row))}. You get a private message if you win.",
         kit.row(kit.button("Leave", leave)),
-        signed=False,
     )
 
 
@@ -232,7 +231,6 @@ async def _congratulate(bot: Any, guild: Any, row: Any, winners: list[int]) -> N
         kit.row(kit.link("The giveaway", _link(row))),
         colour=SUCCESS,
         timeout=None,
-        signed=False,
     )
     pings = discord.AllowedMentions(
         everyone=False, roles=False, users=[discord.Object(user_id) for user_id in winners]
