@@ -6,7 +6,16 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from spinback.community import account, bounties, clan_offers, links, posted, rules, suggestions
+from spinback.community import (
+    account,
+    bounties,
+    clan_offers,
+    giveaways,
+    links,
+    posted,
+    rules,
+    suggestions,
+)
 from spinback.ui import kit
 
 log = logging.getLogger(__name__)
@@ -31,8 +40,9 @@ def listen(bot: Any) -> None:
     bot.add_view(kit.Card(kit.row(account.account_button()), timeout=None))
     bot.add_view(bounties.card(bot))
     bot.add_view(rules.panel(bot.rules))
-    for card in (*clan_offers.listeners(bot), *suggestions.listeners(bot)):
-        bot.add_view(card)
+    for made in (clan_offers, suggestions, giveaways):
+        for card in made.listeners(bot):
+            bot.add_view(card)
 
 
 async def refresh(bot: Any) -> None:
@@ -48,3 +58,4 @@ async def refresh(bot: Any) -> None:
             except Exception:  # one panel must not stop the others
                 log.exception("Could not draw %s on server %s", posted.NAMES[name], guild_id)
     await suggestions.refresh(bot)
+    await giveaways.refresh(bot)

@@ -1239,23 +1239,12 @@ class CoreTests(unittest.TestCase):
             self.assertEqual([row["poll_id"] for row in database.active_polls(42)], ["POLLNEW"])
 
     def test_identifier_commands_offer_live_autocomplete(self):
-        import asyncio
-        from types import SimpleNamespace
 
         import spinback.bot as bot_module
 
         tree = bot_module.bot.tree
-        giveaway_end = tree.get_command("giveaway").get_command("end")
-        for command, parameter in ((giveaway_end, "giveaway_id"),):
-            self.assertIsNotNone(command._params[parameter].autocomplete, command.name)
         help_command = tree.get_command("help")
         self.assertIsNotNone(help_command._params["command"].autocomplete)
-        self.assertEqual(
-            asyncio.run(
-                giveaway_end._params["giveaway_id"].autocomplete(SimpleNamespace(guild_id=None), "ni")
-            ),
-            [],
-        )
 
     def test_destructive_and_expensive_commands_are_rate_limited(self):
         from spinback.bot import bot as runtime_bot
@@ -1676,8 +1665,9 @@ class CoreTests(unittest.TestCase):
                 created_at="2026-01-01T00:00:00+00:00",
                 ends_at="2026-01-02T00:00:00+00:00",
             )
-            self.assertTrue(database.set_giveaway_message_id("GIVEAWAY1", 55501))
-            self.assertEqual(len(database.active_giveaways(42)), 1)
+            self.assertEqual(database.giveaways_of(42), [], "it isn't up yet")
+            database.change_giveaway("GIVEAWAY1", message_id=55501)
+            self.assertEqual(len(database.giveaways_of(42)), 1)
             self.assertEqual(
                 database.enter_giveaway(42, "GIVEAWAY1", 7002, "2026-01-01T01:00:00+00:00"), "entered"
             )
@@ -1703,59 +1693,7 @@ class CoreTests(unittest.TestCase):
             )
             self.assertEqual(state, "already_ended")
             self.assertEqual(winners_again, winners)
-            self.assertEqual(database.active_giveaways(42), [])
-
-    def test_giveaway_commands_are_registered_from_their_module(self):
-        for name, group, expected in (
-            ("community/giveaways.py", "giveaway_group", {"config", "end", "list"}),
-        ):
-            path = ROOT / "spinback" / name
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            registered = set()
-            for node in ast.walk(tree):
-                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                for decorator in node.decorator_list:
-                    if not _is_command_decorator(decorator):
-                        continue
-                    command_factory = decorator.func
-                    if not (
-                        isinstance(command_factory.value, ast.Name) and command_factory.value.id == group
-                    ):
-                        continue
-                    command_name = next(
-                        (keyword.value.value for keyword in decorator.keywords if keyword.arg == "name"),
-                        None,
-                    )
-                    if command_name:
-                        registered.add(command_name)
-            self.assertEqual(registered, expected, name)
-        source = bot_sources()
-        self.assertNotIn("register_poll_commands(bot", source)  # /poll belongs to the RCE bot now
-        self.assertIn("register_giveaway_commands(bot, giveaway_group", source)
-        self.assertNotIn(
-            "def register_poll_commands",  # open polls still finish; the /poll commands are gone
-            (ROOT / "spinback" / "community" / "polls.py").read_text(encoding="utf-8"),
-        )
-        self.assertIn(
-            "def register_giveaway_commands",
-            (ROOT / "spinback" / "community" / "giveaways.py").read_text(encoding="utf-8"),
-        )
-
-    def test_giveaway_dashboard_exposes_the_expected_controls(self):
-        from spinback.community.giveaways import GiveawayDashboardView, GiveawayEntryView, GiveawayService
-
-        with tempfile.TemporaryDirectory() as directory:
-            database = Database(Path(directory) / "manager.sqlite3")
-            database.migrate()
-            giveaway_service = GiveawayService(database)
-            giveaway_view = GiveawayDashboardView(giveaway_service, 42, 7001)
-            entry_view = GiveawayEntryView(giveaway_service, "GIVEAWAY1")
-        self.assertEqual(
-            {item.label for item in giveaway_view.children}, {"Configure Giveaway", "View Active"}
-        )
-        self.assertIsNone(entry_view.timeout)
-        self.assertEqual(entry_view.children[0].custom_id, "spinback:giveaway:GIVEAWAY1:enter")
+            self.assertEqual(database.open_giveaways_all(), [])
 
     def test_giveaway_commands_are_registered_on_the_runtime_tree(self):
         from spinback.bot import bot as runtime_bot
@@ -1764,7 +1702,7 @@ class CoreTests(unittest.TestCase):
         self.assertIsNotNone(giveaway_group)
         self.assertEqual(
             {command.name for command in giveaway_group.commands},
-            {"config", "end", "list"},
+            {"config", "end", "list", "start"},
         )
 
     def test_commands_the_rce_bot_owns_are_not_duplicated(self):

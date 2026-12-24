@@ -423,6 +423,16 @@ def choice(
     )
 
 
+def pick(
+    label: str, picker: discord.ui.ActionRow, *, needed: bool = True, about: str = ""
+) -> discord.ui.Label:
+    """A member, role or channel to pick in a form: pick("Channel", pick_channel("Where it goes"))."""
+    box = picker.children[0]
+    picker.remove_item(box)
+    box.required = needed
+    return _labelled(label, box, about)
+
+
 def upload(label: str, *, most: int = 1, needed: bool = False, about: str = "") -> discord.ui.Label:
     """A place in a form for pictures, clips and other files."""
     box = discord.ui.FileUpload(required=needed, min_values=1 if needed else 0, max_values=most)

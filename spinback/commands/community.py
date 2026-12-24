@@ -15,18 +15,11 @@ from spinback.community import suggestions
 from spinback.community.account import show_account
 from spinback.community.bounties import Bounties
 from spinback.community.clan_offers import OfferPages
-from spinback.community.giveaways import register_giveaway_commands
+from spinback.community.giveaways import Giveaways
 from spinback.community.links import LinkPanels
 from spinback.community.rules import RulesPages
 from spinback.community.rules import panel as rules_panel
 from spinback.ui import kit
-
-giveaway_group = app_commands.Group(name="giveaway", description="Run giveaways")
-bot.tree.add_command(giveaway_group)
-
-
-register_giveaway_commands(bot, giveaway_group, admin=admin)
-
 
 # --- The links, Gems and store panels ----------------------------------------
 panel_group = app_commands.Group(
@@ -149,6 +142,41 @@ async def offers_schedule(i: discord.Interaction):
 @app_commands.guild_only()
 async def account_command(i: discord.Interaction):
     await show_account(i, bot)
+
+
+# --- Giveaways ---------------------------------------------------------------
+giveaway_group = app_commands.Group(
+    name="giveaway", description="Give something away to whoever presses Enter", guild_only=True
+)
+bot.tree.add_command(giveaway_group)
+
+
+@giveaway_group.command(name="start", description="Start a giveaway: the prize, how long, how many winners")
+@admin()
+async def giveaway_start(i: discord.Interaction):
+    await Giveaways(bot, i.guild).start_form(i)
+
+
+@giveaway_group.command(
+    name="list", description="Every giveaway that runs or ran, and what you can do with it"
+)
+@admin()
+async def giveaway_list(i: discord.Interaction):
+    await Giveaways(bot, i.guild).show(i)
+
+
+@giveaway_group.command(name="end", description="Draw the winners now, or call a giveaway off")
+@admin()
+async def giveaway_end(i: discord.Interaction):
+    pages = Giveaways(bot, i.guild)
+    await pages.show(i, pages.which)
+
+
+@giveaway_group.command(name="config", description="What the winners of a giveaway read")
+@admin()
+async def giveaway_config(i: discord.Interaction):
+    pages = Giveaways(bot, i.guild)
+    await pages.show(i, pages.settings)
 
 
 # --- Suggestions -------------------------------------------------------------

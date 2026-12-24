@@ -20,8 +20,8 @@ from spinback.commands.general import (
     register_commands,
 )
 from spinback.commands.panels import panelize
+from spinback.community import giveaways
 from spinback.community import start as community
-from spinback.community.giveaways import GiveawayEntryView, GiveawayService
 from spinback.community.polls import PollService, PollVoteView
 from spinback.community.rules import RulesService
 from spinback.community.wipes import WipeService, announce_for_guilds
@@ -74,7 +74,6 @@ class SpinBackBot(commands.Bot):
         self.database = Database(settings.database_path)
         self.tickets = TicketService(self.database)
         self.polls = PollService(self.database)
-        self.giveaways = GiveawayService(self.database)
         self.wipes = WipeService(self.database)
         self.rules = RulesService(self.database)
         self.rce = RceLink()
@@ -166,10 +165,6 @@ class SpinBackBot(commands.Bot):
                     options,
                     disabled=poll["status"] != "open",
                 )
-            )
-        for giveaway in database.open_giveaways_all():
-            self.add_persistent_view(
-                lambda giveaway=giveaway: GiveawayEntryView(self.giveaways, giveaway["giveaway_id"])
             )
 
     async def setup_hook(self):
@@ -380,28 +375,8 @@ class SpinBackBot(commands.Bot):
 
     @tasks.loop(minutes=1)
     async def giveaway_expiration_loop(self):
-        """End due giveaways and draw winners once, preserving state across restarts."""
-        now = utcnow().isoformat()
-        try:
-            due_giveaways = self.database.giveaways_due(now)
-        except Exception:
-            log.exception("Could not load giveaways due for ending; retrying next cycle")
-            return
-        for giveaway in due_giveaways:
-            guild = self.get_guild(giveaway["guild_id"])
-            if guild is None:
-                continue
-            try:
-                state, winners, panel_updated = await self.giveaways.finish(
-                    guild,
-                    giveaway["giveaway_id"],
-                    ended_by=0,
-                    force=False,
-                )
-                if state == "ended" and not panel_updated:
-                    log.warning("Giveaway %s ended but its panel could not refresh", giveaway["giveaway_id"])
-            except Exception:
-                log.exception("Giveaway expiration failed for %s", giveaway["giveaway_id"])
+        """Draws the winners of every giveaway whose time is up."""
+        await giveaways.finish_due(self)
 
     @tasks.loop(minutes=1)
     async def poll_expiration_loop(self):

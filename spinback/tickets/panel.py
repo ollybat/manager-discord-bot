@@ -153,6 +153,12 @@ def support_panel(service: Any, guild: Any = None, database: Any = None) -> kit.
     return cards.support_panel(_invite(database, guild), picked)
 
 
+def support_channel(database: Any, guild: Any) -> Any:
+    """Where the support panel is, for a button that leads to a ticket; None without one."""
+    config = database.config(guild.id)
+    return guild.get_channel(config["panel_channel"]) if config and config["panel_channel"] else None
+
+
 async def place(service: Any, guild: Any, channel: Any) -> Any:
     """Posts the support panel in this channel, or changes the one that is there, and remembers it. A panel in another
     channel goes away."""

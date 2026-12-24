@@ -248,6 +248,13 @@ class Database(
                     PRIMARY KEY (giveaway_id, user_id)
                 )
             """)
+            existing = {row[1] for row in db.execute("PRAGMA table_info(giveaways)")}
+            for n, d in {
+                "look": "TEXT NOT NULL DEFAULT ''",
+                "passed_json": "TEXT NOT NULL DEFAULT '[]'",
+            }.items():
+                if n not in existing:
+                    db.execute(f"ALTER TABLE giveaways ADD COLUMN {n} {d}")
             db.execute("CREATE INDEX IF NOT EXISTS idx_giveaways_guild_status ON giveaways(guild_id, status)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_giveaways_due ON giveaways(status, ends_at)")
             db.execute(

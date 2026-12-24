@@ -17,6 +17,7 @@ from spinback.brand.theme import BLUE, MUTED, SUCCESS
 from spinback.community import posted
 from spinback.core import background, rce
 from spinback.core.utils import staff_member, utcnow
+from spinback.tickets.panel import support_channel
 from spinback.ui import kit, posting
 from spinback.ui.kit import Refused
 
@@ -490,8 +491,7 @@ async def _tell_player(bot: Any, guild: Any, row: Any, state: str, words: str) -
         "no": "❌ Your clan offer was turned down",
         "waiting": "💬 Staff wrote about your clan offer",
     }[state]
-    config = bot.database.config(guild.id)
-    support = guild.get_channel(config["panel_channel"]) if config and config["panel_channel"] else None
+    support = support_channel(bot.database, guild)
     ask_again = "Your clan can ask again while the offers are open." if state == "no" else None
     news = kit.Card(
         f"### {heading}",

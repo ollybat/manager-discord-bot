@@ -106,9 +106,10 @@ SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "📊 Polls, giveaways and messages",
         (
-            "giveaway config",
+            "giveaway start",
             "giveaway list",
             "giveaway end",
+            "giveaway config",
             "embed",
             "embed-edit",
         ),
@@ -222,6 +223,7 @@ COMMAND_ACCESS: dict[str, str] = {
     "roles setchannel": ADMIN,
     "welcomer preview": ADMIN,
     "welcomer test": ADMIN,
+    "giveaway start": ADMIN,
     "giveaway config": ADMIN,
     "giveaway list": ADMIN,
     "giveaway end": ADMIN,
