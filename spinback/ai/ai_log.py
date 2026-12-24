@@ -17,6 +17,7 @@ import discord
 from spinback.brand.theme import CYAN, ICE, NAVY, SKY, STEEL
 from spinback.core.reading import said
 from spinback.core.utils import staff_member
+from spinback.staff.channels import staff_only
 from spinback.tickets import saved_replies
 from spinback.ui import kit
 from spinback.ui.kit import Refused
@@ -177,25 +178,6 @@ def teach_form(database: Any, question: str, message: Any = None) -> kit.Form:
 # ---------------------------------------------------------------- the channel
 
 
-def private_overwrites(guild: Any, database: Any) -> dict[Any, discord.PermissionOverwrite]:
-    """Nobody but the bot and the staff roles (from /setup roles) can read it."""
-    overwrites: dict[Any, discord.PermissionOverwrite] = {
-        guild.default_role: discord.PermissionOverwrite(view_channel=False),
-        guild.me: discord.PermissionOverwrite(
-            view_channel=True, send_messages=True, embed_links=True, read_message_history=True
-        ),
-    }
-    try:
-        role_ids = list(database.configured_permission_role_ids(guild.id))
-    except Exception:
-        role_ids = []
-    for role_id in role_ids:
-        role = guild.get_role(int(role_id))
-        if role is not None:
-            overwrites[role] = discord.PermissionOverwrite(view_channel=True, read_message_history=True)
-    return overwrites
-
-
 async def ensure_channel(guild: Any, database: Any, actor_id: int = 0) -> Any:
     """The AI log's channel: the saved one, else the one that is called #spinback-ai-logs, else a new private one
     beside the ticket log. None when the bot may not make one."""
@@ -211,7 +193,7 @@ async def ensure_channel(guild: Any, database: Any, actor_id: int = 0) -> Any:
                 CHANNEL_NAME,
                 category=getattr(logs, "category", None),
                 topic=CHANNEL_TOPIC,
-                overwrites=private_overwrites(guild, database),
+                overwrites=staff_only(guild, database),
                 reason="The log of the AI helper (/ai setup)",
             )
         except discord.DiscordException:

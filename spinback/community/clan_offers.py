@@ -17,6 +17,7 @@ from spinback.brand.theme import BLUE, MUTED, SUCCESS
 from spinback.community import posted
 from spinback.core import background, rce
 from spinback.core.utils import staff_member, utcnow
+from spinback.staff import channels as staff_channels
 from spinback.tickets.panel import support_channel
 from spinback.ui import kit, posting
 from spinback.ui.kit import Refused
@@ -682,8 +683,7 @@ class OfferPages(posted.PostedPages):
 
     async def _staff_channel(self, _interaction: Any, channels: list[Any]) -> str:
         channel = self.guild.get_channel(channels[0].id)
-        if channel.permissions_for(self.guild.default_role).view_channel:
-            raise Refused(f"Everybody can read #{channel.name}", "Pick a channel that only staff can see.")
+        staff_channels.must_be_private(self.guild, channel)
         self.keep("clanoffers", staff_channel=channel.id)
         return kit.done("Saved", f"New requests go to <#{channel.id}>.")
 

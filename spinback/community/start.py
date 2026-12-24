@@ -13,6 +13,7 @@ from spinback.community import (
     giveaways,
     links,
     posted,
+    role_list,
     rules,
     suggestions,
     verification,
@@ -30,6 +31,7 @@ DRAWN = {
     "rules": lambda bot, guild: rules.panel(bot.rules, guild),
     "ideas": lambda bot, _guild: suggestions.invite(bot),
     "verify": verification.panel,
+    "roles": role_list.card,
 }
 """How each panel looks now on a server."""
 

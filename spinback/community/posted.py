@@ -29,6 +29,7 @@ NAMES = {
     "rules": "the rules panel",
     "ideas": "the suggestions panel",
     "verify": "the verification panel",
+    "roles": "the role list",
 }
 
 

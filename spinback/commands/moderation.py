@@ -13,110 +13,20 @@ from spinback.brand.theme import DANGER
 from spinback.client import bot
 from spinback.commands.access import admin, staff
 from spinback.core.utils import (
-    anti_link_config_updates,
-    anti_link_list_updates,
     is_http_url,
-    safe_json_list,
 )
+from spinback.staff.link_guard import LinkGuard
 from spinback.staff.stats import moderation_history_lines
 from spinback.ui.embeds import embed
 
 log = logging.getLogger("spinback-manager")
 
 
-@bot.tree.command(name="anti-links", description="Block outside links and invites")
-@app_commands.default_permissions(manage_guild=True)
+@bot.tree.command(name="anti-links", description="Block links to other websites and Discord invites")
 @app_commands.guild_only()
 @admin()
-@app_commands.describe(
-    enabled="Enable or disable protection; omit to keep the current value",
-    action="Action to take; omit to keep the current value",
-    log_channel="Optional moderation log channel; omit to keep the current value",
-    clear_log_channel="Clear the configured moderation log channel",
-    allow_site="A website members may post, like youtube.com (its subdomains too)",
-    block_site="Take a website off the allowed list",
-    bypass_role="A role that may post any link; pick it again to take it off",
-    repeat_timeout="Minutes to time out anyone who posts 3 links in 10 minutes (0 turns it off)",
-)
-@app_commands.choices(
-    action=[
-        app_commands.Choice(name="Delete", value="delete"),
-        app_commands.Choice(name="Delete and warn", value="delete_warn"),
-        app_commands.Choice(name="Delete and log", value="delete_log"),
-    ]
-)
-async def anti_links(
-    i: discord.Interaction,
-    enabled: bool | None = None,
-    action: app_commands.Choice[str] | None = None,
-    log_channel: discord.TextChannel | None = None,
-    clear_log_channel: bool = False,
-    allow_site: app_commands.Range[str, 1, 100] | None = None,
-    block_site: app_commands.Range[str, 1, 100] | None = None,
-    bypass_role: discord.Role | None = None,
-    repeat_timeout: app_commands.Range[int, 0, 1440] | None = None,
-):
-    await i.response.defer(ephemeral=True)
-    if not i.guild:
-        return await i.followup.send("❌ Use this command inside a server.", ephemeral=True)
-    try:
-        updates = anti_link_config_updates(
-            enabled,
-            action.value if action else None,
-            log_channel.id if log_channel else None,
-            clear_log_channel=clear_log_channel,
-            timeout_minutes=repeat_timeout,
-        )
-        list_updates, notes = anti_link_list_updates(
-            bot.database.config(i.guild.id),
-            allow_domain=allow_site,
-            unallow_domain=block_site,
-            bypass_role_id=bypass_role.id if bypass_role else None,
-        )
-    except ValueError as error:
-        return await i.followup.send(f"❌ {error}", ephemeral=True)
-    updates.update(list_updates)
-    if updates:
-        bot.database.upsert_config(i.guild.id, **updates)
-    config = bot.database.config(i.guild.id)
-    sites = safe_json_list(config["anti_links_whitelist_domains"] if config else "[]", str)
-    roles = safe_json_list(config["anti_links_bypass_roles"] if config else "[]", int)
-    me = i.guild.me
-    can_delete = bool(me and me.guild_permissions.manage_messages)
-    timeout_minutes = int(config["anti_links_timeout_minutes"] or 0) if config else 0
-    can_timeout = bool(me and me.guild_permissions.moderate_members)
-    active = bool(config and config["anti_links_enabled"])
-    mode = config["anti_links_action"] if config else "delete_warn"
-    channel_id = config["anti_links_log_channel"] if config else None
-    log_text = f"<#{channel_id}>" if channel_id else "not configured"
-    await i.followup.send(
-        embed=embed(
-            "🛡️ Anti-links settings",
-            f"Protection: {'enabled' if active else 'disabled'}\nAction: {mode}\nLog channel: {log_text}"
-            + f"\nAllowed sites: {', '.join(f'`{d}`' for d in sites) or 'none'}"
-            + f"\nRoles that can post links: {' '.join(f'<@&{r}>' for r in roles) or 'staff only'}"
-            + f"\nRepeat timeout: {f'{timeout_minutes} min after 3 links in 10 min' if timeout_minutes else 'off'}"
-            + ("\n" + "".join(f"\n• {note}" for note in notes) if notes else "")
-            + (
-                ""
-                if can_delete
-                else "\n\n⚠️ I don't have **Manage Messages**, so I can't delete links. Give my role that permission."
-            )
-            + (
-                "\n⚠️ I don't have **Moderate Members**, so the repeat timeout can't work. Give my role that permission."
-                if timeout_minutes and not can_timeout
-                else ""
-            )
-            + (
-                "\n\n✅ Supplied settings were saved; omitted settings were left unchanged."
-                if updates
-                else "\n\nNo changes requested; showing current settings."
-            )
-            + "\n\n-# Staff are never checked: the owner, admins and anyone with Manage Messages can post links,"
-            " so test it with a normal member account. The bot needs Manage Messages to delete links.",
-        ),
-        ephemeral=True,
-    )
+async def anti_links(i: discord.Interaction):
+    await LinkGuard(bot, i.guild).show(i)
 
 
 @bot.tree.command(name="report", description="Report a member to staff privately")

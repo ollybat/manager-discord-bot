@@ -8,11 +8,12 @@ import discord
 from discord import app_commands
 
 from spinback.brand import logo
-from spinback.brand.identity import BRAND_NAME, BRAND_SHORT
+from spinback.brand.identity import BRAND_SHORT
 from spinback.brand.theme import BLUE
 from spinback.client import bot, settings
 from spinback.commands.access import _dashboard_access, admin, server_owner_only
 from spinback.community import welcomer
+from spinback.community.role_list import RoleList
 from spinback.community.verification import VerifyPages
 from spinback.community.welcomer import WelcomePages
 from spinback.tickets import panel
@@ -222,32 +223,14 @@ async def verifypanel(i: discord.Interaction):
     await VerifyPages(bot, i.guild).show(i)
 
 
-roles_group = app_commands.Group(name="roles", description="Post the role directory")
+roles_group = app_commands.Group(name="roles", description="The list of roles for everyone")
 bot.tree.add_command(roles_group)
 
 
-@roles_group.command(name="setchannel", description="Post the role directory in a channel")
-@app_commands.default_permissions(manage_guild=True)
-@app_commands.guild_only()
+@roles_group.command(name="setchannel", description="Post the list of roles in a channel")
 @admin()
-@app_commands.describe(channel="Text channel where the role directory should be posted")
-async def roles_setchannel(i: discord.Interaction, channel: discord.TextChannel):
-    roles = [role for role in i.guild.roles if not role.is_default()]
-    roles.sort(key=lambda role: role.position, reverse=True)
-    lines = [f"{role.mention} — {len(role.members)} members" for role in roles]
-    description = "\n".join(lines)[:4000] if lines else "No custom roles found."
-    e = embed(
-        f"💙 {BRAND_SHORT} • Server role directory",
-        "✨ All custom server roles, arranged from highest to lowest.\n\n" + description,
-        BLUE,
-    )
-    e.set_footer(text=f"{len(roles)} custom roles • {BRAND_NAME}")
-    await i.response.defer(ephemeral=True)
-    try:
-        await channel.send(embed=e)
-    except discord.Forbidden:
-        return await i.followup.send("❌ I cannot post in that channel.", ephemeral=True)
-    await i.followup.send(f"✅ Role directory posted in {channel.mention}.", ephemeral=True)
+async def roles_setchannel(i: discord.Interaction):
+    await RoleList(bot, i.guild).show(i)
 
 
 @setup_group.command(name="tickets", description="Set up ticket channels and post the support panel")
