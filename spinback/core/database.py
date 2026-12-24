@@ -1,4 +1,4 @@
-"""The SQLite database: schema and migrations, tickets, configs, polls, giveaways, audit records and backups."""
+"""The SQLite database: schema and migrations, tickets, settings, giveaways, audit records and backups."""
 
 from __future__ import annotations
 

@@ -1,1 +1,1 @@
-"""Slash and ! commands, the /help catalog, and the panels every command opens."""
+"""Slash and ! commands. Each opens the right page of a panel; the panels live beside what they are about."""

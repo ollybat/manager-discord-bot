@@ -264,7 +264,7 @@ class StaffTests(GiveawayCase):
         press = await cards.press((await self.use(commands.giveaway_list)).card, "Open", self.by_owner())
         press = await cards.press(press.card, "Call it off", self.by_owner())
         press = await cards.press(press.card, "Call it off", self.by_owner())
-        self.assertIn("✅ **Called off** Nobody won.", press.words())
+        self.assertIn("✅ **Called off**. Nobody won.", press.words())
         self.assertEqual(self.row(giveaway)["status"], "cancelled")
         self.assertIn("This giveaway was called off.", self.news.words())
         self.assertEqual(cards.labels(self.news.messages[0].view), [])

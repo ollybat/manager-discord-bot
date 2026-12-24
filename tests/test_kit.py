@@ -14,6 +14,12 @@ from spinback.ui import kit
 
 
 class CardTests(unittest.IsolatedAsyncioTestCase):
+    def test_a_sentence_after_the_title_starts_behind_a_full_stop(self):
+        self.assertEqual(kit.done("Saved", "Players see it now."), "✅ **Saved**. Players see it now.")
+        self.assertEqual(kit.done("Posted", "in <#5>"), "✅ **Posted** in <#5>")
+        self.assertEqual(kit.done("Saved"), "✅ **Saved**")
+        self.assertEqual(kit.problem("Not yet!", "Pick a role."), "⚠️ **Not yet!** Pick a role.")
+
     def test_a_card_is_one_box_with_the_brand_line_last(self):
         card = kit.Card("## Heading", None, ["One", ["Two", None]], kit.divider(), kit.row(None))
         (box,) = card.to_components()

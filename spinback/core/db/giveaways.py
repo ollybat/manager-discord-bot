@@ -34,7 +34,7 @@ class GiveawaysMixin:
             raise ValueError("Giveaways must have between 1 and 50 winners.")
         reward_type = reward_type.strip()
         if not reward_type or len(reward_type) > 200:
-            raise ValueError("Reward type must contain 1–200 characters.")
+            raise ValueError("Reward type must contain 1 to 200 characters.")
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:

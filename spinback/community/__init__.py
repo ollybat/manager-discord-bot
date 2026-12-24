@@ -1,1 +1,1 @@
-"""Community features: the bounty and clan boards, giveaways, polls, suggestions, welcomes, wipes and rules."""
+"""For players: the hub, giveaways, ideas, the bounty board, clan offers, links, the welcome card, verification and rules."""

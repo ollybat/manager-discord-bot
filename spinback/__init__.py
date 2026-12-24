@@ -1,15 +1,16 @@
 """SpinBack Manager: the Discord ticket bot for the SpinBack Rust Console server.
 
 Where things live:
-    bot.py       start-up, events and background loops; registers every command
-    commands/    slash and ! commands, the /help catalog and the panels commands open
+    bot.py       start-up and events; loads every command
+    client.py    the bot itself: settings, start-up and the background loops
+    commands/    slash and ! commands, each opens a page
     tickets/     opening, working on and closing tickets
-    ai/          the ticket AI: the assistant, its providers, budget, memory and learning
-    staff/       on-duty shifts, the staff leaderboard, the staff hub, stats and the weekly report
-    community/   the bounty and clan boards, giveaways, polls, suggestions, welcomes, wipes and rules
-    ui/          the dashboard, persistent buttons and forms, and the embed builders
-    brand/       names, colours and the logo
-    core/        settings, the database, backups, the status endpoint and the RCE bot link
+    ai/          the AI helper: the assistant, its providers, budget, memory and learning
+    staff/       the dashboard, the staff hub, duty, moderation, reports, numbers and posts
+    community/   the hub, giveaways, ideas, bounties, clan offers, links, welcome card, verification and rules
+    ui/          the blocks cards are made of, private panels, and cards that stay up
+    brand/       names, colours, icons, banners and the logo
+    core/        settings, the database, backups, the status page and the link with the RCE bot
 """
 
 __version__ = "2.0.0"

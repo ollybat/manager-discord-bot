@@ -1,1 +1,1 @@
-"""Shared Discord UI: the dashboard, persistent buttons and forms, and the embed builders."""
+"""What every message is made of: the blocks (kit.py), private panels with pages (panel.py) and cards that stay up."""

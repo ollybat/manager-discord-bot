@@ -167,7 +167,7 @@ class SlowPages(Panel):
             await self.show(interaction)
 
         return self.card(
-            "## 🐢 Slowmode",
+            "## ⏱️ Slowmode",
             f"**Channel:** <#{self.channel.id}>\n**Now:** {pace(now)}",
             kit.pick_channel("Another channel", other, now=[self.channel.id]),
             kit.menu(

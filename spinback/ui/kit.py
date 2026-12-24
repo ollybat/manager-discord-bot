@@ -267,14 +267,20 @@ def banner(
     return text(heading) if heading else None
 
 
+def _and_more(title: str, more: str) -> str:
+    """The title in bold, with a full stop when a new sentence follows."""
+    ends = more.lstrip("*_")[:1].isupper() and title[-1:] not in ".!?"
+    return f"**{title}**" + ("." if ends else "") + (f" {more}" if more else "")
+
+
 def done(title: str, more: str = "") -> str:
     """The line on top after a press that worked."""
-    return f"✅ **{title}**" + (f" {more}" if more else "")
+    return f"✅ {_and_more(title, more)}"
 
 
 def problem(title: str, more: str = "") -> str:
     """The line on top when something didn't work: what, and what to do about it."""
-    return f"⚠️ **{title}**" + (f" {more}" if more else "")
+    return f"⚠️ {_and_more(title, more)}"
 
 
 # ---------------------------------------------------------------- the card

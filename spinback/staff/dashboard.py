@@ -228,7 +228,7 @@ class Dashboard(Panel):
             Area(
                 "health",
                 "Permissions and health",
-                "🩺",
+                "❤️",
                 "🟡" if lacking else "🟢",
                 f"{kit.plural(len(lacking), 'permission')} missing" if lacking else "all good",
                 self.go(self.health),
@@ -649,7 +649,7 @@ class Dashboard(Panel):
         copies = snapshots.existing(bot.database)
         started = int(getattr(bot, "started_at", time.time()))
         return self.card(
-            "## 🩺 Permissions and health",
+            "## ❤️ Permissions and health",
             [
                 kit.problem(
                     "I'm missing permissions", "Switch these on in **Server Settings**, **Roles**, my role."

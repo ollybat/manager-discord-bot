@@ -151,7 +151,7 @@ def pulse(bot: Any) -> str:
 def bot_card(bot: Any) -> kit.Card:
     commands = len(guides.catalog(bot.tree))
     return kit.Card(
-        kit.banner("help", "## 💙 SpinBack Manager", moving=True),
+        kit.banner("help", "## 🤖 SpinBack Manager", moving=True),
         "I answer your tickets, look after the rules and the giveaways, and help staff run the server.",
         kit.divider(),
         f"{pulse(bot)}\n**Commands:** {commands}, all of them in {guides.mention('help')}",

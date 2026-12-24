@@ -166,6 +166,7 @@ ICONS: dict[str, str] = {
     "forever": "♾",
     "video": "🎥",
     "ask": "❓ ❔",
+    "idea": "💡",
     "puzzle": "🧩",
     "memory": "🧠",
     "rise": "📈",

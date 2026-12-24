@@ -82,7 +82,7 @@ class TicketCommandTests(CommandCase):
     async def test_the_priority(self):
         card = await self.page(commands.ticket_priority)
         press = await cards.press(card, "Urgent", self.there())
-        self.assertIn("✅ **Priority changed** It's 🔴 Urgent now", press.words())
+        self.assertIn("✅ **Priority changed**. It's 🔴 Urgent now", press.words())
         self.assertEqual(self.row["priority"], "urgent")
 
     async def test_closing(self):
@@ -106,7 +106,7 @@ class TicketCommandTests(CommandCase):
         press = await self.use(commands.ticket_requestclose)
         sent = self.there()
         await cards.submit(press.response.modal, {"Why can it be closed?": "Your kit is back"}, sent)
-        self.assertIn("✅ **Asked** The player can close it with one press.", sent.words())
+        self.assertIn("✅ **Asked**. The player can close it with one press.", sent.words())
         self.assertIn(
             "### 🔒 Can this ticket be closed?\n<@7>, <@50> thinks it's solved.", self.channel.words()
         )
@@ -140,7 +140,7 @@ class TicketCommandTests(CommandCase):
         press = await self.use(commands.ticket_note)
         sent = self.there()
         await cards.submit(press.response.modal, {"Only staff can read this": "Checked the logs"}, sent)
-        self.assertIn("✅ **Note saved** Only staff can read it.", sent.words())
+        self.assertIn("✅ **Note saved**. Only staff can read it.", sent.words())
         self.assertIn("Checked the logs", sent.words())
         words = cards.words(await self.page(commands.ticket_notes))
         self.assertIn("Checked the logs", words)

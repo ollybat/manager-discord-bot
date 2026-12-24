@@ -301,7 +301,7 @@ class StaffPageTests(OfferCase):
         self.assertIn("✅ **Posted** in <#211>", cards.words(card))
         self.assertIn("## 🛡️ Clan offers", self.public.words())
         card = self.last(await cards.pick(card, [self.staff_room], self.there(), 1))
-        self.assertIn("✅ **Saved** New requests go to <#210>.", cards.words(card))
+        self.assertIn("✅ **Saved**. New requests go to <#210>.", cards.words(card))
         self.assertEqual(posted.get(self.db, 1, "clanoffers").settings["staff_channel"], 210)
 
     async def test_a_staff_channel_everybody_can_read(self):
