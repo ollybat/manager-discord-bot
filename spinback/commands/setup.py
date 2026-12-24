@@ -11,7 +11,7 @@ from spinback.brand import logo
 from spinback.brand.identity import BRAND_NAME, BRAND_SHORT
 from spinback.brand.theme import BLUE
 from spinback.client import bot, settings
-from spinback.commands.access import _dashboard_access, admin, guild, server_owner_only
+from spinback.commands.access import _dashboard_access, admin, server_owner_only
 from spinback.community import welcomer
 from spinback.community.verification import VerifyPages
 from spinback.community.welcomer import WelcomePages
@@ -112,7 +112,7 @@ async def setup_roles(
 )
 async def setup_logo(i: discord.Interaction, image: discord.Attachment | None = None, clear: bool = False):
     """Store this server's own logo, or drop it and fall back to the bundled SpinBack mark."""
-    g = guild(i)
+    g = i.guild
     await i.response.defer(ephemeral=True)
     if clear:
         removed = bot.database.clear_guild_logo(g.id)

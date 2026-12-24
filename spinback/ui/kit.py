@@ -274,7 +274,8 @@ def problem(title: str, more: str = "") -> str:
 # ---------------------------------------------------------------- the card
 
 
-def _flat(parts: Iterable[Any]) -> Iterable[discord.ui.Item]:
+def flat(parts: Iterable[Any]) -> Iterable[discord.ui.Item]:
+    """The blocks out of words, blocks and lists of those; what is None is left out."""
     for part in parts:
         if part is None:
             continue
@@ -283,7 +284,7 @@ def _flat(parts: Iterable[Any]) -> Iterable[discord.ui.Item]:
         elif isinstance(part, discord.ui.Item):
             yield part
         else:
-            yield from _flat(part)
+            yield from flat(part)
 
 
 def _fit(parts: list[discord.ui.Item]) -> None:
@@ -317,6 +318,9 @@ class Card(discord.ui.LayoutView):
     of many answers in a chat, which would repeat the brand every time.
     """
 
+    guards: Sequence[Callable[[Any], None]] = ()
+    """Asked at every press; one that raises Refused stops it."""
+
     def __init__(
         self,
         *parts: Any,
@@ -327,7 +331,7 @@ class Card(discord.ui.LayoutView):
     ) -> None:
         super().__init__(timeout=timeout)
         self.only = only
-        inside = list(_flat((*parts, BRAND_LINE if signed else None)))
+        inside = list(flat((*parts, BRAND_LINE if signed else None)))
         _fit(inside)
         self.add_item(discord.ui.Container(*inside, accent_colour=colour))
         _open.add(self)
@@ -340,13 +344,13 @@ class Card(discord.ui.LayoutView):
         return hashlib.sha256(json.dumps(self.to_components(), sort_keys=True).encode()).hexdigest()[:16]
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if self.only is None or interaction.user.id == self.only:
-            return True
-        await answer(
-            interaction,
-            notice("info", "Not your panel", "Someone else opened this one. Run the command for your own."),
-        )
-        return False
+        if self.only is not None and interaction.user.id != self.only:
+            raise Refused(
+                "Not your panel", "Someone else opened this one. Run the command for your own.", kind="info"
+            )
+        for guard in self.guards:
+            guard(interaction)
+        return True
 
     async def on_error(self, interaction: discord.Interaction, error: Exception, item: Any) -> None:
         name = getattr(item, "label", None) or getattr(item, "custom_id", item)

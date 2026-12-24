@@ -181,11 +181,10 @@ class VerifyPages(posted.PostedPages):
                         "Your line", self.write_line("verify", self.home, "Welcome to the island"), emoji="✏️"
                     ),
                     self.down_button("verify", self.home),
-                    self.way_out(),
                 ),
             ]
             if role
-            else ["Pick the role people get first. Then you can post the panel.", kit.row(self.way_out())],
+            else "Pick the role people get first. Then you can post the panel.",
         )
 
     async def _role(self, _interaction: Any, roles: list[Any]) -> str:

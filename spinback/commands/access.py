@@ -3,49 +3,42 @@ commands use."""
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable, Iterable
+from typing import Any
+
 import discord
 from discord import app_commands
 
 from spinback.client import bot, settings
 from spinback.ui.kit import Refused
 
-
-def guild(i):
-    return i.guild
-
-
-def _member_role_ids(member) -> set[int]:
-    return {role.id for role in getattr(member, "roles", ())}
+Rule = Callable[[Any], None]
+"""Raises NotAllowed for whoever a command isn't for."""
 
 
-def _elder_of(guild, user) -> bool:
-    """The server owner and the bot owner always keep control of their own server."""
-    if not guild or not user:
-        return False
-    return user.id in {guild.owner_id, settings.owner_id}
-
-
-def _role_access(guild, member, require_staff: bool) -> bool:
-    """Staff access comes only from the roles saved by /setup roles."""
+def _has_role(guild: Any, member: Any, role_ids: Iterable[int]) -> bool:
+    """The server's owner and the bot's owner always get in; everyone else needs one of these roles."""
     if not guild or not isinstance(member, discord.Member):
         return False
-    if _elder_of(guild, member):
+    if member.id in (guild.owner_id, settings.owner_id):
         return True
-    allowed = set(
-        bot.database.configured_admin_role_ids(guild.id)
-        if not require_staff
-        else bot.database.configured_permission_role_ids(guild.id)
-    )
-    if not allowed:
+    return bool({role.id for role in member.roles} & set(role_ids))
+
+
+def _role_access(guild: Any, member: Any, require_staff: bool) -> bool:
+    """Staff access comes only from the roles saved by /setup roles, never from Discord's own permissions."""
+    if not guild:
         return False
-    return bool(_member_role_ids(member) & allowed)
+    database = bot.database
+    picked = database.configured_permission_role_ids if require_staff else database.configured_admin_role_ids
+    return _has_role(guild, member, picked(guild.id))
 
 
-def _privileged(interaction: discord.Interaction, require_staff: bool = False) -> bool:
+def _privileged(interaction: Any, require_staff: bool = False) -> bool:
     return _role_access(interaction.guild, interaction.user, require_staff)
 
 
-def _prefix_privileged(ctx, require_staff: bool = False) -> bool:
+def _prefix_privileged(ctx: Any, require_staff: bool = False) -> bool:
     return _role_access(ctx.guild, ctx.author, require_staff)
 
 
@@ -53,7 +46,7 @@ class NotAllowed(Refused, app_commands.CheckFailure):
     """Refused before a command starts. People get to read it like every other Refused."""
 
 
-def no_access(guild) -> NotAllowed:
+def no_access(guild: Any) -> NotAllowed:
     """Why somebody can't use a staff command, and what the server owner has to do when the roles aren't set up."""
     if guild is None:
         return NotAllowed("Only on the server", "Use this command on the server itself.")
@@ -65,13 +58,52 @@ def no_access(guild) -> NotAllowed:
     return NotAllowed("Only for staff", "`/help` shows what you can use.")
 
 
-def _permission_check(require_staff: bool = False):
-    async def predicate(interaction: discord.Interaction) -> bool:
-        if _privileged(interaction, require_staff):
-            return True
+def _staff_rule(interaction: Any) -> None:
+    if not _privileged(interaction, True):
         raise no_access(interaction.guild)
 
-    return app_commands.check(predicate)
+
+def _admin_rule(interaction: Any) -> None:
+    _staff_rule(interaction)
+    if not _privileged(interaction):
+        raise NotAllowed("Only for admins", "Moderators can't change settings. Ask an admin.")
+
+
+def _dashboard_access(interaction: Any) -> bool:
+    guild, member = interaction.guild, interaction.user
+    if not guild or not isinstance(member, discord.Member):
+        return False
+    if member.id == guild.owner_id:  # also before any role is picked: somebody has to be able to start
+        return True
+    config = bot.database.config(guild.id)
+    if not config or not config["owner_role"] or not config["co_owner_role"]:
+        return False
+    return bool(
+        {role.id for role in member.roles} & {int(config["owner_role"]), int(config["co_owner_role"])}
+    )
+
+
+def _dashboard_rule(interaction: Any) -> None:
+    if not _dashboard_access(interaction):
+        raise NotAllowed(
+            "Only for owners and co-owners", "The server owner picks those roles with `/setup roles`."
+        )
+
+
+def _server_owner_rule(interaction: Any) -> None:
+    if not interaction.guild or interaction.user.id != interaction.guild.owner_id:
+        raise NotAllowed("Only for the owner of this server", "They pick who is staff.")
+
+
+def _asks(rule: Rule) -> Callable[[Any], Awaitable[bool]]:
+    """A check that remembers its rule: the panel the command opens asks it again at every press (ui/panel.py)."""
+
+    async def predicate(interaction: Any) -> bool:
+        rule(interaction)
+        interaction.extras.setdefault("guards", []).append(rule)
+        return True
+
+    return predicate
 
 
 PLAYER_COMMANDS = frozenset(
@@ -97,10 +129,7 @@ OWN_ACCESS = frozenset({"ping", "sync", "backup"})
 """Bot-owner commands keep their own check: the bot owner may not hold a staff role in every server."""
 
 
-async def _staff_gate(interaction: discord.Interaction) -> bool:
-    if _privileged(interaction, True):
-        return True
-    raise no_access(interaction.guild)
+_staff_gate = _asks(_staff_rule)
 
 
 def _player_paths(command) -> list[str]:
@@ -178,51 +207,31 @@ def is_admin(interaction: discord.Interaction) -> bool:
     return _privileged(interaction)
 
 
-def _only(check, **seen_with):
+def is_owner(interaction: discord.Interaction) -> bool:
+    """Whether they run the server: its owner, or the Owner and Co-owner roles."""
+    return _dashboard_access(interaction)
+
+
+def _only(rule: Rule, **seen_with: bool) -> Callable[[Any], Any]:
     """The check, and the Discord permission somebody needs to be shown the command at all."""
-    shown = app_commands.default_permissions(**seen_with)
+    check, shown = app_commands.check(_asks(rule)), app_commands.default_permissions(**seen_with)
     return lambda command: shown(check(command))
 
 
-def admin():
-    """For a command that changes settings."""
-    return _only(_permission_check(False), manage_guild=True)
-
-
-def staff():
+def staff() -> Callable[[Any], Any]:
     """For a command that everyone on staff may use."""
-    return _only(_permission_check(True), manage_messages=True)
+    return _only(_staff_rule, manage_messages=True)
 
 
-def _dashboard_access(interaction: discord.Interaction) -> bool:
-    if not interaction.guild or not isinstance(interaction.user, discord.Member):
-        return False
-    if interaction.user.id == interaction.guild.owner_id:
-        return True
-    config = bot.database.config(interaction.guild.id)
-    if not config or not config["owner_role"] or not config["co_owner_role"]:
-        return False
-    return bool(
-        {role.id for role in interaction.user.roles}
-        & {int(config["owner_role"]), int(config["co_owner_role"])}
-    )
+def admin() -> Callable[[Any], Any]:
+    """For a command that changes settings."""
+    return _only(_admin_rule, manage_guild=True)
 
 
-def dashboard_access():
-    async def predicate(interaction: discord.Interaction) -> bool:
-        if _dashboard_access(interaction):
-            return True
-        raise NotAllowed(
-            "Only for owners and co-owners", "The server owner picks those roles with `/setup roles`."
-        )
-
-    return app_commands.check(predicate)
+def dashboard_access() -> Callable[[Any], Any]:
+    """For a command of the people who run the server."""
+    return _only(_dashboard_rule, manage_guild=True)
 
 
-def server_owner_only():
-    async def predicate(interaction: discord.Interaction) -> bool:
-        return bool(
-            interaction.guild and interaction.user and interaction.user.id == interaction.guild.owner_id
-        )
-
-    return app_commands.check(predicate)
+def server_owner_only() -> Callable[[Any], Any]:
+    return _only(_server_owner_rule, administrator=True)

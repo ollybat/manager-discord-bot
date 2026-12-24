@@ -41,23 +41,43 @@ class Panel:
         self.flash = ""
         self.shown = False
         self.outer: Panel | None = None
+        self.guards: Sequence[Callable[[Any], None]] = ()
+        self._pictures = False
+
+    outer: Panel | None
+    """The panel this one was opened from; its home page gets a way back to it."""
+    guards: Sequence[Callable[[Any], None]]
+    """What the command that opened it asks of people (commands/access.py). Asked again at every press."""
 
     def home(self) -> Card | Awaitable[Card]:
         raise NotImplementedError
 
     def card(
-        self, heading: str, *parts: Any, colour: discord.Colour = BLUE, banner: str | None = None
+        self,
+        heading: str,
+        *parts: Any,
+        colour: discord.Colour = BLUE,
+        banner: str | None = None,
+        files: Sequence[discord.File] = (),
     ) -> Card:
-        """A page: its heading (or the banner that stands for it), what the last press did, and the rest."""
+        """A page: its heading (or the banner that stands for it), what the last press did, and the rest. `files` are
+        pictures the page shows by "attachment://name"."""
         said, self.flash = self.flash, ""
+        if self.outer is not None and self.page == self.home:
+            parts = _with_last(parts, self.way_out())
         picture = kit.banner(banner, None) if banner else None
         if picture is not None:
-            return Card(picture, said or None, *parts, colour=colour)
-        return Card(f"{heading}\n{said}" if said else heading, *parts, colour=colour)
+            card = Card(picture, said or None, *parts, colour=colour)
+        else:
+            card = Card(f"{heading}\n{said}" if said else heading, *parts, colour=colour)
+        card.files = list(files)
+        return card
 
     async def show(self, interaction: Any, page: Page | None = None) -> None:
         """Shows this page, or the present one again. The first time it is a private message of its own."""
         self.page = page or self.page
+        if not self.shown:
+            self.guards = tuple(getattr(interaction, "extras", {}).get("guards", self.guards))
         try:
             card = self.page()
             card = await self._in_time(interaction, card) if inspect.isawaitable(card) else card
@@ -74,11 +94,14 @@ class Panel:
         return await task
 
     async def _draw_card(self, interaction: Any, card: Card) -> None:
+        card.guards = self.guards
+        files = getattr(card, "files", [])
         if self.shown:
-            await kit.redraw(interaction, card)
+            await kit.redraw(interaction, card, **({"attachments": files} if files or self._pictures else {}))
         else:
             self.shown = True
-            await kit.answer(interaction, card)
+            await kit.answer(interaction, card, **({"files": files} if files else {}))
+        self._pictures = bool(files)
 
     # ---------------------------------------------------------------- what a button does
 
@@ -88,13 +111,14 @@ class Panel:
 
         return pressed
 
-    def opens(self, build: Callable[[], Panel]) -> Press:
-        """Opens another panel in place of this one. Its home page needs `self.way_out()` in its last row."""
+    def opens(self, build: Callable[[], Panel], page: str = "home") -> Press:
+        """Opens another panel in place of this one, on the page with this name."""
 
         async def pressed(interaction: Any, *_values: Any) -> None:
             inner = build()
-            inner.shown, inner.outer = self.shown, self
-            await inner.show(interaction)
+            inner.outer, inner.guards = self, self.guards
+            inner.shown, inner._pictures = self.shown, self._pictures
+            await inner.show(interaction, getattr(inner, page))
 
         return pressed
 
@@ -182,10 +206,27 @@ class Panel:
         return kit.row(self.back_button(page))
 
     def way_out(self) -> kit.Button | None:
-        """Back to the panel this one was opened from; nothing when it was opened on its own."""
+        """Back to the panel this one was opened from; nothing when it was opened on its own. `card` puts it on the
+        home page by itself."""
         if self.outer is None:
             return None
-        return kit.button("Back", lambda interaction: self.outer.show(interaction), emoji="↩️")
+
+        async def pressed(interaction: Any) -> None:
+            self.outer._pictures = self._pictures
+            await self.outer.show(interaction)
+
+        return kit.button("Back", pressed, emoji="↩️")
 
     def back_button(self, page: Page | None = None) -> kit.Button:
         return kit.button("Back", self.go(page or self.home), emoji="↩️")
+
+
+def _with_last(parts: Sequence[Any], button: kit.Button) -> list[Any]:
+    """The parts of a page with one more button at the end of its last row, or on a row of its own."""
+    parts = list(kit.flat(parts))
+    row = parts[-1] if parts else None
+    buttons = isinstance(row, discord.ui.ActionRow) and isinstance(row.children[0], discord.ui.Button)
+    if buttons and len(row.children) < 5:
+        row.add_item(button)
+        return parts
+    return [*parts, kit.row(button)]

@@ -1,6 +1,7 @@
 """The private panels with pages (spinback/ui/panel.py) and work in the background (spinback/core/background.py)."""
 
 import asyncio
+import io
 import unittest
 from unittest import mock
 
@@ -143,23 +144,32 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_panel_opens_in_another_one_and_leads_back(self):
         class Inner(Panel):
             def home(self):
-                return self.card(
-                    "## Inner", kit.row(kit.button("Go on", self.go(self.closed)), self.way_out())
-                )
+                return self.card("## Inner", kit.row(kit.button("Go on", self.go(self.closed))))
 
             def closed(self):
                 raise kit.Refused("No answer")
 
+            def other(self):
+                return self.card("## The other page", self.back())
+
         class Outer(Counter):
             def home(self):
-                return self.card("## Outer", kit.row(kit.button("Open", self.opens(Inner))))
+                return self.card(
+                    "## Outer",
+                    kit.row(
+                        kit.button("Open", self.opens(Inner)),
+                        kit.button("Straight on", self.opens(Inner, "other")),
+                    ),
+                )
 
         press = cards.Press()
         await Outer().show(press)
         self.card = press.card
-        await self.press("Open")
+        await self.press("Straight on")
+        self.assertIn("## The other page", cards.words(self.card))
+        await self.press("Back")
         self.assertIn("## Inner", cards.words(self.card))
-        self.assertEqual(cards.labels(self.card), ["Go on", "Back"])
+        self.assertEqual(cards.labels(self.card), ["Go on", "Back"], "on the last row, beside what is there")
         await self.press("Go on")
         await self.press("Back")
         self.assertIn("## Inner", cards.words(self.card))
@@ -168,6 +178,65 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         press = cards.Press()
         await Inner().show(press)
         self.assertEqual(cards.labels(press.card), ["Go on"], "on its own there's nowhere to go back to")
+
+    async def test_the_way_back_gets_a_row_of_its_own_when_there_is_no_room(self):
+        class Full(Panel):
+            def home(self):
+                return self.card("## Full", kit.row(*(kit.button(str(n)) for n in range(5))))
+
+        class Plain(Panel):
+            def home(self):
+                return self.card("## Plain", "Only words.", kit.menu("Pick", [("One",)]))
+
+        for inner in (Full, Plain):
+            panel = inner()
+            panel.outer = Counter()
+            press = cards.Press()
+            await panel.show(press)
+            rows = cards.items(press.card, discord.ui.ActionRow)
+            self.assertEqual([item.label for item in rows[-1].children], ["Back"])
+
+    async def test_the_rule_of_the_command_is_asked_again_at_every_press(self):
+        staff = [True]
+
+        def rule(_interaction):
+            if not staff[0]:
+                raise kit.Refused("Only for staff")
+
+        class Outer(Counter):
+            def home(self):
+                return self.card("## Outer", kit.row(kit.button("Open", self.opens(Counter))))
+
+        press = cards.Press(extras={"guards": [rule]})
+        await Outer().show(press)
+        self.card = press.card
+        await self.press("Open")
+        await self.press("One more")
+        self.assertIn("It is 1.", cards.words(self.card))
+        staff[0] = False
+        press = await cards.press(self.card, "One more", cards.Press())
+        self.assertIn("### ❌ Only for staff", press.words())
+        self.assertEqual(press.response.edits, [], "the panel stays as it is")
+
+    async def test_a_page_can_carry_a_picture(self):
+        class Album(Counter):
+            def home(self):
+                picture = discord.File(io.BytesIO(b"picture"), filename="logo.png")
+                return self.card(
+                    "## Album",
+                    kit.section("Yours", "attachment://logo.png"),
+                    kit.row(kit.button("Settings", self.go(self.settings))),
+                    files=[picture],
+                )
+
+        press = cards.Press()
+        await Album().show(press)
+        self.assertEqual([file.filename for file in press.answers[0]["files"]], ["logo.png"])
+        self.card = press.card
+        press = await self.press("Settings")
+        self.assertEqual(press.answers[0]["attachments"], [], "the picture goes when the page does")
+        press = await self.press("Back")
+        self.assertEqual([file.filename for file in press.answers[0]["attachments"]], ["logo.png"])
 
     async def test_an_inner_panel_that_cannot_be_shown_leads_back(self):
         class Closed(Panel):

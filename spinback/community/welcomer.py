@@ -138,7 +138,6 @@ class WelcomePages(posted.PostedPages):
             kit.row(
                 kit.button("Show me", show_me, emoji="👀"),
                 kit.button("Post a test", self.do(test), off=channel is None, emoji="🧪"),
-                self.way_out(),
             ),
         )
 
