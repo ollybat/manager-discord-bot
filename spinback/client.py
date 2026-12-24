@@ -270,11 +270,16 @@ class SpinBackBot(commands.Bot):
 
     @tasks.loop(hours=1)
     async def banner_loop(self):
-        """Ask the website which banners it has, and which holiday they are dressed for."""
+        """Ask the website which banners it has, and which holiday they are dressed for.
+
+        Once an hour; every minute while it doesn't answer, because both bots often start at the same time.
+        """
+        answered = False
         try:
-            await banners.refresh()
+            answered = await banners.refresh()
         except Exception:
             log.exception("Could not read the banners")
+        self.banner_loop.change_interval(minutes=60 if answered else 1)
 
     @tasks.loop(minutes=10)
     async def member_status_loop(self):
