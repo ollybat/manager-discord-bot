@@ -2,7 +2,7 @@
 
 Discord shows a picture inside panel text only as an emoji. These belong to the bot rather than a
 server, so they show in every server without needing an emoji slot or Manage Expressions:
-  - spinback_emblem: the animated SpinBack mark (emblem.gif, 96x96) before "Powered by SpinBack".
+  - spinback_emblem: the animated SpinBack mark (emblem.gif, 96x96) before "Powered by SpinBack" at the end of every card.
   - spinback_discord: the Discord logo (discord_icon.png, 128x128) on the rules panel's Discord line.
 """
 

@@ -12,7 +12,7 @@ from typing import Any
 import discord
 
 from spinback.brand import icons
-from spinback.ui.kit import BRAND_LINE, unescape
+from spinback.ui.kit import is_brand, unescape
 
 
 def embed_words(box: Any) -> str:
@@ -30,7 +30,7 @@ def card_words(message: Any) -> str:
 
     def visit(part: Any) -> None:
         words = getattr(part, "content", None)
-        if isinstance(words, str) and words.strip() and words.strip() != BRAND_LINE:
+        if isinstance(words, str) and words.strip() and not is_brand(words):
             out.append(words.strip())
         for key in ("children", "components"):
             for child in getattr(part, key, None) or []:

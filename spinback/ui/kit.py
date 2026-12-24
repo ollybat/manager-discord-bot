@@ -1,7 +1,7 @@
 """The blocks every message of the bot is made of.
 
-A message is a Card: one box with a banner or a heading on top, short lines, buttons beside what they change, and
-"Powered by SpinBack" at the end. docs/LOOK.md explains the style. The code writes ordinary emoji; when the card is
+A message is a Card: one box with a banner or a heading on top, short lines, buttons beside what they change, and at
+the end a line with the moving SpinBack logo and "Powered by SpinBack" under it. docs/LOOK.md explains the style. The code writes ordinary emoji; when the card is
 sent the bot's own icons take their place (spinback/brand/icons.py).
 """
 
@@ -17,13 +17,13 @@ from typing import Any
 
 import discord
 
-from spinback.brand import banners, icons
+from spinback.brand import banners, emblem, icons
 from spinback.brand.theme import BLUE
 
 log = logging.getLogger(__name__)
 
 MAX_TEXT = 4000  # letters in one message, all blocks together
-BRAND_LINE = "-# ***Powered by SpinBack***"
+MAX_PARTS = 40  # blocks in one message, a box and what is in it counted together
 STAY = 1800.0
 """How long a private panel keeps working after the last press, in seconds."""
 
@@ -319,6 +319,26 @@ def _texts(part: discord.ui.Item) -> list[discord.ui.TextDisplay]:
     return []
 
 
+_BRAND = re.compile(r"(-# )?\*{3}(<a?:\w+:\d+> )?Powered by SpinBack\*{3}")
+
+
+def is_brand(words: str) -> bool:
+    """Is this the line every card of the two SpinBack bots ends with, now or before it had the logo?"""
+    return _BRAND.fullmatch(words.strip()) is not None
+
+
+def _size(part: discord.ui.Item) -> int:
+    return 1 + len(getattr(part, "children", ())) + (getattr(part, "accessory", None) is not None)
+
+
+def _signed(parts: list[discord.ui.Item], logo: str) -> list[discord.ui.Item]:
+    """The parts with the ending of every card: a line across it, the moving logo and "Powered by SpinBack"."""
+    room = MAX_PARTS - 1 - sum(map(_size, parts))
+    line = [divider()] if room >= 2 and parts and not isinstance(parts[-1], discord.ui.Separator) else []
+    brand = [text(f"***{logo + ' ' if logo else ''}Powered by SpinBack***")] if room >= 1 else []
+    return [*parts, *line, *brand]
+
+
 _open: weakref.WeakSet[Card] = weakref.WeakSet()
 
 
@@ -326,8 +346,8 @@ class Card(discord.ui.LayoutView):
     """One message: Card("## Heading", "words", kit.row(kit.button("Save", save))).
 
     A part is words, a block from this file, a list of those, or None (skipped). `only` is the id of the one person who
-    may use its buttons. `timeout` is how long the buttons work, in seconds; None is for ever. `signed` is off for one
-    of many answers in a chat, which would repeat the brand every time.
+    may use its buttons. `timeout` is how long the buttons work, in seconds; None is for ever. `logo` is another
+    emoji for the last line than the bot's own moving logo.
     """
 
     guards: Sequence[Callable[[Any], None]] = ()
@@ -339,11 +359,11 @@ class Card(discord.ui.LayoutView):
         colour: discord.Colour = BLUE,
         timeout: float | None = STAY,
         only: int | None = None,
-        signed: bool = True,
+        logo: str = "",
     ) -> None:
         super().__init__(timeout=timeout)
         self.only = only
-        inside = list(flat((*parts, BRAND_LINE if signed else None)))
+        inside = _signed(list(flat(parts)), logo or emblem.current())
         _fit(inside)
         self.add_item(discord.ui.Container(*inside, accent_colour=colour))
         _open.add(self)

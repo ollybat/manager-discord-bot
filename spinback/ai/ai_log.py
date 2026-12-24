@@ -81,7 +81,6 @@ def log_card(
         f"-# {log_id()}",
         colour=colour,
         timeout=None,
-        signed=False,
     )
 
 

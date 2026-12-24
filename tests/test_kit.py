@@ -8,7 +8,7 @@ import discord
 from discord.components import _component_factory as _component
 
 import cards
-from spinback.brand import banners, icons
+from spinback.brand import banners, emblem, icons
 from spinback.core.reading import said
 from spinback.ui import kit
 
@@ -27,14 +27,31 @@ class CardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(box["accent_color"], 0x2F7CF6)
         self.assertEqual(
             [part.get("content") for part in box["components"]],
-            ["## Heading", "One", "Two", None, "-# ***Powered by SpinBack***"],
+            ["## Heading", "One", "Two", None, "***Powered by SpinBack***"],
             "nothing for None or a row without buttons",
         )
         self.assertTrue(card.has_components_v2())
 
-    def test_a_chat_answer_goes_without_the_brand_line(self):
-        card = kit.Card("Hi", signed=False)
-        self.assertEqual(cards.words(card), "Hi")
+    def test_every_card_ends_with_a_line_and_the_moving_logo(self):
+        def ends(card):
+            return [(part["type"], part.get("content")) for part in card.to_components()[0]["components"]]
+
+        self.assertEqual(ends(kit.Card("Hi")), [(10, "Hi"), (14, None), (10, "***Powered by SpinBack***")])
+        emblem.set_current("<a:spinback_emblem:42>")
+        self.addCleanup(emblem.set_current, "")
+        last = (10, "***<a:spinback_emblem:42> Powered by SpinBack***")
+        self.assertEqual(ends(kit.Card("Hi")), [(10, "Hi"), (14, None), last])
+        self.assertEqual(ends(kit.Card("Hi", kit.divider()))[1:], [(14, None), last], "never two lines")
+        self.assertIn("<:own:1> Powered", cards.words(kit.Card("Hi", logo="<:own:1>")))
+        # Discord takes 40 blocks in one message: the line across goes first, then the brand.
+        self.assertEqual(ends(kit.Card(*"x" * 37))[-2:], [(14, None), last])
+        self.assertEqual(ends(kit.Card(*"x" * 38))[-2:], [(10, "x"), last])
+        self.assertEqual(ends(kit.Card(*"x" * 39))[-1], (10, "x"))
+
+    def test_the_last_line_is_known_with_and_without_the_logo(self):
+        for words in ("-# ***Powered by SpinBack***", "***<a:sb_emblem:1> Powered by SpinBack***"):
+            self.assertTrue(kit.is_brand(words))
+        self.assertFalse(kit.is_brand("Is it ***Powered by SpinBack***?"))
 
     def test_a_file_is_shown_on_the_card(self):
         card = kit.Card("Here you go", kit.file("ticket.txt"))
@@ -69,7 +86,7 @@ class CardTests(unittest.IsolatedAsyncioTestCase):
 
     def test_a_setting_stands_beside_the_button_that_changes_it(self):
         card = kit.Card(kit.setting("Logs", "<#5>", kit.button("Change")), kit.setting("Name", "SpinBack"))
-        section, plain, _brand = card.to_components()[0]["components"]
+        section, plain, _line, _brand = card.to_components()[0]["components"]
         self.assertEqual(section["type"], 9)
         self.assertEqual(section["components"][0]["content"], "**Logs**\n<#5>")
         self.assertEqual(section["accessory"]["label"], "Change")
@@ -208,7 +225,7 @@ class CardTests(unittest.IsolatedAsyncioTestCase):
         card, press = kit.Card(kit.row(kit.button("Go", refuse))), cards.Press()
         await card.on_error(press, kit.Refused("Not a ticket", "Use this in a ticket."), None)
         self.assertEqual(
-            press.words(), "### ❌ Not a ticket\nUse this in a ticket.\n-# ***Powered by SpinBack***"
+            press.words(), "### ❌ Not a ticket\nUse this in a ticket.\n***Powered by SpinBack***"
         )
         form, press = kit.Form("x", refuse, a=kit.field("a")), cards.Press()
         with self.assertRaises(kit.Refused) as raised:
@@ -245,12 +262,11 @@ class CardTests(unittest.IsolatedAsyncioTestCase):
             "### Closing",
             kit.section("Priority", kit.button("Change")),
             kit.row(kit.button("Keep it open")),
-            signed=False,
         )
         message = cards.posted(card)
         await kit.take_buttons_off(message)
         after = message.edits[0]["view"]
-        self.assertEqual(cards.words(after), "### Closing\nPriority")
+        self.assertEqual(cards.words(after), "### Closing\nPriority\n***Powered by SpinBack***")
         self.assertEqual(
             [item.disabled for item in cards.items(after)], [True], "only the one beside the words"
         )
