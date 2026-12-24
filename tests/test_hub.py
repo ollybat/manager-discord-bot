@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import cards
+from spinback.brand import banners
 from spinback.commands import access, player_hub
 from spinback.community import hub
 from spinback.core.rce import GameServer
@@ -41,6 +42,23 @@ class HubCase(CommandCase):
         return press
 
 
+class OrderTests(HubCase):
+    def test_open_tickets_first_then_the_newest_closed_ones(self):
+        for ticket_id, owner, status, opened, closed in (
+            ("A", 5, "closed", "2026-12-01", "2026-12-10"),
+            ("B", 5, "open", "2026-12-01", None),
+            ("C", 6, "open", "2026-12-02", None),
+            ("D", 5, "closed", "2026-12-02", "2026-12-12"),
+        ):
+            with self.db.connect() as db:
+                db.execute(
+                    "INSERT INTO tickets(ticket_id, guild_id, channel_id, owner_id, issue, region, status, "
+                    "opened_at, last_activity_at, closed_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (ticket_id, 1, ord(ticket_id), owner, "general", "eu", status, opened, opened, closed),
+                )
+        self.assertEqual([row["ticket_id"] for row in self.db.owner_tickets(1, 5)], ["B", "D", "A"])
+
+
 class HomeTests(HubCase):
     async def test_everything_of_theirs_at_a_glance(self):
         self.server.ticket(issue="billing")
@@ -53,6 +71,11 @@ class HomeTests(HubCase):
         self.assertIn("**🖥️ Game server**\n🟢 37 of 100 players on", said)
         self.assertIn("**📜 Rules**\nDiscord, Game and Store", said)
         self.assertEqual(cards.labels(press.card)[:4], ["Open", "Open", "Open", "Read"])
+
+    async def test_it_opens_with_the_moving_logo(self):
+        self.addCleanup(banners.use, None)
+        banners.use({"set": 1, "names": {"hub": "Hub", "join": "Welcome"}, "moving": "/spinback-1.gif"})
+        self.assertIn("SpinBack, over a lake", (await self.open()).words())
 
     async def test_every_row_opens_its_page_and_back_again(self):
         card = (await self.open()).card

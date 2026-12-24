@@ -48,7 +48,7 @@ def card(bot: Any, guild: Any, member: Any) -> kit.Card:
         ("🎫 Need a hand?", "Open a ticket and staff help you.", "Support", support and support.jump_url),
     )
     return kit.Card(
-        kit.banner("join", None),
+        kit.banner("join", None, moving=True),
         kit.section(
             f"### Hey {member.mention}, welcome to {kit.escape(guild.name)}!\n"
             f"You're the **{ordinal(guild.member_count or len(guild.members))}** member.",

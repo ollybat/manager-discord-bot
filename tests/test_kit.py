@@ -414,6 +414,20 @@ class BannerTests(unittest.IsolatedAsyncioTestCase):
         banners.use(self.FOUND)
         self.assertIn("## Polls", cards.words(kit.Card(kit.banner("polls", "## Polls"))))
 
+    def test_the_moving_logo_takes_the_place_of_a_banner(self):
+        banners.use(self.FOUND)
+        self.assertIn("/banners/3/", kit.banner("tickets", "## Support", moving=True).items[0].media.url)
+        banners.use({**self.FOUND, "moving": "/spinback-1.gif"})
+        item = kit.banner("tickets", "## Support", moving=True).items[0]
+        self.assertTrue(item.media.url.endswith("/spinback-1.gif"))
+        self.assertIn("SpinBack", item.description)
+        self.assertIn("/banners/3/", kit.banner("tickets", "## Support").items[0].media.url)
+        for bad in (7, "//evil.example/a.gif", "/a.html", "/../a.gif"):
+            banners.use({**self.FOUND, "moving": bad})
+            self.assertIn("/banners/3/", kit.banner("tickets", "", moving=True).items[0].media.url, bad)
+        banners.use(None)
+        self.assertEqual(kit.banner("tickets", "## Support", moving=True).content, "## Support")
+
     def test_nonsense_from_the_website_is_ignored(self):
         for bad in ([], {}, {"set": "x", "names": {"tickets": "a"}}, {"set": 1, "names": []}, "no"):
             banners.use(bad)

@@ -111,6 +111,7 @@ class PlayerHub(Panel):
                 kit.link("Leaderboards", f"{WEBSITE_URL}/leaderboard", "🏆"),
             ),
             banner="hub",
+            moving=True,
         )
 
     def _tickets(self) -> tuple[list[tuple[Any, Any]], list[Any]]:

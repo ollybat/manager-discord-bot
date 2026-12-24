@@ -250,11 +250,17 @@ def file(name: str) -> discord.ui.File:
     return discord.ui.File(f"attachment://{name}")
 
 
-def banner(name: str, heading: str | None, *, plain: bool = False) -> discord.ui.Item | None:
+def banner(
+    name: str, heading: str | None, *, plain: bool = False, moving: bool = False
+) -> discord.ui.Item | None:
     """The banner called `name`, or the heading in words when the website doesn't have it.
 
     `plain` is for a panel that stays in a channel for months: it doesn't wear the lights of a holiday.
+    `moving` puts the moving SpinBack logo there instead, when the website has it.
     """
+    logo = banners.moving() if moving else None
+    if logo:
+        return picture(logo, "SpinBack, over a lake at sunset")
     url = banners.url(name, plain=plain)
     if url:
         return picture(url, banners.alt(name))

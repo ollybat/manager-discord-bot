@@ -58,6 +58,7 @@ class Panel:
         *parts: Any,
         colour: discord.Colour = BLUE,
         banner: str | None = None,
+        moving: bool = False,
         files: Sequence[discord.File] = (),
     ) -> Card:
         """A page: its heading (or the banner that stands for it), what the last press did, and the rest. `files` are
@@ -65,7 +66,7 @@ class Panel:
         said, self.flash = self.flash, ""
         if self.outer is not None and self.page == self.home:
             parts = _with_last(parts, self.way_out())
-        picture = kit.banner(banner, None) if banner else None
+        picture = kit.banner(banner, None, moving=moving) if banner else None
         if picture is not None:
             card = Card(picture, said or None, *parts, colour=colour)
         else:

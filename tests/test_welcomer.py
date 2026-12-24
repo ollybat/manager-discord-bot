@@ -6,6 +6,7 @@ import discord
 
 import cards
 from server import Channel
+from spinback.brand import banners
 from spinback.commands import setup as commands
 from spinback.community import posted, welcomer
 from test_community_start import CommandCase
@@ -44,6 +45,12 @@ class CardTests(WelcomeCase):
         self.assertNotIn("Earn", said, "nothing in the bots pays Gems for playing")
         pings = message.sent["allowed_mentions"]
         self.assertEqual((pings.users, pings.roles, pings.everyone), ([newcomer], False, False))
+
+    async def test_it_opens_with_the_moving_logo(self):
+        self.addCleanup(banners.use, None)
+        banners.use({"set": 1, "names": {"hub": "Hub", "join": "Welcome"}, "moving": "/spinback-1.gif"})
+        await welcomer.welcome(self.bot, self.server.join(8, "Wren"))
+        self.assertIn("SpinBack, over a lake", cards.words(self.news.messages[0].sent))
 
     async def test_what_is_not_set_up_is_left_out(self):
         self.db.upsert_config(1, panel_channel=None)

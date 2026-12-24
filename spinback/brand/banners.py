@@ -18,18 +18,22 @@ from spinback.brand.identity import WEBSITE_URL
 log = logging.getLogger(__name__)
 
 NAME = re.compile(r"[a-z0-9-]{1,40}")
+MOVING = re.compile(r"/[a-z0-9-]{1,40}\.gif")
 _found: dict[str, Any] = {}
 
 
 def use(found: Any) -> bool:
-    """Takes the website's list: {"set": 1, "look": "christmas", "names": {"tickets": "Support: …"}}."""
+    """Takes the website's list: {"set": 1, "look": "christmas", "names": {"tickets": "Support: …"},
+    "moving": "/spinback-1.gif"}."""
     _found.clear()
     if not isinstance(found, dict):
         return False
     number, names, look = found.get("set"), found.get("names"), found.get("look")
     if not isinstance(number, int) or not isinstance(names, dict):
         return False
+    moving = found.get("moving")
     _found.update(
+        moving=moving if isinstance(moving, str) and MOVING.fullmatch(moving) else None,
         set=number,
         look=look if isinstance(look, str) and NAME.fullmatch(look) else None,
         names={n: str(alt) for n, alt in names.items() if isinstance(n, str) and NAME.fullmatch(n)},
@@ -43,6 +47,12 @@ def url(name: str, *, plain: bool = False) -> str | None:
         return None
     look = "" if plain or not _found["look"] else _found["look"] + "/"
     return f"{WEBSITE_URL}/banners/{_found['set']}/{look}{name}.jpg"
+
+
+def moving() -> str | None:
+    """The SpinBack name over a lake at sunset, as a GIF. For the few cards that are about SpinBack itself."""
+    path = _found.get("moving")
+    return f"{WEBSITE_URL}{path}" if path else None
 
 
 def alt(name: str) -> str:
