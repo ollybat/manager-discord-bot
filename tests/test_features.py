@@ -133,7 +133,8 @@ class SpinBackFeatureTests(unittest.TestCase):
             emblem.set_current("")
             self.assertEqual(asyncio.run(emblem.ensure(Broken())), "")
         finally:
-            emblem.set_current("")
+            for name in emblem.EMOJIS:
+                emblem.set_current("", name)
 
     def test_setup_logo_is_guided_and_documented(self):
         import spinback.bot as bot_module
