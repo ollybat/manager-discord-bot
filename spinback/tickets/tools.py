@@ -1,9 +1,11 @@
 """The buttons under a ticket, and the staff tools: one private panel with everything staff can do with it.
 
-Under every ticket there are two rows, the first for the player and the second for staff:
+Under every ticket there are two rows:
 
-    📣 Get staff   🔒 Close
-    ✋ Claim       🛠️ Staff tools
+    Not claimed   Close ticket   Rename ticket   🛒 View purchases
+    📍 Teleport   ➕ Add staff   🛠️ Staff tools
+
+The player can use Close ticket, View purchases and Add staff (it calls staff); the others are for staff.
 
 What the buttons do is in actions.py. The /ticket commands open the same panel.
 """
@@ -81,6 +83,32 @@ async def open_tools(service: Any, interaction: discord.Interaction) -> None:
     await for_staff(service, interaction).show(interaction)
 
 
+async def add_staff(service: Any, interaction: discord.Interaction) -> None:
+    """Staff pick a colleague. For the player it calls staff."""
+    row = actions.ticket(service, interaction.channel)
+    if interaction.user.id != row["owner_id"] and actions.is_staff(service, interaction.user):
+        panel = for_staff(service, interaction)
+        await panel.show(interaction, panel.helper)
+        return
+    await get_staff(service, interaction)
+
+
+async def rename(service: Any, interaction: discord.Interaction) -> None:
+    panel = for_staff(service, interaction)
+    await interaction.response.send_modal(panel.name_form())
+
+
+async def purchases(service: Any, interaction: discord.Interaction) -> None:
+    actions.ticket(service, interaction.channel)
+    await interaction.response.defer(ephemeral=True)
+    await kit.answer(interaction, await actions.purchases(service, interaction.channel, interaction.user))
+
+
+async def teleport(service: Any, interaction: discord.Interaction) -> None:
+    panel = for_staff(service, interaction)
+    await panel.show(interaction, panel.teleport)
+
+
 async def keep_open(service: Any, interaction: discord.Interaction) -> None:
     """During the seconds before a ticket closes."""
     await kit.answer(interaction, service.keep_open(interaction.channel.id, interaction.user))
@@ -111,22 +139,27 @@ def can_close_buttons(service: Any) -> discord.ui.ActionRow:
 
 
 def ticket_buttons(service: Any, row: Any = None) -> list[discord.ui.ActionRow]:
-    """The two rows on a ticket's card. Claim goes away once somebody has the ticket."""
+    """The two rows on a ticket's card. The first button takes the ticket, and rests once somebody has it."""
 
-    def one(label: str, emoji: str, press: Any, name: str, style: str = "grey") -> kit.Button:
+    def one(
+        label: str, press: Any, name: str, emoji: str | None = None, style: str = "grey", off: bool = False
+    ) -> kit.Button:
         return kit.button(
-            label, partial(press, service), style=style, emoji=emoji, id=f"spinback:ticket:{name}"
+            label, partial(press, service), style=style, emoji=emoji, id=f"spinback:ticket:{name}", off=off
         )
 
-    taken = row is not None and row_value(row, "claimed_by")
+    taken = row is not None and bool(row_value(row, "claimed_by"))
     return [
         kit.row(
-            one("Get staff", "📣", get_staff, "get-staff", "blue"),
-            one("Close", "🔒", close, "close-any", "red"),
+            one("Claimed" if taken else "Not claimed", claim, "claim", off=taken),
+            one("Close ticket", close, "close-any", style="red"),
+            one("Rename ticket", rename, "rename"),
+            one("View purchases", purchases, "purchases", "🛒"),
         ),
         kit.row(
-            None if taken else one("Claim", "✋", claim, "claim"),
-            one("Staff tools", "🛠️", open_tools, "tools"),
+            one("Teleport", teleport, "teleport", "📍"),
+            one("Add staff", add_staff, "add-staff", "➕"),
+            one("Staff tools", open_tools, "tools", "🛠️"),
         ),
     ]
 
@@ -141,7 +174,7 @@ def listeners(service: Any) -> kit.Card:
 
 
 def old_buttons(service: Any) -> kit.Card:
-    """The six buttons tickets had before, for messages that couldn't be changed."""
+    """The buttons tickets had before, for messages that couldn't be changed."""
     old = (
         ("Staff claim", "claim", claim),
         ("Urgent help", "urgent", get_staff),
@@ -149,6 +182,7 @@ def old_buttons(service: Any) -> kit.Card:
         ("Request staff", "request-staff", get_staff),
         ("Request closure", "request-close", close),
         ("Staff close", "close", close),
+        ("Get staff", "get-staff", get_staff),
     )
     return kit.Card(
         *kit.rows(
@@ -334,6 +368,44 @@ class StaffTools(Panel):
             f"It's {PRIORITY_LABELS.get(now, now)} now. The colour stands in front of the channel's name, and staff see "
             "the most urgent tickets first.",
             kit.row(*map(one, PRIORITIES)),
+            self.back(),
+        )
+
+    def name_form(self) -> kit.Form:
+        async def work(_interaction: Any, given: dict[str, Any]) -> str:
+            return await actions.rename(self.service, self.channel, given["name"], self.member)
+
+        async def sent(interaction: Any, given: dict[str, Any]) -> None:
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            await kit.answer(interaction, await work(interaction, given))
+
+        return kit.Form(
+            "Rename this ticket",
+            sent,
+            name=kit.field(
+                "New name",
+                "For example missing-gems",
+                value=row_value(self.row, "channel_name") or "",
+                needed=False,
+                most=80,
+                about="The colour of the priority stays in front. Empty gives the usual name back.",
+            ),
+        )
+
+    def teleport(self) -> kit.Card:
+        def one(bring: bool) -> Any:
+            async def work(_interaction: Any) -> str:
+                return await actions.teleport(self.service, self.channel, self.member, bring=bring)
+
+            return self.do(work, self.home, busy="Teleporting")
+
+        return self.card(
+            "## 📍 Teleport",
+            f"Both you and <@{self.row['owner_id']}> have to be on the Rust server, with your gamer tags linked.",
+            kit.row(
+                kit.button("Go to the player", one(False), style="blue", emoji="📍"),
+                kit.button("Bring them to me", one(True)),
+            ),
             self.back(),
         )
 
@@ -593,6 +665,17 @@ class StaffTools(Panel):
                 [(guest.display_name, str(guest.id)) for guest in guests],
                 self.do(let_out, self.people),
             ),
+            self.back(),
+        )
+
+    def helper(self) -> kit.Card:
+        async def work(member: Any) -> str:
+            return await actions.add_staff(self.service, self.channel, member, self.member)
+
+        return self.card(
+            "## ➕ Add staff",
+            "Who should help in this ticket? They get a ping here.",
+            kit.pick_member("Pick someone from staff", self._picked(work, self.home)),
             self.back(),
         )
 

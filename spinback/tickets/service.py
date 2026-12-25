@@ -473,11 +473,12 @@ class TicketService(Closing):
             row["ticket_id"],
             priority or row_value(row, "priority") or DEFAULT_PRIORITY,
             region=row_value(row, "region"),
+            own=row_value(row, "channel_name") or "",
         )
         if channel.name == wanted:
             return False
         try:
-            await channel.edit(name=wanted, reason="The ticket's priority changed")
+            await channel.edit(name=wanted, reason="The ticket's priority or name changed")
         except discord.HTTPException as error:
             log.info("Could not rename the channel of ticket %s: %s", row["ticket_id"], error)
             return False

@@ -68,7 +68,9 @@ are hidden from players in Discord. Server Settings, **Integrations**, **SpinBac
 
 - **Opening one** takes one menu and one short form. The player sees their answers on the card on top of the ticket, with
   who has it, how urgent it is and their place in line.
-- **Four buttons:** **Claim**, **Staff tools**, **Get staff** and **Close**. The first one on staff who writes also has
+- **The buttons:** **Not claimed** takes the ticket, **Close ticket**, **Rename ticket**, **View purchases** (what the player
+  bought in the store), **Teleport** (to the player in the game, or the player to you), **Add staff** (asks a colleague to
+  help; for the player it calls staff) and **Staff tools**. The first one on staff who writes also has
   the ticket from then on, and the AI helper steps back.
 - **Staff tools:** hand it over, how urgent it is, let somebody in, notes only staff see, the player's earlier tickets,
   saved replies, a summary or an answer written by the AI, translating both ways, and closing with a reason.
@@ -122,11 +124,11 @@ the panels, banners and the AI helper get their facts from it.
 2. RCE bot service → Variables: `PARTNER_API_KEY=<key>`.
 3. Manager bot service → Variables: `RCE_API_KEY=<key>` and `RCE_API_URL=http://rust-console-discord-bot.railway.internal:8080`.
 
-The lookup is read-only, needs the key, and the RCE bot only answers it over Railway's private network. `/ai status` shows whether the link is set. If the RCE bot is down, tickets and the AI keep working without it.
+The link only reads, apart from unlinking a gamer tag and **Teleport**. It needs the key, and the RCE bot only answers it over Railway's private network. `/ai status` shows whether the link is set. If the RCE bot is down, tickets and the AI keep working without it.
 
 ## Data and copies
 
-Everything is in one SQLite database on the Railway volume (schema version 28; changes only ever add to it). Without a
+Everything is in one SQLite database on the Railway volume (schema version 29; changes only ever add to it). Without a
 volume it's gone after the next update, and the bot warns about that in its log. Setting `DATABASE_URL` does nothing:
 PostgreSQL isn't used. `spinback/core/postgres.py` is only a helper for whoever wants to try it.
 

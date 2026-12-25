@@ -60,18 +60,17 @@ class TicketCardTests(unittest.TestCase):
     def test_the_player_reads_what_they_wrote_and_who_is_on_it(self):
         said = cards.words(look.ticket_card(ticket()))
         self.assertIn("## 🛒 Billing", said)
-        self.assertIn("<@7>, welcome!", said)
-        self.assertIn("**In-game name:** Kestrel", said)
-        self.assertIn("**Which purchase is it about?** 1,000 Gems", said)
-        self.assertIn("**What's wrong?** Paid at 18:30: nothing came", said)
-        self.assertIn("**Handled by:** nobody yet", said)
-        self.assertIn("**Priority:** 🔵 Normal", said)
+        self.assertIn("Support staff will be with you shortly, <@7>. Please be patient.", said)
+        self.assertIn("**Gamertag / Console ID:**\nKestrel", said)
+        self.assertIn("**Which purchase is it about?**\n1,000 Gems", said)
+        self.assertIn("**What's wrong?**\nPaid at 18:30: nothing came", said)
+        self.assertNotIn("Priority", said, "only when it isn't the usual one")
         self.assertIn("🇪🇺 EU", said)
         self.assertIn("`AB12CD34`", said)
 
     def test_it_says_who_has_the_ticket_and_how_urgent_it_is(self):
         said = cards.words(look.ticket_card(ticket(claimed_by=50, priority="urgent")))
-        self.assertIn("**Handled by:** <@50>", said)
+        self.assertIn("Claimed by <@50>. Opened by <@7>.", said)
         self.assertIn("**Priority:** 🔴 Urgent", said)
 
     def test_it_says_when_a_quiet_ticket_closes_by_itself(self):
@@ -103,15 +102,15 @@ class TicketCardTests(unittest.TestCase):
             details="🎮 In-game name: Kestrel\n❓ Which raid, and when did it happen? Friday at 20:00\n📝 Details: They\nlogged off",
         )
         said = cards.words(look.ticket_card(old))
-        self.assertIn("**In-game name:** Kestrel", said)
-        self.assertIn("**Which raid, and when did it happen?** Friday at 20:00", said)
-        self.assertIn("**Details:** They logged off", said)
+        self.assertIn("**Gamertag / Console ID:**\nKestrel", said)
+        self.assertIn("**Which raid, and when did it happen?**\nFriday at 20:00", said)
+        self.assertIn("**Details:**\nThey logged off", said)
         self.assertEqual(look.answers(""), [])
         self.assertEqual(look.answers("just words"), [("What happened:", "just words")])
 
     def test_what_a_player_wrote_cant_change_the_look(self):
         said = cards.words(look.ticket_card(ticket(details="In-game name: **x** # `y`")))
-        self.assertIn("**In-game name:** \\*\\*x\\*\\* # \\`y\\`", said)
+        self.assertIn("**Gamertag / Console ID:**\n\\*\\*x\\*\\* # \\`y\\`", said)
 
 
 class OtherCardTests(unittest.TestCase):

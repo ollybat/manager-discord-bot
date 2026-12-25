@@ -74,10 +74,18 @@ NOTES = (
     (re.compile(r"^✋ @(.+) is handling this ticket\.$"), "{} took the ticket."),
     (re.compile(r"^🔁 @(.+) gave this ticket to @(.+)\.$"), "{} gave the ticket to {}."),
     (re.compile(r"^↩️ @(.+?) handed this ticket back\."), "{} handed the ticket back."),
+    (re.compile(r"^➕ @(.+) asked @(.+) to help in this ticket\.$"), "{} asked {} to help."),
     (re.compile(r"^➕ @(.+) added @(.+) to this ticket\.$"), "{} added {} to the ticket."),
 )
 """The bot's own notes in a ticket (tickets/actions.py) that belong in the summary."""
-NOT_SAVED = ("Handled by:", "Priority:", "Need a person?", "🤖 The AI helper answers first.")
+NOT_SAVED = (
+    "Support staff will be with you shortly",
+    "Claimed by ",
+    "Handled by:",
+    "Priority:",
+    "Need a person?",
+    "🤖 The AI helper answers first.",
+)
 """Lines of a ticket's first card that say nothing about the player's problem."""
 
 
@@ -318,6 +326,9 @@ def _own_card(entry: Entry, message: Any, words: str, guild: Any, called: str) -
     title = on_card(first, message, guild)
     body = on_card(rest, message, guild)
     if cards.WELCOME in words:
+        # A question stands above its answer on the card, and in front of it in the file.
+        body = re.sub(r"^(\*\*[^*\n]+[:?]\*\*)\n", r"\1 ", rest, flags=re.M)
+        body = on_card(body, message, guild)
         about = [line for line in body.splitlines() if cards.WELCOME not in line]
         small = [line[3:] for line in rest.splitlines() if line.startswith("-# ")]
         left_out = tuple(on_card(line, message, guild) for line in small) + NOT_SAVED

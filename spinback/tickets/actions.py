@@ -6,8 +6,10 @@ whoever did it. What can't be done raises kit.Refused with the reason.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import re
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -16,7 +18,14 @@ import discord
 
 from spinback.ai.assistant import auto_close_enabled
 from spinback.core import background
-from spinback.core.utils import PRIORITY_LABELS, active_ticket_owner, is_ticket, staff_member, utcnow
+from spinback.core.utils import (
+    PRIORITY_LABELS,
+    active_ticket_owner,
+    is_ticket,
+    sanitize_channel_name,
+    staff_member,
+    utcnow,
+)
 from spinback.staff.stats import parse_time, row_value
 from spinback.tickets import cards, reply_tracker
 from spinback.ui import kit
@@ -26,6 +35,9 @@ log = logging.getLogger(__name__)
 
 CALL_AGAIN = timedelta(minutes=10)
 """How long the player waits before they can call staff another time."""
+
+RENAME_PATIENCE = 3
+"""Seconds to wait for Discord to rename a channel before the answer says that it follows."""
 
 NOBODY = discord.AllowedMentions.none()
 CLOSED = ("This ticket is closed", "Nothing can be changed here any more.")
@@ -53,7 +65,7 @@ def is_staff(service: Any, member: Any) -> bool:
 
 def staff_only(service: Any, member: Any) -> None:
     if not is_staff(service, member):
-        raise Refused("Only for staff", "Need a person? Press **Get staff**.")
+        raise Refused("Only for staff", "Need a person? Press **Add staff**.")
 
 
 def owner_only(row: Any, member: Any) -> None:
@@ -144,6 +156,78 @@ async def set_priority(service: Any, channel: Any, value: str, member: Any) -> s
     return done("Priority changed", f"It's {label} now. The channel's name follows in a moment.")
 
 
+async def rename(service: Any, channel: Any, words: str, member: Any) -> str:
+    """Gives the ticket's channel a name of its own; without words it gets its usual name back. The colour of the
+    priority stays in front."""
+    row = ticket(service, channel)
+    name = sanitize_channel_name(words, limit=84) if re.search(r"[a-z0-9]", words.lower()) else ""
+    if words.strip() and not name:
+        raise Refused("That name can't be used", "A channel's name needs letters or numbers.")
+    if name == (row_value(row, "channel_name") or ""):
+        raise Refused("Nothing to change", "The ticket has that name already.", kind="info")
+    service.db.update_ticket(row["ticket_id"], channel_name=name)
+    service.db.audit(
+        row["guild_id"], row["ticket_id"], member.id, "ticket_renamed", json.dumps({"name": name})
+    )
+    work = background.later(service.sync_channel_name(channel), "renaming a ticket's channel")
+    if work is not None:
+        await asyncio.wait({work}, timeout=RENAME_PATIENCE)
+    if work is None or work.done():
+        return done("Renamed" if name else "It has its usual name again")
+    return done(
+        "Name saved", "Discord changes a name twice in ten minutes at most, so it follows a bit later."
+    )
+
+
+# ---------------------------------------------------------------- the player in the game
+
+
+def _game_bot(service: Any) -> Any:
+    rce = getattr(service.assistant, "rce", None)
+    if rce is None or not rce.configured:
+        raise Refused("The RCE bot isn't linked", "Set `RCE_API_URL` and `RCE_API_KEY` in Railway Variables.")
+    return rce
+
+
+async def purchases(service: Any, channel: Any, member: Any) -> kit.Card:
+    """What the player bought. Staff can look, and so can the player."""
+    row = ticket(service, channel)
+    if not (active_ticket_owner(row, member.id) or is_staff(service, member)):
+        raise Refused("Only for the player and staff")
+    profile = await _game_bot(service).player(row["guild_id"], row["owner_id"])
+    if profile is None or profile.store is None:
+        raise Refused("The store didn't answer", "Try again in a minute.")
+    return cards.purchases_card(f"<@{row['owner_id']}>", profile.store)
+
+
+NOT_MOVED = {
+    "staff_not_linked": ("Link your own gamer tag first", "The bot has to know who you are in the game."),
+    "player_not_linked": ("The player has no gamer tag linked", "Ask them to link it first."),
+    "staff_offline": ("You're not in the game", "Join the server, then try again."),
+    "player_offline": ("The player isn't in the game", "Ask them to join the server first."),
+    "event": ("Not during an event", "Whoever is in a KOTH or a match stays there until it's over."),
+    "stuck": ("Nobody moved", "Whoever is teleported has to be alive and out of any vehicle."),
+    "server": ("The Rust server doesn't answer", "Try again in a minute."),
+}
+
+
+async def teleport(service: Any, channel: Any, member: Any, *, bring: bool) -> str:
+    """Moves the staff member to the player in the game, or with `bring` the player to them."""
+    row = ticket(service, channel)
+    staff_only(service, member)
+    if member.id == row["owner_id"]:
+        raise Refused("This is your own ticket", "There's nobody to teleport to.")
+    said = await _game_bot(service).teleport(row["guild_id"], member.id, row["owner_id"], bring=bring)
+    if said is None:
+        raise Refused("The RCE bot didn't answer", "Look in the game whether it worked before you try again.")
+    if not said.get("moved"):
+        raise Refused(*NOT_MOVED.get(said.get("reason"), NOT_MOVED["server"]))
+    service.db.audit(
+        row["guild_id"], row["ticket_id"], member.id, "staff_teleport", json.dumps({"bring": bring})
+    )
+    return done("The player is with you" if bring else "You're with the player")
+
+
 # ---------------------------------------------------------------- who can see it
 
 
@@ -184,6 +268,22 @@ async def let_in(service: Any, channel: Any, member: Any, by: Any) -> str:
     )
     await tell(channel, f"➕ {by.mention} added {member.mention} to this ticket.", member)
     return done("Added", f"{member.mention} can see this ticket and write in it now.")
+
+
+async def add_staff(service: Any, channel: Any, member: Any, by: Any) -> str:
+    """Asks somebody else from staff to help here: they get a ping, and see the ticket if they couldn't yet."""
+    row = ticket(service, channel)
+    if member.id == by.id:
+        raise Refused("That's you", "Pick somebody else.", kind="info")
+    if member.bot or not is_staff(service, member):
+        raise Refused("Pick someone from staff", "**People** in the staff tools lets a friend in.")
+    if not channel.permissions_for(member).view_channel:
+        await _allow(channel, member, by, True)
+    service.db.audit(
+        row["guild_id"], row["ticket_id"], by.id, "staff_added", json.dumps({"member_id": member.id})
+    )
+    await tell(channel, f"➕ {by.mention} asked {member.mention} to help in this ticket.", member)
+    return done("Asked", f"{member.mention} got a ping.")
 
 
 async def let_out(service: Any, channel: Any, member: Any, by: Any) -> str:

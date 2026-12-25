@@ -28,6 +28,7 @@ from discord.utils import escape_markdown
 log = logging.getLogger("spinback-rce")
 
 TIMEOUT_SECONDS = 6.0
+TELEPORT_SECONDS = 25.0  # four questions to the Rust server
 PATIENCE = 1.5
 """Seconds to wait before a form: Discord wants it within three."""
 CACHE_SECONDS = 60.0
@@ -417,7 +418,9 @@ class RceLink:
     def configured(self) -> bool:
         return bool(self.url and self.key)
 
-    async def _ask(self, path: str, *, post: bool = False, **params: int) -> Any:
+    async def _ask(
+        self, path: str, *, post: bool = False, wait: float = TIMEOUT_SECONDS, **params: int
+    ) -> Any:
         """What the RCE bot answers to one question; None when it can't be reached or doesn't know the question."""
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS))
@@ -427,6 +430,7 @@ class RceLink:
                 f"{self.url}/internal/{path}",
                 params={name: str(value) for name, value in params.items()},
                 headers={"Authorization": f"Bearer {self.key}"},
+                timeout=aiohttp.ClientTimeout(total=wait),
             ) as response:
                 if response.status == 200:
                     return await response.json()
@@ -463,6 +467,22 @@ class RceLink:
         if data is None:
             return None
         self._cache.pop((int(guild_id), int(user_id)), None)
+        return data if isinstance(data, dict) else None
+
+    async def teleport(
+        self, guild_id: int, staff_id: int, user_id: int, *, bring: bool
+    ) -> dict[str, Any] | None:
+        """Ask the RCE bot to move a staff member to a player, or with `bring` the player to them. Its answer is
+        {"moved": true} or {"moved": false, "reason": "player_offline"}; None when it cannot be reached."""
+        data = await self._ask(
+            "teleport",
+            post=True,
+            wait=TELEPORT_SECONDS,
+            guild=guild_id,
+            staff=staff_id,
+            user=user_id,
+            bring=int(bring),
+        )
         return data if isinstance(data, dict) else None
 
     def rules_text(self, guild_id: int) -> str:
