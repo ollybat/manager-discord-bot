@@ -93,7 +93,9 @@ def my_tickets(database: Any, guild_id: int, user_id: int) -> kit.Card:
             waiting.append((since, f"{_mark(row)} <#{row['channel_id']}>, {_waits(since)}"))
     lines = [line for _since, line in sorted(waiting)] + answered
     if not lines:
-        about = "You don't have any open tickets. Press **Claim** in one, or answer in it, and it's yours."
+        about = (
+            "You don't have any open tickets. Press **Not claimed** in one, or answer in it, and it's yours."
+        )
     elif waiting:
         about = f"**{kit.plural(len(waiting), 'player waits', 'players wait')} for you.**"
     else:

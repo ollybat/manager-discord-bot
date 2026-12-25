@@ -19,6 +19,7 @@ AZURE = discord.Colour.from_rgb(37, 99, 235)  # azure: bases, polls
 STEEL = discord.Colour.from_rgb(29, 78, 216)  # steel blue: clans, staff-only notes
 NAVY = discord.Colour.from_rgb(30, 58, 138)  # deep navy: raids, bans, errors
 MIDNIGHT = discord.Colour.from_rgb(71, 85, 105)  # muted blue-grey: closed or ended things
+YELLOW = discord.Colour.from_rgb(250, 204, 21)  # the one card that stands out: an open ticket
 
 SUCCESS = CYAN
 WARNING = SKY

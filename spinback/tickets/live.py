@@ -24,7 +24,6 @@ from spinback.ui import kit
 log = logging.getLogger(__name__)
 
 GONE = -1  # the card was deleted, or the ticket never had one
-STORE_TOPICS = {"billing", "shop", "reimburse"}
 NOBODY = discord.AllowedMentions.none()
 
 
@@ -98,10 +97,7 @@ class LiveCard:
         profile = await rce.player(guild.id, row["owner_id"]) if rce is not None and rce.configured else None
         if profile is None:
             return None
-        words = f"**In game:** {profile.line()}"
-        if profile.store is not None and (row["issue"] in STORE_TOPICS or profile.store.orders):
-            words += f"\n**Store:** {profile.store.line()}"
-        return words
+        return f"**In game:** {profile.line()}"
 
     def called(self, row: Any) -> str:
         """The pings the card started with. They are off it as soon as somebody takes the ticket."""

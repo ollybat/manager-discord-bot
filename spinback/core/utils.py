@@ -137,10 +137,14 @@ def ticket_channel_name(
     ticket_id: str,
     priority: str = DEFAULT_PRIORITY,
     region: str | None = None,
+    own: str = "",
 ) -> str:
-    """Readable ticket channel name: urgency marker, region, category, owner, reference."""
+    """Readable ticket channel name: urgency marker, region, category, owner, reference. `own` is the name staff gave
+    it, which takes the place of everything but the marker."""
     marker = PRIORITY_MARKERS.get(priority, PRIORITY_MARKERS[DEFAULT_PRIORITY])
-    parts = (region, issue, username, ticket_id) if region else (issue, username, ticket_id)
+    parts = (
+        (own,) if own else (region, issue, username, ticket_id) if region else (issue, username, ticket_id)
+    )
     body = sanitize_channel_name(*parts, limit=84)
     return f"{marker}-{body}"[:99]
 

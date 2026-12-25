@@ -21,7 +21,7 @@ from spinback.core.db.tickets import TicketsMixin
 from spinback.core.db.wipes import WipesMixin
 from spinback.core.utils import DEFAULT_PRIORITY, utcnow
 
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 29
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -140,6 +140,7 @@ class Database(
             existing = {r[1] for r in db.execute("PRAGMA table_info(tickets)")}
             for n, d in {
                 "claimed_by": "INTEGER",
+                "channel_name": "TEXT NOT NULL DEFAULT ''",
                 "close_requested_by": "INTEGER",
                 "inactivity_notice_at": "TEXT",
                 "owner_left": "INTEGER NOT NULL DEFAULT 0",

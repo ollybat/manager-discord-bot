@@ -15,7 +15,8 @@ from typing import Any
 import discord
 
 from spinback.ai.player_memory import RECENT_DAYS, PlayerHistory
-from spinback.brand.theme import BLUE, CYAN, MUTED, NAVY, SKY
+from spinback.brand.theme import BLUE, CYAN, MUTED, NAVY, SKY, YELLOW
+from spinback.core.rce import day
 from spinback.core.utils import DEFAULT_PRIORITY, PRIORITY_LABELS, issue_name, region_display, utcnow
 from spinback.staff.stats import MONTH_WINDOW_DAYS, RECENT_WINDOW_DAYS, TicketStats, parse_time, row_value
 from spinback.ui import kit
@@ -129,6 +130,10 @@ def _state(row: Any, hours: float) -> str | None:
     return f"{colour} **Quiet.** The last message was {kit.when(last)}."
 
 
+SHOWN_AS = {"In-game name:": "Gamertag / Console ID:"}
+"""Questions that read differently on the card than on the form."""
+
+
 def ticket_card(
     row: Any,
     *,
@@ -144,36 +149,63 @@ def ticket_card(
     `about` is what the game bot knows about the player, `asked` the roles or people that were called, `logo` the web
     address of the server's own picture, `buttons` the rows under it.
     """
-    welcome = (
-        f"## {heading(row['issue'])}\n<@{row['owner_id']}>, welcome! {WELCOME} "
-        "Add screenshots or clips here, they help us sort it faster."
-    )
-    form = "\n".join(
-        f"**{question}** {kit.escape(answer)}" if question else kit.escape(answer)
-        for question, answer in answers(row_value(row, "details", ""))
-    )
     holder = row_value(row, "claimed_by")
+    player = f"<@{row['owner_id']}>"
+    who = (
+        f"Claimed by <@{holder}>. Opened by {player}."
+        if holder
+        else f"Support staff will be with you shortly, {player}. Please be patient."
+    )
+    welcome = f"## {heading(row['issue'])}\n{who}"
+    form = [
+        [kit.divider(), f"**{SHOWN_AS.get(question, question)}**\n{kit.escape(answer)}"]
+        for question, answer in answers(row_value(row, "details", ""))
+    ]
     priority = row_value(row, "priority", DEFAULT_PRIORITY) or DEFAULT_PRIORITY
     opened = parse_time(row["opened_at"])
+    small = [
+        f"{region_display(row['region'])}, ticket `{row['ticket_id']}`"
+        + (f", opened {kit.when(opened)}" if opened else "")
+        + f". {WELCOME}"
+    ]
+    if ai:
+        small.append("The AI helper answers first. Want a person? Press **Add staff**.")
+    if asked and not holder:
+        small.append(f"Called: {asked}")
     return Card(
-        kit.banner("ticket", None),
         kit.section(welcome, logo) if logo else welcome,
-        [kit.divider(), form] if form else None,
-        about or None,
+        form,
+        [kit.divider(), about] if about else None,
+        [kit.divider(), f"**Priority:** {PRIORITY_LABELS.get(priority, priority.title())}"]
+        if priority != DEFAULT_PRIORITY
+        else None,
+        [kit.divider(), state] if (state := _state(row, hours)) else None,
         kit.divider(),
-        f"**Handled by:** {f'<@{holder}>' if holder else 'nobody yet' + (f', asked {asked}' if asked else '')}\n"
-        f"**Priority:** {PRIORITY_LABELS.get(priority, priority.title())}",
-        _state(row, hours),
-        "🤖 **The AI helper answers first.** It sorts out quick questions and collects what staff need. A person "
-        "reads every ticket too."
-        if ai
-        else None,
-        [kit.divider(), "Need a person? Press **Get staff**. All done? Press **Close**.", *buttons]
-        if buttons
-        else None,
-        f"-# {region_display(row['region'])}, ticket `{row['ticket_id']}`"
-        + (f", opened {kit.when(opened)}" if opened else ""),
+        *buttons,
+        "\n".join(f"-# {line}" for line in small),
+        colour=YELLOW,
         timeout=None,
+    )
+
+
+def purchases_card(player: str, store: Any) -> Card:
+    """What somebody bought in the store, for staff and for the player. `store` is a core.rce.StoreSummary."""
+    orders = [
+        f"**{kit.escape(order.items)}** for {order.money()}\n"
+        + (f"Paid on {day(order.paid_at)}, " if order.paid_at else "")
+        + (order.state() if order.paid_at else order.state().capitalize())
+        + f". `{order.id}`"
+        for order in store.orders
+    ]
+    facts = [f"**Gems:** {store.gems:,}", f"**VIP:** {store.vip_text().capitalize()}"]
+    if store.waiting_for_payment:
+        facts.append(f"**Not paid yet:** {kit.plural(store.waiting_for_payment, 'checkout')}")
+    return Card(
+        f"## 🛒 Purchases\nof {player}",
+        kit.divider(),
+        "\n\n".join(orders) or "Nothing bought in the store yet.",
+        kit.divider(),
+        "\n".join(facts),
     )
 
 

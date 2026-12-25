@@ -78,9 +78,9 @@ class OpeningTests(TicketCase):
         self.assertIn(row["ticket_id"].lower(), channel.name)
 
         words = cards.words(self.card(channel))
-        self.assertIn("## 🛒 Billing\n<@7>, welcome!", words)
-        self.assertIn("**What's wrong?** Nothing came", words)
-        self.assertIn("**Handled by:** nobody yet, asked <@&15> <@&14> <@&13> <@&12> <@&11>", words)
+        self.assertIn("## 🛒 Billing\nSupport staff will be with you shortly, <@7>.", words)
+        self.assertIn("**What's wrong?**\nNothing came", words)
+        self.assertIn("-# Called: <@&15> <@&14> <@&13> <@&12> <@&11>", words)
         allowed = channel.messages[0].sent["allowed_mentions"]
         self.assertEqual([user.id for user in allowed.users], [7])
         self.assertEqual({role.id for role in allowed.roles}, {11, 12, 13, 14, 15})
@@ -93,7 +93,7 @@ class OpeningTests(TicketCase):
         duty.toggle(self.db, self.server.id, self.server.moderator.id)
         duty.toggle(self.db, self.server.id, 404)  # left the server
         _press, channel = await self.open()
-        self.assertIn("asked <@50>", channel.words())
+        self.assertIn("Called: <@50>", channel.words())
         allowed = channel.messages[0].sent["allowed_mentions"]
         self.assertEqual({user.id for user in allowed.users}, {7, 50})
         self.assertFalse(allowed.roles)
@@ -231,16 +231,17 @@ class LiveCardTests(TicketCase):
         top = channel.messages[0]
         await self.service.refresh_status(channel)
         self.assertEqual(top.edits, [], "nothing changed")
-        self.assertEqual(cards.labels(top.view), ["Get staff", "Close", "Claim", "Staff tools"])
+        rest = ["Close ticket", "Rename ticket", "View purchases", "Teleport", "Add staff", "Staff tools"]
+        self.assertEqual(cards.labels(top.view), ["Not claimed", *rest])
 
         self.db.set_claim(self.db.ticket_by_channel(channel.id)["ticket_id"], 50)
         await self.service.refresh_status(channel)
         await self.service.refresh_status(channel)
         self.assertEqual(len(top.edits), 1)
-        self.assertIn("**Handled by:** <@50>", cards.words(top.view))
-        self.assertEqual(
-            cards.labels(top.view), ["Get staff", "Close", "Staff tools"], "nobody has to claim it any more"
-        )
+        self.assertIn("Claimed by <@50>. Opened by <@7>.", cards.words(top.view))
+        self.assertNotIn("Called:", cards.words(top.view))
+        self.assertEqual(cards.labels(top.view), ["Claimed", *rest])
+        self.assertTrue(cards.button(top.view, "Claimed").disabled, "nobody has to claim it any more")
         self.assertEqual(top.edits[0]["allowed_mentions"].to_dict(), discord.AllowedMentions.none().to_dict())
 
     async def test_a_quiet_ticket_says_so(self):

@@ -1,11 +1,14 @@
 """The buttons under a ticket and the staff tools (spinback/tickets/tools.py and actions.py)."""
 
+import asyncio
 import unittest
+import unittest.mock
 from datetime import timedelta
 from types import SimpleNamespace
 
 import cards
 from spinback.core import background
+from spinback.core.rce import PlayerProfile, StoreOrder, StoreSummary
 from spinback.core.utils import utcnow
 from spinback.tickets import actions, saved_replies, tools
 from spinback.ui import kit
@@ -76,17 +79,20 @@ class ToolsCase(TicketCase):
 
 
 class TicketButtonTests(ToolsCase):
-    def test_the_player_has_the_first_row_and_staff_the_second(self):
-        player, staff = tools.ticket_buttons(self.service, self.row)
-        self.assertEqual([b.label for b in player.children], ["Get staff", "Close"])
-        self.assertEqual([b.label for b in staff.children], ["Claim", "Staff tools"])
+    def test_the_two_rows(self):
+        top, more = tools.ticket_buttons(self.service, self.row)
         self.assertEqual(
-            {b.custom_id for b in [*player.children, *staff.children]},
-            {f"spinback:ticket:{name}" for name in ("get-staff", "close-any", "claim", "tools")},
+            [b.label for b in top.children],
+            ["Not claimed", "Close ticket", "Rename ticket", "View purchases"],
+        )
+        self.assertEqual([b.label for b in more.children], ["Teleport", "Add staff", "Staff tools"])
+        names = ("claim", "close-any", "rename", "purchases", "teleport", "add-staff", "tools")
+        self.assertEqual(
+            {b.custom_id for b in [*top.children, *more.children]}, {f"spinback:ticket:{n}" for n in names}
         )
 
     async def test_claim_takes_the_ticket_and_tells_everyone(self):
-        press = await self.click("Claim")
+        press = await self.click("Not claimed")
         self.assertEqual(self.row["claimed_by"], 50)
         self.assertEqual(press.response.deferred, {})
         self.assertIn("✋ <@50> is handling this ticket.", self.channel.words())
@@ -94,7 +100,7 @@ class TicketButtonTests(ToolsCase):
 
     async def test_the_new_handler_gets_a_summary_nobody_else_sees(self):
         self.service.assistant = Helper(summary="Paid for Gems, nothing came.")
-        press = await self.click("Claim")
+        press = await self.click("Not claimed")
         (answer,) = press.followups
         self.assertTrue(answer["ephemeral"])
         self.assertIn("Paid for Gems, nothing came.", cards.words(answer["view"]))
@@ -102,64 +108,65 @@ class TicketButtonTests(ToolsCase):
 
     async def test_a_ticket_somebody_has_is_not_taken_by_accident(self):
         self.db.set_claim("AB12CD34", 100)
-        press = await self.click("Claim")
+        press = await self.click("Not claimed")
         self.assertIn("Someone else has this ticket", press.words())
         self.assertIn("<@100>", press.words())
         self.assertEqual(self.row["claimed_by"], 100)
 
     async def test_players_cannot_claim_or_open_the_staff_tools(self):
-        for label in ("Claim", "Staff tools"):
+        for label in ("Not claimed", "Staff tools", "Rename ticket", "Teleport"):
             press = await self.click(label, self.server.player)
             self.assertIn("Only for staff", press.words())
         self.assertIsNone(self.row["claimed_by"])
 
     async def test_get_staff_calls_them_once_in_ten_minutes(self):
         self.db.set_ai_settings(1, enabled=True)
-        press = await self.click("Get staff", self.server.player)
+        press = await self.click("Add staff", self.server.player)
         self.assertIn("Staff were called", press.words())
         self.assertIn("### 📣 The player asks for a person\n<@&15>", self.channel.words())
         self.assertIsNotNone(self.db.ticket_ai("AB12CD34")["handed_off_at"], "the AI steps back")
         count = len(self.channel.messages)
-        press = await self.click("Get staff", self.server.player)
+        press = await self.click("Add staff", self.server.player)
         self.assertIn("Staff were called already", press.words())
         self.assertRegex(press.words(), r"<t:\d+:R>")
         self.assertEqual(len(self.channel.messages), count)
         self.db.update_ticket("AB12CD34", urgent_at=(utcnow() - timedelta(minutes=11)).isoformat())
-        await self.click("Get staff", self.server.player)
+        await self.click("Add staff", self.server.player)
         self.assertGreater(len(self.channel.messages), count)
 
     async def test_get_staff_calls_whoever_has_the_ticket(self):
         self.db.set_claim("AB12CD34", 50)
-        await self.click("Get staff", self.server.player)
+        await self.click("Add staff", self.server.player)
         self.assertIn("### 📣 The player is waiting for you\n<@50>", self.channel.words())
         allowed = self.channel.messages[-1].sent["allowed_mentions"]
         self.assertEqual([user.id for user in allowed.users], [50])
 
-    async def test_only_the_player_calls_staff(self):
-        press = await self.click("Get staff", self.server.moderator)
+    async def test_a_friend_in_the_ticket_does_not_call_staff(self):
+        friend = SimpleNamespace(id=77, mention="<@77>", display_name="Pal")
+        press = await self.click("Add staff", friend)
         self.assertIn("Only for the player", press.words())
 
     async def test_when_nobody_can_be_called_the_player_hears_it(self):
         self.channel.refuse = refuse(500)
-        press = await self.click("Get staff", self.server.player)
+        press = await self.click("Add staff", self.server.player)
         self.assertIn("I couldn't call staff", press.words())
 
     async def test_the_player_closes_their_ticket_with_one_press(self):
-        await self.click("Close", self.server.player)
+        await self.click("Close ticket", self.server.player)
         self.assertEqual(self.db.ticket("AB12CD34")["status"], "closed")
         self.assertTrue(self.channel.deleted)
 
     async def test_with_closing_off_the_player_asks_staff(self):
         with unittest.mock.patch.dict("os.environ", {"AI_AUTO_CLOSE": "0"}):
-            press = await self.click("Close", self.server.player)
+            press = await self.click("Close ticket", self.server.player)
             self.assertIn("Staff will close it", press.words())
             self.assertEqual(self.row["status"], "close_requested")
             self.assertIn("### 📣 The player is done\n<@&15>", self.channel.words())
-            press = await self.click("Close", self.server.player)
+            press = await self.click("Close ticket", self.server.player)
             self.assertIn("Staff know already", press.words())
 
     async def test_staff_say_how_it_ended(self):
-        press = await self.click("Close")
+        press = await self.click("Close ticket")
         form = press.response.modal
         self.assertEqual(list(cards.fields(form)), ["How did it end?", "Anything to add?"])
         sent = self.server.press(self.server.moderator, self.channel)
@@ -171,21 +178,37 @@ class TicketButtonTests(ToolsCase):
 
     async def test_a_friend_in_the_ticket_cannot_close_it(self):
         friend = SimpleNamespace(id=77, mention="<@77>", display_name="Pal")
-        press = await self.click("Close", friend)
+        press = await self.click("Close ticket", friend)
         self.assertIn("Only for the player and staff", press.words())
 
     async def test_buttons_of_a_closed_ticket_say_so(self):
         self.db.update_ticket("AB12CD34", status="closed")
-        for label in ("Claim", "Staff tools", "Get staff", "Close"):
+        for label in (
+            "Not claimed",
+            "Staff tools",
+            "Add staff",
+            "Close ticket",
+            "Rename ticket",
+            "View purchases",
+            "Teleport",
+        ):
             self.assertIn("This ticket is closed", (await self.click(label)).words())
 
-    async def test_the_old_six_buttons_still_do_their_job(self):
+    async def test_the_old_buttons_still_do_their_job(self):
         old = {item.custom_id: item for item in cards.items(tools.old_buttons(self.service))}
         self.assertEqual(
             set(old),
             {
                 f"spinback:ticket:{name}"
-                for name in ("claim", "urgent", "keep-open", "request-staff", "request-close", "close")
+                for name in (
+                    "claim",
+                    "urgent",
+                    "keep-open",
+                    "request-staff",
+                    "request-close",
+                    "close",
+                    "get-staff",
+                )
             },
         )
         self.db.update_ticket("AB12CD34", inactivity_notice_at=utcnow().isoformat())
@@ -196,6 +219,122 @@ class TicketButtonTests(ToolsCase):
         press = self.server.press(self.server.player, self.channel)
         await old["spinback:ticket:urgent"].callback(press)
         self.assertIn("Staff were called", press.words())
+
+    async def test_staff_ask_a_colleague_to_help(self):
+        press = await self.click("Add staff")
+        self.assertIn("## ➕ Add staff", press.words())
+        card = press.response.sent[0]["view"]
+        for who, expected in (
+            (self.server.player, "Pick someone from staff"),
+            (self.server.moderator, "That's you"),
+            (self.server.owner, "✅ **Asked**"),
+        ):
+            await self.click("Staff tools")
+            press = await self.click("Add staff")
+            card = press.response.sent[0]["view"]
+            sent = self.server.press(self.server.moderator, self.channel)
+            await cards.pick(card, [who], sent)
+            await background.settled()
+            self.assertIn(expected, cards.words(sent.response.edits[-1]["view"]))
+        self.assertIn("➕ <@50> asked <@100> to help in this ticket.", self.channel.words())
+        self.assertEqual([u.id for u in self.channel.messages[-1].sent["allowed_mentions"].users], [100])
+        self.assertTrue(self.channel.can[100], "they can see it now")
+
+    async def rename(self, name):
+        form = (await self.click("Rename ticket")).response.modal
+        sent = self.server.press(self.server.moderator, self.channel)
+        try:
+            await cards.submit(form, {"New name": name}, sent)
+        except kit.Refused as no:
+            return cards.words(no.card())
+        await background.settled()
+        return sent.words()
+
+    async def test_a_new_name_stays_when_the_priority_changes(self):
+        self.assertIn("Renamed", await self.rename("Missing Gems!"))
+        self.assertEqual(self.channel.name, "🔵-missing-gems")
+        await actions.set_priority(self.service, self.channel, "urgent", self.server.moderator)
+        await background.settled()
+        self.assertEqual(self.channel.name, "🔴-missing-gems")
+        self.assertIn("name can't be used", await self.rename("???"))
+        self.assertIn("usual name", await self.rename(""))
+        self.assertIn("ab12cd34", self.channel.name)
+
+    async def test_a_slow_rename_does_not_keep_staff_waiting(self):
+        edit = self.channel.edit
+        go = asyncio.Event()
+
+        async def slow(**more):
+            await go.wait()
+            return await edit(**more)
+
+        self.channel.edit = slow
+        with unittest.mock.patch.object(actions, "RENAME_PATIENCE", 0.01):
+            said = await actions.rename(self.service, self.channel, "gems", self.server.moderator)
+        self.assertIn("follows a bit later", said)
+        go.set()
+        await background.settled()
+        self.assertEqual(self.channel.name, "🔵-gems")
+
+    def game(self, profile=None, moved=None):
+        asked = []
+
+        async def player(*_who):
+            return profile
+
+        async def teleport(*who, bring):
+            asked.append((*who, bring))
+            return moved
+
+        self.service.assistant = Helper()
+        self.service.assistant.rce = SimpleNamespace(configured=True, player=player, teleport=teleport)
+        return asked
+
+    async def test_purchases_are_shown_to_staff_and_the_player_in_private(self):
+        order = StoreOrder("ord_1", "1,000 Gems", 7.99, "GBP", "paid", "2026-12-20", False)
+        store = StoreSummary((order,), 1, 250, True, "lifetime")
+        self.game(PlayerProfile(linked=True, gamer_tag="Kestrel", store=store))
+        for who in (self.server.moderator, self.server.player):
+            press = await self.click("View purchases", who)
+            words = press.words()
+            self.assertIn("**1,000 Gems** for £7.99\nPaid on 20 Dec 2026, paid, not delivered yet", words)
+            self.assertIn("**Gems:** 250", words)
+            self.assertIn("**Not paid yet:** 1 checkout", words)
+            self.assertEqual(press.response.deferred, {"ephemeral": True})
+        press = await self.click(
+            "View purchases", SimpleNamespace(id=77, mention="<@77>", display_name="Pal")
+        )
+        self.assertIn("Only for the player and staff", press.words())
+        self.game(None)
+        self.assertIn("The store didn't answer", (await self.click("View purchases")).words())
+
+    async def test_without_the_game_bot_its_buttons_say_so(self):
+        self.assertIn("The RCE bot isn't linked", (await self.click("View purchases")).words())
+
+    async def teleport(self, label):
+        press = await self.click("Teleport")
+        card = press.response.sent[0]["view"]
+        sent = self.server.press(self.server.moderator, self.channel)
+        await cards.press(card, label, sent)
+        await background.settled()
+        return cards.words(sent.response.edits[-1]["view"])
+
+    async def test_staff_teleport_to_the_player_or_bring_them(self):
+        asked = self.game(moved={"moved": True})
+        self.assertIn("You're with the player", await self.teleport("Go to the player"))
+        self.assertIn("The player is with you", await self.teleport("Bring them to me"))
+        self.assertEqual(asked, [(1, 50, 7, False), (1, 50, 7, True)])
+        self.assertEqual(self.audits().count("staff_teleport"), 2)
+
+    async def test_why_nobody_was_teleported(self):
+        for answer, expected in (
+            ({"moved": False, "reason": "player_offline"}, "The player isn't in the game"),
+            ({"moved": False, "reason": "something new"}, "The Rust server doesn't answer"),
+            (None, "The RCE bot didn't answer"),
+        ):
+            self.game(moved=answer)
+            self.assertIn(expected, await self.teleport("Go to the player"))
+        self.assertNotIn("staff_teleport", self.audits())
 
     def test_they_work_after_a_restart(self):
         for card in (tools.listeners(self.service), tools.old_buttons(self.service)):

@@ -113,6 +113,7 @@ class TicketsMixin:
             "urgent_at",
             "urgent_by",
             "priority",
+            "channel_name",
         }
         unknown_fields = set(values) - allowed_fields
         if unknown_fields:
